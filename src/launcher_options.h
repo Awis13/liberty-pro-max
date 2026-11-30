@@ -50,6 +50,18 @@ inline const char* OutputCurveFor(NSInteger mode) {
 // natural with ray tracing), 1 natural, 2 cool; GTAIV_COLOUR_FILTER for each
 // (nullptr: unset).
 NSString* const kColourFilterKey = @"ColourFilter";
+// Auto HDR (the runtime's auto_hdr.h): 0 off, 1 subtle, 2 balanced, 3
+// vivid; RECOMP_HDR_PEAK, _KNEE and _SATURATION for each (the peak in SDR
+// whites, never above the screen's headroom; nullptr: off).
+NSString* const kHdrKey = @"AutoHdr";
+struct HdrPreset {
+  const char *peak, *knee, *saturation;
+};
+inline const HdrPreset* HdrPresetFor(NSInteger mode) {
+  static const HdrPreset kPresets[] = {{"2.5", "0.6", "0.95"}, {"4", "0.5", "0.95"}, {"6", "0.45", "1"}};
+  mode = std::clamp<NSInteger>(mode, 0, 3);
+  return mode ? &kPresets[mode - 1] : nullptr;
+}
 inline const char* ColourFilterFor(NSInteger mode) {
   static const char* const kFilters[] = {nullptr, "natural", "cool"};
   return kFilters[std::clamp<NSInteger>(mode, 0, 2)];
@@ -478,6 +490,14 @@ void ApplyOptions(NSUserDefaults* d) {
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
   else
     unsetenv("RECOMP_OUTPUT_CURVE");
+  if (const HdrPreset* hdr = HdrPresetFor([d integerForKey:kHdrKey])) {
+    setenv("RECOMP_HDR", "1", 1);
+    setenv("RECOMP_HDR_PEAK", hdr->peak, 1);
+    setenv("RECOMP_HDR_KNEE", hdr->knee, 1);
+    setenv("RECOMP_HDR_SATURATION", hdr->saturation, 1);
+  } else {
+    unsetenv("RECOMP_HDR");
+  }
   if (const char* filter = ColourFilterFor([d integerForKey:kColourFilterKey]))
     setenv("GTAIV_COLOUR_FILTER", filter, 1);
   else

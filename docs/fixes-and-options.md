@@ -6,7 +6,8 @@ The Mac's launcher has four tabs. **General**: the game folder, full screen
 or a window (on a display with a notch, also the whole screen), vertical sync,
 a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
-Xbox 360's or the PS3's contrast), the performance overlay,
+Xbox 360's or the PS3's contrast), Auto HDR (off, subtle, balanced or
+vivid), the performance overlay,
 skipping the logo screens, continuing the last save, the game's language,
 mods (**Open Mods Folder**) and the saves' folder (**Open Saves Folder**).
 **Extras**: this port's own additions, the episodes, turn indicators, pad
@@ -75,6 +76,17 @@ default with ray tracing. `cool` takes the tint out and leans the picture a
 little cool (red 0.90, blue 1.12), which balances the warm sunlight that
 `natural` leaves yellow. Nothing else changes: desaturation, gamma and the
 light's own colours stay the game's.
+
+**Auto HDR** (`RECOMP_HDR`; on the Mac, **HDR** on the launcher's General
+tab, off by default): on a display with HDR headroom (a MacBook Pro's, a Pro
+Display XDR), the finished picture's highlights (the sky, lamps, headlights,
+reflections) are lifted above SDR white, up to 2.5, 4 or 6 times it for
+subtle, balanced and vivid, or the display's headroom at the time if that is
+lower (it follows the brightness). Below a knee the picture is the SDR one
+exactly, so the game's look stays; colours keep their hue. With TAA or
+MetalFX the HUD is left at SDR white (the pixels it draws over the scene are
+not lifted), as are menus and loading screens; with SMAA or no anti-aliasing
+the whole picture is lifted.
 
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes

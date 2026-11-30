@@ -186,6 +186,32 @@ void TestColourFilter() {
   [d removePersistentDomainForName:@"launcher_options_test.colour"];
 }
 
+void TestHdr() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.hdr"];
+  [d removePersistentDomainForName:@"launcher_options_test.hdr"];
+  RegisterDefaults(d);
+  EXPECT([kHdrKey isEqualToString:@"AutoHdr"]);
+  EXPECT([d integerForKey:kHdrKey] == 0);
+  setenv("RECOMP_HDR", "1", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  const char* peaks[] = {nullptr, "2.5", "4", "6"};
+  for (NSInteger mode = 1; mode < 4; mode++) {
+    [d setInteger:mode forKey:kHdrKey];
+    ApplyOptions(d);
+    EXPECT(std::getenv("RECOMP_HDR") && std::strcmp(std::getenv("RECOMP_HDR"), "1") == 0);
+    EXPECT(std::getenv("RECOMP_HDR_PEAK") && std::strcmp(std::getenv("RECOMP_HDR_PEAK"), peaks[mode]) == 0);
+    EXPECT(std::getenv("RECOMP_HDR_KNEE") && std::getenv("RECOMP_HDR_SATURATION"));
+  }
+  [d setInteger:9 forKey:kHdrKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR_PEAK") && std::strcmp(std::getenv("RECOMP_HDR_PEAK"), "6") == 0);
+  [d setInteger:0 forKey:kHdrKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  [d removePersistentDomainForName:@"launcher_options_test.hdr"];
+}
+
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
 
 void TestLauncherLanguage() {
@@ -364,6 +390,7 @@ int main() {
     TestConsoleGamma();
     TestBloomOwnership();
     TestColourFilter();
+    TestHdr();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();

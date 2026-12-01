@@ -45,6 +45,7 @@ if(TARGET gtaiv_lifted)
     src/siren_lights.cpp
     src/community_fixes.cpp
     src/bloom_menu.cpp
+    src/trainer.cpp
     src/cjk_font.cpp
     src/high_fps_fixes.cpp
     src/update_folder.cpp

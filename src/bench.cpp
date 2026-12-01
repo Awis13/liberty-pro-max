@@ -130,11 +130,13 @@ void GtaivPadIconsFrame();  // pad_icons.cpp
 void GtaivPadFeedbackFrame(Ctx& c);  // pad_feedback.cpp
 void GtaivAchievementVehicleFrame(Ctx& c);  // vehicles_misc.cpp
 void GtaivBloomSettingsFrame(Ctx& c);  // bloom_menu.cpp
+void GtaivTrainerFrame(Ctx& c);  // trainer.cpp
 
 // The main loop's wait for the render thread (thiscall, no arguments).
 void f_008A1860(Ctx& c) {
   MainLoopWaitRender(c);
   GtaivBloomSettingsFrame(c);
+  GtaivTrainerFrame(c);
   GtaivPadIconsFrame();
   GtaivPadFeedbackFrame(c);
   GtaivAchievementVehicleFrame(c);

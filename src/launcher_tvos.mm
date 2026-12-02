@@ -183,7 +183,7 @@ static NSArray* GraphicsRows() {
     case kGame: return GameRows().count + (TARGET_OS_TV ? 1 : 0);
     case kExtrasSection: return ExtraCount();
     case kGraphics: return GraphicsRows().count;
-    case kFixesSection: return MobileFixCount(TARGET_OS_TV);
+    case kFixesSection: return MobileFixRowCount(true);
     default: return std::size(kShaderChoices);
   }
 }
@@ -210,7 +210,9 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     return @[row[0],row[1],@[]];
   }
   if (self.displayedSection == kGraphics) return GraphicsRows()[ip.row];
-  const Fix& f = self.displayedSection == kExtrasSection ? ExtraAt(ip.row) : MobileFix(ip.row,true);
+  if (self.displayedSection == kFixesSection)
+    if (NSArray* row = MobileVehicleReturnSpeedRow(ip.row, true)) return row;
+  const Fix& f = self.displayedSection == kExtrasSection ? ExtraAt(ip.row) : MobileFixAtRow(ip.row, true);
   return @[f.title,f.key,@[]];
 }
 - (NSInteger)tvValue:(NSString*)key {

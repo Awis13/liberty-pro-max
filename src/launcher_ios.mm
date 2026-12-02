@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "achievements.h"
-#include "launcher_options.h"
+#include "launcher_mobile_options.h"
 #if !TARGET_OS_TV
 #include "launcher_shader_preparation.h"
 #endif
@@ -256,7 +256,7 @@ static NSArray* GraphicsRows() {
     case kGame: return GameRows().count + (!TARGET_OS_TV ? 1 : 0);
     case kExtrasSection: return ExtraCount() + 1;  // the last row opens the list
     case kGraphics: return GraphicsRows().count;
-    case kFixesSection: return ShownFixCount();
+    case kFixesSection: return MobileFixRowCount(false);
     default: return std::size(kShaderChoices);
   }
 }
@@ -286,6 +286,38 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     cell.textLabel.text = @"Achievements";
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    return cell;
+  }
+  NSArray* speedRow = ip.section == kFixesSection ? MobileVehicleReturnSpeedRow(ip.row, false) : nil;
+  if (speedRow) {
+    NSArray* row = speedRow;
+    NSString* title = row[0];
+    NSString* speedKey = row[1];
+    NSArray* items = row[2];
+    const NSInteger selected = VehicleCameraReturnSpeedIndex(_d, speedKey);
+    cell.textLabel.text = title;
+    UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setTitle:items[selected] forState:UIControlStateNormal];
+    button.accessibilityIdentifier = speedKey;
+    button.accessibilityLabel = title;
+    button.accessibilityValue = items[selected];
+    NSMutableArray<UIAction*>* actions = [NSMutableArray array];
+    __weak LpmLauncher* weakSelf = self;
+    for (NSInteger i = 0; i < NSInteger(items.count); ++i) {
+      UIAction* action = [UIAction actionWithTitle:items[i] image:nil identifier:nil handler:^(UIAction*) {
+        LpmLauncher* controller = weakSelf;
+        if (!controller) return;
+        [controller->_d setInteger:i forKey:speedKey];
+        [controller.table reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+      }];
+      action.state = i == selected ? UIMenuElementStateOn : UIMenuElementStateOff;
+      [actions addObject:action];
+    }
+    button.menu = [UIMenu menuWithTitle:title image:nil identifier:nil
+                              options:UIMenuOptionsSingleSelection children:actions];
+    button.showsMenuAsPrimaryAction = YES;
+    [button sizeToFit];
+    cell.accessoryView = button;
     return cell;
   }
   NSString* key;
@@ -327,7 +359,7 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
         return cell;
       }
     } else {
-      const Fix& f = ip.section == kExtrasSection ? ExtraAt(ip.row) : ShownFix(ip.row);
+      const Fix& f = ip.section == kExtrasSection ? ExtraAt(ip.row) : MobileFixAtRow(ip.row, false);
       // (On the iPad the saves go through iCloud Drive: save_cloud.mm.)
       cell.textLabel.text = [f.key isEqualToString:@"SaveSync"] ? @"Saves synced with your Mac through iCloud Drive" : f.title;
       key = f.key;

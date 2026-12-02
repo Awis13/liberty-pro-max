@@ -102,6 +102,22 @@ NSString* const kReflectionsKey = @"ReflectionResolution";
 // rt_support.h.
 NSString* const kRayTracingKey = @"RayTracing";
 NSString* const kFastLoadingKey = @"FastLoading";
+NSString* const kCustomVehicleReturnSpeedKey = @"CustomVehicleCameraReturnSpeed";
+NSString* const kVehicleMouseReturnSpeedKey = @"VehicleMouseReturnSpeed";
+NSString* const kVehiclePadReturnSpeedKey = @"VehiclePadReturnSpeed";
+
+inline NSArray<NSString*>* VehicleCameraReturnSpeeds() {
+  return @[ @"0 (stock)", @"1", @"2", @"3", @"4", @"5", @"6", @"7" ];
+}
+inline NSInteger VehicleCameraReturnSpeedIndex(NSUserDefaults* d, NSString* key) {
+  return std::clamp<NSInteger>([d integerForKey:key], 0, 7);
+}
+inline NSArray* VehicleCameraReturnSpeedRows() {
+  return @[
+    @[ @"Vehicle mouse return speed", kVehicleMouseReturnSpeedKey, VehicleCameraReturnSpeeds() ],
+    @[ @"Vehicle controller return speed", kVehiclePadReturnSpeedKey, VehicleCameraReturnSpeeds() ],
+  ];
+}
 NSString* const kFovKey = @"ExtraFieldOfView";  // 0-4: +0, +5, +10, +15, +20 degrees
 NSString* const kStunPunchKey = @"StunPunchAnywhere";
 NSString* const kExecutionsKey = @"ExecutionsAnywhere";
@@ -218,12 +234,13 @@ const Fix kFixes[] = {
     {@"NightShadowResolution", "GTAIV_NIGHT_SHADOW_RESOLUTION", @"The Night Shadows setting changes how sharp night shadows are"},
     {@"NightShadowStable", "GTAIV_NIGHT_SHADOW_STABLE", @"Street lamps keep the shadows of people and cars when the camera turns or cars drive by"},
     {@"CenteredCarCamera", "GTAIV_CENTERED_CAR_CAMERA", @"Car camera centred behind the car", false},
-    {@"CenteredFootCamera", "GTAIV_CENTERED_FOOT_CAMERA", @"On-foot camera centred behind the player", false},
+    {@"CenteredFootCamera", "GTAIV_CENTERED_FOOT_CAMERA", @"Vehicle camera centred behind the player", false},
     {@"BrakeLightsStopped", "GTAIV_BRAKE_LIGHTS_STOPPED", @"Brake lights stay on while your car stands", false},
     {@"Bloom", "GTAIV_BLOOM", @"Keep bloom (glow around bright lights)"},
     {@"DepthOfField", "GTAIV_DEPTH_OF_FIELD", @"Keep depth of field blur"},
     {@"PadCameraDelay", "GTAIV_PAD_CAMERA_DELAY", @"On foot with a gamepad: camera waits 2 s before recentring", false},
     {@"CarCameraDelay", "GTAIV_CAR_CAMERA_DELAY", @"In vehicles: camera waits 2 s before recentring", false},
+    {@"CustomVehicleCameraReturnSpeed", "GTAIV_CUSTOM_VEHICLE_CAMERA_RETURN_SPEED", @"Custom vehicle camera return speeds", false},
     {@"AimZoomMemory", "GTAIV_AIM_ZOOM_MEMORY", @"Aiming zoom remembered between aims (as on Xbox)", false},
     {@"HeliPadReticle", "GTAIV_HELI_PAD_RETICLE", @"First-person helicopter reticle with a gamepad", true},
     {@"AutoLadders", "GTAIV_AUTO_LADDERS", @"Climb ladders by walking into them", false},
@@ -414,6 +431,8 @@ NSString* ModsFolder() {
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
       [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+  defaults[kVehicleMouseReturnSpeedKey] = @3;
+  defaults[kVehiclePadReturnSpeedKey] = @0;
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -484,6 +503,8 @@ void ApplyOptions(NSUserDefaults* d) {
     unsetenv("GTAIV_COLOUR_FILTER");
   setenv("MTL_HUD_ENABLED", [d boolForKey:kHudKey] ? "1" : "0", 1);
   setenv("GTAIV_SKIP_INTRO", [d boolForKey:kSkipIntroKey] ? "1" : "0", 1);
+  setenv("GTAIV_VEHICLE_MOUSE_RETURN_SPEED", std::to_string(VehicleCameraReturnSpeedIndex(d, kVehicleMouseReturnSpeedKey)).c_str(), 1);
+  setenv("GTAIV_VEHICLE_PAD_RETURN_SPEED", std::to_string(VehicleCameraReturnSpeedIndex(d, kVehiclePadReturnSpeedKey)).c_str(), 1);
   // Render targets made larger (RECOMP_RT_BOOST): the shadow maps (the
   // cascades' atlas 8192x2048, 2048 and 1024 maps), the reflections (512
   // and 256).

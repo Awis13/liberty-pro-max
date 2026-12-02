@@ -26,6 +26,30 @@ int main() {
     for (const auto& r : kTvResolutions) check(r.w <= 1920 && r.h <= 1080,"untested 4K mode is not offered");
     for (NSInteger i = 0; i < MobileFixCount(true); i++)
       check(![MobileFix(i,true).key isEqual:@"SaveSync"],"no unsupported iCloud save sync on TV");
+    for (bool tv : {false, true}) {
+      RegisterMobileDefaults(d, tv);
+      const NSInteger first = MobileVehicleReturnSpeedStart(tv);
+      check(MobileFixRowCount(tv) == MobileFixCount(tv) + 2, "two vehicle return-speed choices");
+      check([MobileFixAtRow(first - 1, tv).key isEqual:kCustomVehicleReturnSpeedKey], "choices follow the switch");
+      check([MobileVehicleReturnSpeedRow(first, tv)[1] isEqual:kVehicleMouseReturnSpeedKey], "mouse return speed visible");
+      check([MobileVehicleReturnSpeedRow(first + 1, tv)[1] isEqual:kVehiclePadReturnSpeedKey], "controller return speed visible");
+      check(!MobileVehicleReturnSpeedRow(first + 2, tv), "fix rows resume after speed choices");
+      check([MobileFixAtRow(first + 2, tv).key isEqual:MobileFix(first, tv).key], "following fix is preserved");
+      check(![d boolForKey:kCustomVehicleReturnSpeedKey], "custom return speed defaults Off");
+      ApplyMobileOptions(d, tv, 60);
+      check(std::strcmp(getenv("GTAIV_VEHICLE_MOUSE_RETURN_SPEED"), "3") == 0, "mouse defaults to 3");
+      check(std::strcmp(getenv("GTAIV_VEHICLE_PAD_RETURN_SPEED"), "0") == 0, "controller defaults to 0");
+      [d setBool:YES forKey:kCustomVehicleReturnSpeedKey];
+      [d setInteger:7 forKey:kVehicleMouseReturnSpeedKey];
+      [d setInteger:3 forKey:kVehiclePadReturnSpeedKey];
+      ApplyMobileOptions(d, tv, 60);
+      check(std::strcmp(getenv("GTAIV_CUSTOM_VEHICLE_CAMERA_RETURN_SPEED"), "1") == 0, "custom mode reaches runtime");
+      check(std::strcmp(getenv("GTAIV_VEHICLE_MOUSE_RETURN_SPEED"), "7") == 0, "mouse choice reaches runtime");
+      check(std::strcmp(getenv("GTAIV_VEHICLE_PAD_RETURN_SPEED"), "3") == 0, "controller choice reaches runtime");
+      [d removeObjectForKey:kCustomVehicleReturnSpeedKey];
+      [d removeObjectForKey:kVehicleMouseReturnSpeedKey];
+      [d removeObjectForKey:kVehiclePadReturnSpeedKey];
+    }
     [d setInteger:1 forKey:kTvResolutionKey];
     [d setInteger:1 forKey:kTvFrameLimitKey];
     [d setBool:YES forKey:kHudKey];

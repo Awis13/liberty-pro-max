@@ -594,9 +594,9 @@ void f_008C31B0(Ctx& c) {
 // side when ms_bAllowSideOffset ([00F4B56F]; cmp byte, 0; je); CCamFollowPed
 // looks past the player's shoulder by ms_targetOffset (0.2; movss xmm4,
 // [00F4C2E0]).
+bool GtaivCenteredCarCamera();
 void hook_00A7BF8D(Ctx& c) {
-  static const bool on = OptionOn("GTAIV_CENTERED_CAR_CAMERA", false);
-  CmpFlags<1>(c, on ? 0 : Rd8(0x00F4B56F), 0);
+  CmpFlags<1>(c, GtaivCenteredCarCamera() ? 0 : Rd8(0x00F4B56F), 0);
 }
 void hook_00A89930(Ctx& c) {
   static const bool on = OptionOn("GTAIV_CENTERED_FOOT_CAMERA", false);

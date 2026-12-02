@@ -331,6 +331,17 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
       // (On the iPad the saves go through iCloud Drive: save_cloud.mm.)
       cell.textLabel.text = [f.key isEqualToString:@"SaveSync"] ? @"Saves synced with your Mac through iCloud Drive" : f.title;
       key = f.key;
+      if ([key isEqualToString:kCenteredCarCameraKey]) {
+        cell.textLabel.text = @"Centred car camera";
+        UISegmentedControl* seg = [[UISegmentedControl alloc] initWithItems:@[@"Off", @"On", @"Controls"]];
+        seg.selectedSegmentIndex = CenteredCarCameraSelection(_d);
+        seg.accessibilityIdentifier = key;
+        seg.accessibilityLabel = cell.textLabel.text;
+        [seg addTarget:self action:@selector(segmented:) forControlEvents:UIControlEventValueChanged];
+        [seg sizeToFit];
+        cell.accessoryView = seg;
+        return cell;
+      }
     }
     UISwitch* sw = [UISwitch new];
     sw.on = [_d boolForKey:key];
@@ -377,7 +388,9 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
   if ([key isEqualToString:kAntiAliasingKey]) {
     [_d setInteger:AaValue(seg.selectedSegmentIndex) forKey:key];
     [self.table reloadSections:[NSIndexSet indexSetWithIndex:kGraphics] withRowAnimation:UITableViewRowAnimationNone];
-  } else if ([key isEqualToString:kHudKey])
+  } else if ([key isEqualToString:kCenteredCarCameraKey])
+    StoreCenteredCarCameraSelection(_d, seg.selectedSegmentIndex);
+  else if ([key isEqualToString:kHudKey])
     [_d setBool:seg.selectedSegmentIndex == 1 forKey:key];
   else
     [_d setInteger:seg.selectedSegmentIndex forKey:key];

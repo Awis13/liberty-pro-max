@@ -444,6 +444,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSButton* executions;
 @property(strong) NSMutableArray<NSButton*>* fixes;
 @property(strong) NSMutableArray<NSPopUpButton*>* shaderChoices;
+@property(strong) NSMutableArray<NSPopUpButton*>* onFootDelays;
 @property(strong) NSButton* skip;
 @property(strong) NSButton* play;
 @property(strong) NSTextField* preparing;
@@ -638,6 +639,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ NSGridCell.emptyContentView, self.executions ],
     @[ NSGridCell.emptyContentView, meleeNote ],
   ]];
+  self.onFootDelays = [NSMutableArray new];
   self.shaderChoices = [NSMutableArray new];
   for (const ShaderChoice& sc : kShaderChoices) {
     NSPopUpButton* p = [self popup:sc.items
@@ -674,6 +676,12 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     } else if (AdvancedFixShown(f)) {
       [rows addObject:@[ fixesLabelled ? NSGridCell.emptyContentView : [self label:@"Fixes:"], b ]];
       fixesLabelled = YES;
+      if ([f.key isEqual:kCustomOnFootDelayKey])
+        for (NSArray* row in OnFootCameraDelayRows()) {
+          NSPopUpButton* delay = [self popup:row[2] selected:OnFootCameraDelayIndex(d, row[1])];
+          [self.onFootDelays addObject:delay];
+          [rows addObject:@[ [self label:row[0]], delay ]];
+        }
     }
   }
   NSGridView* extras = [NSGridView gridViewWithViews:extraRows];
@@ -874,6 +882,9 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kRayTracingKey, @(self.rayTracing.indexOfSelectedItem));
   Store(d, kFovKey, @(self.fov.indexOfSelectedItem));
   Store(d, kFastLoadingKey, @(self.fastLoading.state == NSControlStateValueOn));
+  NSArray* delays = OnFootCameraDelayRows();
+  for (NSUInteger i = 0; i < self.onFootDelays.count; ++i)
+    Store(d, delays[i][1], @(self.onFootDelays[i].indexOfSelectedItem));
   Store(d, kStunPunchKey, @(self.stunPunch.state == NSControlStateValueOn));
   Store(d, kExecutionsKey, @(self.executions.state == NSControlStateValueOn));
   for (NSUInteger i = 0; i < self.fixes.count; i++)

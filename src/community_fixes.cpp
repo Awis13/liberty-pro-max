@@ -87,6 +87,7 @@
 #include "colour_filter.h"
 #include "runtime/gfx/device.h"
 #include "hook_util.h"
+#include "on_foot_camera_delay.h"
 #include "option.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
@@ -441,7 +442,13 @@ void hook_00A0DA85(Ctx& c) {
 // player's aim at once; held at 0 for 2 s of game time after the mouse
 // moved (its deltas this frame at [017945D0], [017945C0]). A gamepad
 // leaves the mouse still, and the camera as the game has it.
+float OnFootCameraAutoCenter(Ctx& c, float value);
 void hook_00A8A6E0(Ctx& c) {
+  if (gtaiv::CustomOnFootCameraDelay()) {
+    const float value = OnFootCameraAutoCenter(c, Lane0(c.xmm[0]));
+    WrF32(c.esp + 0x48, value);
+    return;
+  }
   static const bool on = OptionOn("GTAIV_MOUSE_CAMERA_DELAY", true);
   static uint32_t until, last;
   float v = Lane0(c.xmm[0]);

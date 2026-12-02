@@ -102,6 +102,22 @@ NSString* const kReflectionsKey = @"ReflectionResolution";
 // rt_support.h.
 NSString* const kRayTracingKey = @"RayTracing";
 NSString* const kFastLoadingKey = @"FastLoading";
+NSString* const kCustomOnFootDelayKey = @"CustomOnFootCameraDelay";
+NSString* const kOnFootMouseDelayKey = @"OnFootMouseDelay";
+NSString* const kOnFootPadDelayKey = @"OnFootPadDelay";
+
+inline NSArray<NSString*>* OnFootCameraDelays() {
+  return @[ @"0 s", @"0.5 s", @"1 s", @"1.5 s", @"2 s", @"2.5 s", @"3 s", @"3.5 s", @"4 s", @"4.5 s" ];
+}
+inline NSInteger OnFootCameraDelayIndex(NSUserDefaults* d, NSString* key) {
+  return std::clamp<NSInteger>([d integerForKey:key], 0, 9);
+}
+inline NSArray* OnFootCameraDelayRows() {
+  return @[
+    @[ @"On-foot mouse delay", kOnFootMouseDelayKey, OnFootCameraDelays() ],
+    @[ @"On-foot controller delay", kOnFootPadDelayKey, OnFootCameraDelays() ],
+  ];
+}
 NSString* const kFovKey = @"ExtraFieldOfView";  // 0-4: +0, +5, +10, +15, +20 degrees
 NSString* const kStunPunchKey = @"StunPunchAnywhere";
 NSString* const kExecutionsKey = @"ExecutionsAnywhere";
@@ -224,6 +240,7 @@ const Fix kFixes[] = {
     {@"DepthOfField", "GTAIV_DEPTH_OF_FIELD", @"Keep depth of field blur"},
     {@"PadCameraDelay", "GTAIV_PAD_CAMERA_DELAY", @"On foot with a gamepad: camera waits 2 s before recentring", false},
     {@"CarCameraDelay", "GTAIV_CAR_CAMERA_DELAY", @"In vehicles: camera waits 2 s before recentring", false},
+    {@"CustomOnFootCameraDelay", "GTAIV_CUSTOM_ON_FOOT_CAMERA_DELAY", @"Custom on-foot camera delays", false},
     {@"AimZoomMemory", "GTAIV_AIM_ZOOM_MEMORY", @"Aiming zoom remembered between aims (as on Xbox)", false},
     {@"HeliPadReticle", "GTAIV_HELI_PAD_RETICLE", @"First-person helicopter reticle with a gamepad", true},
     {@"AutoLadders", "GTAIV_AUTO_LADDERS", @"Climb ladders by walking into them", false},
@@ -414,6 +431,8 @@ NSString* ModsFolder() {
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
       [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+  defaults[kOnFootMouseDelayKey] = @4;
+  defaults[kOnFootPadDelayKey] = @0;
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -484,6 +503,8 @@ void ApplyOptions(NSUserDefaults* d) {
     unsetenv("GTAIV_COLOUR_FILTER");
   setenv("MTL_HUD_ENABLED", [d boolForKey:kHudKey] ? "1" : "0", 1);
   setenv("GTAIV_SKIP_INTRO", [d boolForKey:kSkipIntroKey] ? "1" : "0", 1);
+  setenv("GTAIV_ON_FOOT_MOUSE_DELAY_STEPS", std::to_string(OnFootCameraDelayIndex(d, kOnFootMouseDelayKey)).c_str(), 1);
+  setenv("GTAIV_ON_FOOT_PAD_DELAY_STEPS", std::to_string(OnFootCameraDelayIndex(d, kOnFootPadDelayKey)).c_str(), 1);
   // Render targets made larger (RECOMP_RT_BOOST): the shadow maps (the
   // cascades' atlas 8192x2048, 2048 and 1024 maps), the reflections (512
   // and 256).

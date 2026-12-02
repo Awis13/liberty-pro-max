@@ -26,6 +26,7 @@
 
 #include "hook_util.h"
 #include "option.h"
+#include "vehicle_camera_delay.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
@@ -94,7 +95,7 @@ namespace {
 bool CarCameraHold(Ctx& c) {
   static const bool on = OptionOn("GTAIV_CAR_CAMERA_DELAY", false);
   static Delay delay;
-  if (!on) return false;
+  if (!on || gtaiv::CustomVehicleCameraDelay()) return false;
   const bool moved = UsingPad(c) ? RightStickMoved(c) : MouseMoved();
   return delay.Hold(moved ? kCameraDelayMs : 0);
 }
@@ -106,6 +107,22 @@ void hook_00A813F1(Ctx& c) {  // subss xmm0, [esi+194]
 void hook_00A81104(Ctx& c) {  // subss xmm0, xmm1
   const float v = Lane0(c.xmm[0]) - Lane0(c.xmm[1]);
   SetLane0(c.xmm[0], CarCameraHold(c) ? 0.0f : v);
+}
+
+// The final divide-and-store hooks on both axes share this hold. The
+// existing return-speed path runs as before when the hold releases.
+bool CustomVehicleCameraHold(Ctx& c) {
+  if (!gtaiv::CustomVehicleCameraDelay()) return false;
+  static gtaiv::VehicleCameraDelay delay;
+  static const auto steps = [](const char* key) {
+    const char* e = std::getenv(key);
+    return e && *e >= '0' && *e <= '9' && !e[1] ? *e - '0' : 0;
+  };
+  static const int mouse_steps = steps("GTAIV_VEHICLE_MOUSE_DELAY_STEPS");
+  static const int pad_steps = steps("GTAIV_VEHICLE_PAD_DELAY_STEPS");
+  const bool pad = UsingPad(c);
+  const bool moved = pad ? RightStickMoved(c) : MouseMoved();
+  return delay.Hold(Rd32(kClockMs), pad, moved, pad ? pad_steps : mouse_steps);
 }
 
 // The aiming camera's zoom is bit 0 of its byte +200. Starting an aim, The

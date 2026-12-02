@@ -26,6 +26,30 @@ int main() {
     for (const auto& r : kTvResolutions) check(r.w <= 1920 && r.h <= 1080,"untested 4K mode is not offered");
     for (NSInteger i = 0; i < MobileFixCount(true); i++)
       check(![MobileFix(i,true).key isEqual:@"SaveSync"],"no unsupported iCloud save sync on TV");
+    for (bool tv : {false, true}) {
+      RegisterMobileDefaults(d, tv);
+      const NSInteger first = MobileVehicleDelayStart(tv);
+      check(MobileFixRowCount(tv) == MobileFixCount(tv) + 2, "two vehicle duration choices");
+      check([MobileFixAtRow(first - 1, tv).key isEqual:kCustomVehicleDelayKey], "choices follow the switch");
+      check([MobileVehicleDelayRow(first, tv)[1] isEqual:kVehicleMouseDelayKey], "mouse delay visible");
+      check([MobileVehicleDelayRow(first + 1, tv)[1] isEqual:kVehiclePadDelayKey], "controller delay visible");
+      check(!MobileVehicleDelayRow(first + 2, tv), "fix rows resume after duration choices");
+      check([MobileFixAtRow(first + 2, tv).key isEqual:MobileFix(first, tv).key], "following fix is preserved");
+      check(![d boolForKey:kCustomVehicleDelayKey], "custom timing defaults Off");
+      ApplyMobileOptions(d, tv, 60);
+      check(std::strcmp(getenv("GTAIV_VEHICLE_MOUSE_DELAY_STEPS"), "0") == 0, "mouse defaults to 0 s");
+      check(std::strcmp(getenv("GTAIV_VEHICLE_PAD_DELAY_STEPS"), "0") == 0, "controller defaults to 0 s");
+      [d setBool:YES forKey:kCustomVehicleDelayKey];
+      [d setInteger:9 forKey:kVehicleMouseDelayKey];
+      [d setInteger:3 forKey:kVehiclePadDelayKey];
+      ApplyMobileOptions(d, tv, 60);
+      check(std::strcmp(getenv("GTAIV_CUSTOM_VEHICLE_CAMERA_DELAY"), "1") == 0, "custom mode reaches runtime");
+      check(std::strcmp(getenv("GTAIV_VEHICLE_MOUSE_DELAY_STEPS"), "9") == 0, "mouse choice reaches runtime");
+      check(std::strcmp(getenv("GTAIV_VEHICLE_PAD_DELAY_STEPS"), "3") == 0, "controller choice reaches runtime");
+      [d removeObjectForKey:kCustomVehicleDelayKey];
+      [d removeObjectForKey:kVehicleMouseDelayKey];
+      [d removeObjectForKey:kVehiclePadDelayKey];
+    }
     [d setInteger:1 forKey:kTvResolutionKey];
     [d setInteger:1 forKey:kTvFrameLimitKey];
     [d setBool:YES forKey:kHudKey];

@@ -693,6 +693,8 @@ void hook_008FC1A5(Ctx& c) {
   ComissFlags(c, brake, RdF32(0x00DDDCCC));
 }
 
+bool CustomVehicleCameraHold(Ctx& c);
+
 // CCamFollowVehicle: how fast the camera swings back behind the car this
 // frame, across and up (divss by a time; movss to the frame). With
 // keyboard and mouse divided by 0.7 more (a camera turn speed of 3: 1 -
@@ -702,6 +704,7 @@ void hook_008FC1A5(Ctx& c) {
 // byte +328D at 0 then).
 namespace {
 float CarCameraReturn(Ctx& c, float v, float time) {
+  if (CustomVehicleCameraHold(c)) return 0.0f;
   static const bool on = OptionOn("GTAIV_CAR_CAMERA_RETURN", true);
   if (!on) return v / time;
   KeepRegs keep(c);  // no call here in the game's code

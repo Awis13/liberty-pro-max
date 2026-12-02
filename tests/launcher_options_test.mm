@@ -343,6 +343,33 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestRadarZoomDelay() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.radarZoom"];
+  RegisterDefaults(d);
+  EXPECT([[[d volatileDomainForName:NSRegistrationDomain] objectForKey:kRadarZoomDelayMsKey] isEqual:@3000]);
+  EXPECT(LauncherRadarZoomDelayMs(d) == 3000);
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_RADAR_ZOOM_DELAY") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_RADAR_ZOOM_DELAY_MS") ?: "") == "3000");
+
+  [d setVolatileDomain:@{@"RadarZoomDelay": @NO, kRadarZoomDelayMsKey: @1734} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_RADAR_ZOOM_DELAY") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_RADAR_ZOOM_DELAY_MS") ?: "") == "1734");
+  [d setVolatileDomain:@{kRadarZoomDelayMsKey: @0} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_RADAR_ZOOM_DELAY_MS") ?: "") == "0");
+  [d setVolatileDomain:@{kRadarZoomDelayMsKey: @"invalid"} forName:NSArgumentDomain];
+  EXPECT(LauncherRadarZoomDelayMs(d) == 3000);
+  [d removeVolatileDomainForName:NSArgumentDomain];
+
+  using recomp::gen::ParseRadarZoomDelayMs;
+  EXPECT(ParseRadarZoomDelayMs("-5") == 0);
+  EXPECT(ParseRadarZoomDelayMs("60001") == 60000);
+  EXPECT(ParseRadarZoomDelayMs("99999999999999999999999") == 60000);
+  EXPECT(ParseRadarZoomDelayMs("1200ms") == 3000);
+}
+
 }  // namespace
 
 int main() {
@@ -368,6 +395,7 @@ int main() {
     TestTvDefaults();
     TestLauncherLanguage();
     TestRayTracing();
+    TestRadarZoomDelay();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");

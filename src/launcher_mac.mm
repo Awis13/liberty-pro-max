@@ -440,6 +440,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSPopUpButton* fov;
 @property(strong) NSPopUpButton* bloom;
 @property(strong) NSButton* fastLoading;
+@property(strong) NSTextField* radarZoomDelay;
 @property(strong) NSButton* stunPunch;
 @property(strong) NSButton* executions;
 @property(strong) NSMutableArray<NSButton*>* fixes;
@@ -674,6 +675,13 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     } else if (AdvancedFixShown(f)) {
       [rows addObject:@[ fixesLabelled ? NSGridCell.emptyContentView : [self label:@"Fixes:"], b ]];
       fixesLabelled = YES;
+      if ([f.key isEqualToString:@"RadarZoomDelay"]) {
+        self.radarZoomDelay = [NSTextField textFieldWithString:@(LauncherRadarZoomDelayMs(d)).stringValue];
+        self.radarZoomDelay.toolTip = @"0 to 60000 ms. The default is 3000 ms.";
+        [self.radarZoomDelay setAccessibilityLabel:@"Radar zoom hold in milliseconds"];
+        [self.radarZoomDelay.widthAnchor constraintEqualToConstant:86].active = YES;
+        [rows addObject:@[ [self label:@"Radar zoom hold (ms):"], self.radarZoomDelay ]];
+      }
     }
   }
   NSGridView* extras = [NSGridView gridViewWithViews:extraRows];
@@ -688,6 +696,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   adv.rowSpacing = 10;
   adv.columnSpacing = 10;
   [adv columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+  [adv cellForView:self.radarZoomDelay].xPlacement = NSGridCellPlacementLeading;
   adv.rowAlignment = NSGridRowAlignmentFirstBaseline;
   const bool rays = recomp::gfx::RtSupportedHere();
   [adv cellForView:self.rayTracing].row.hidden = !rays;
@@ -874,6 +883,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kRayTracingKey, @(self.rayTracing.indexOfSelectedItem));
   Store(d, kFovKey, @(self.fov.indexOfSelectedItem));
   Store(d, kFastLoadingKey, @(self.fastLoading.state == NSControlStateValueOn));
+  NSString* radarDelay = self.radarZoomDelay.currentEditor.string ?: self.radarZoomDelay.stringValue;
+  Store(d, kRadarZoomDelayMsKey, @(recomp::gen::ParseRadarZoomDelayMs(radarDelay.UTF8String)));
   Store(d, kStunPunchKey, @(self.stunPunch.state == NSControlStateValueOn));
   Store(d, kExecutionsKey, @(self.executions.state == NSControlStateValueOn));
   for (NSUInteger i = 0; i < self.fixes.count; i++)

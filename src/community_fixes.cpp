@@ -24,7 +24,8 @@
 //     of its texture;
 //   GTAIV_RETICLE_HEALTH: the aimed-at ped's health on the reticle with
 //     keyboard and mouse too;
-//   GTAIV_RADAR_ZOOM_DELAY: the radar stays zoomed out 3 s after the key;
+//   GTAIV_RADAR_ZOOM_DELAY: keep the radar zoomed out after release for
+//     GTAIV_RADAR_ZOOM_DELAY_MS (3000 ms by default);
 //   GTAIV_TRAIN_LANES: cars do not swerve under trains on the bridges;
 //   GTAIV_DATE_FIX: the date does not go back a day when dying, busted or
 //     respraying in the evening;
@@ -257,21 +258,26 @@ void hook_004A8866(Ctx& c) {  // test al, al; jne
   TestFlags8(c, ReticleHealth() ? 1 : uint8_t(c.eax));
 }
 
-// CRadarNY: the radar is zoomed out while the key is held (004B3770 says
-// whether it is); it stays out 3 s after.
+// CRadarNY: keep the zoom out for the configured time after the key is released.
 void hook_004B29F2(Ctx& c) {
-  static const bool on = OptionOn("GTAIV_RADAR_ZOOM_DELAY", true);
-  static uint32_t until;  // the game's clock, ms
+  static const uint32_t delay = OptionOn("GTAIV_RADAR_ZOOM_DELAY", true)
+      ? ParseRadarZoomDelayMs(std::getenv("GTAIV_RADAR_ZOOM_DELAY_MS")) : 0;
   const uint32_t held = uint32_t(CallGuest(c, 0x004B3770, {})) & 0xFF;
-  if (!on) {
+  if (!delay) {
     c.eax = held;
     return;
   }
   const uint32_t now = Rd32(0x010FCB6C);
-  constexpr uint32_t kDelay = 3000;
-  if (held) until = now + kDelay;
-  else if (until - now > kDelay) until = 0;  // a clock reset (a save loaded)
-  c.eax = held || now < until ? 1 : 0;
+  static uint32_t lastHeld;
+  static bool active;
+  if (held) {
+    lastHeld = now;
+    active = true;
+  } else if (active && now - lastHeld >= delay) {
+    // Unsigned elapsed time spans a clock wrap. A backward reset expires it.
+    active = false;
+  }
+  c.eax = active;
 }
 
 // CCarAI::WeaveThroughCarsSectorList: a vehicle within 8 m up or down is

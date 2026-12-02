@@ -12,6 +12,7 @@
 #include <string>
 
 #include "episode_files.h"
+#include "option.h"
 
 namespace {
 
@@ -102,6 +103,10 @@ NSString* const kReflectionsKey = @"ReflectionResolution";
 // rt_support.h.
 NSString* const kRayTracingKey = @"RayTracing";
 NSString* const kFastLoadingKey = @"FastLoading";
+NSString* const kRadarZoomDelayMsKey = @"RadarZoomDelayMs";
+inline int LauncherRadarZoomDelayMs(NSUserDefaults* d) {
+  return recomp::gen::ParseRadarZoomDelayMs([d stringForKey:kRadarZoomDelayMsKey].UTF8String);
+}
 NSString* const kFovKey = @"ExtraFieldOfView";  // 0-4: +0, +5, +10, +15, +20 degrees
 NSString* const kStunPunchKey = @"StunPunchAnywhere";
 NSString* const kExecutionsKey = @"ExecutionsAnywhere";
@@ -178,7 +183,7 @@ const Fix kFixes[] = {
     {@"SaveHealthCap", "GTAIV_SAVE_HEALTH_CAP", @"Health from a save at most a full bar (trainer saves)"},
     {@"SaveLiveChecksum", "GTAIV_SAVE_LIVE_CHECKSUM", @"Saves made with Games for Windows Live can be loaded (checked by their own sum)"},
     {@"SaveSync", "GTAIV_SAVE_SYNC", @"Saves synced with your iPad, iPhone and Apple TV at start and quit (Apple TV: needs Xcode)"},
-    {@"RadarZoomDelay", "GTAIV_RADAR_ZOOM_DELAY", @"Radar stays zoomed out for 3 seconds"},
+    {@"RadarZoomDelay", "GTAIV_RADAR_ZOOM_DELAY", @"Keep the radar zoomed out after release"},
     {@"TrainLanes", "GTAIV_TRAIN_LANES", @"Cars do not swerve under trains"},
     {@"DateFix", "GTAIV_DATE_FIX", @"Date does not go back after dying or arrest"},
     {@"NoMemRestrict", "GTAIV_NO_MEM_RESTRICT", @"City not held back from loading by the game's memory limit"},
@@ -416,6 +421,7 @@ void RegisterDefaults(NSUserDefaults* d) {
       [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
+  defaults[kRadarZoomDelayMsKey] = @(recomp::gen::kDefaultRadarZoomDelayMs);
   [d registerDefaults:defaults];
 }
 
@@ -507,6 +513,7 @@ void ApplyOptions(NSUserDefaults* d) {
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
+  setenv("GTAIV_RADAR_ZOOM_DELAY_MS", std::to_string(LauncherRadarZoomDelayMs(d)).c_str(), 1);
   setenv("GTAIV_ACHIEVEMENT_STYLE",
          AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
   setenv("GTAIV_ACHIEVEMENT_POSITION",

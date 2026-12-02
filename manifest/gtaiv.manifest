@@ -549,6 +549,7 @@ hook 007F1448 007F144D   # radio not retuned after a cutscene
 hook 0047C735 0047C73A   # pause menu: delay opening
 hook 0047D3F0 0047D3F5   # pause menu: delay resuming
 hook 008578A5 008578AB   # pause menu: delay at start
+hook 008577E6 008577EA   # save/load status update: optionally dismiss the loading state
 hook 00A41310 00A41316   # vehicle model budget (taxis everywhere)
 hook 00A41FED 00A41FF2
 hook 007F3DBC 007F3DC1   # atPool: some pools twice the size

@@ -719,6 +719,7 @@ hook 00A7D08A 00A7D092   # its inverse time step: 30
 hook 00A813F9 00A81403   # car camera swing back: faster with keyboard and mouse
 hook 00A81108 00A81115
 # Camera and controls (src/camera_controls.cpp).
+hook 00A79B88 00A79B8E   # TLAD motorcycle camera profile override (option)
 hook 00A8A6DA 00A8A6DE   # on-foot camera: no recentring 2 s after the right stick (option)
 hook 00A813F1 00A813F9   # car camera across: no recentring 2 s after mouse/stick (option)
 hook 00A81104 00A81108   # car camera up: the same

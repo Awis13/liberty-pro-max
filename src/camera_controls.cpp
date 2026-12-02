@@ -1,6 +1,7 @@
 // Camera and controls options from FusionFix (ThirteenAG and contributors,
 // GPL-3.0; done again for 1.0.8.0 by its ideas, its code not taken). Off
 // by default unless said otherwise, as FusionFix has them:
+//   GTAIV_TLAD_IV_BIKE_CAMERA: use the GTA IV motorcycle camera in TLAD;
 //   GTAIV_PAD_CAMERA_DELAY: on foot with a gamepad the camera does not
 //     swing back behind Niko for 2 s after the right stick moved it (the
 //     mouse's own delay is GTAIV_MOUSE_CAMERA_DELAY);
@@ -74,6 +75,13 @@ constexpr uint32_t kCameraDelayMs = 2000;
 bool Down(uint32_t io) { return uint8_t(Rd8(io + 6) ^ Rd8(io + 4)) > 0x7F; }
 
 }  // namespace
+
+// The motorcycle case in the vehicle camera selector first writes profile
+// 1 (GTA IV). This store replaces it with profile 7 only in TLAD.
+void hook_00A79B88(Ctx& c) {
+  static const bool useIv = OptionOn("GTAIV_TLAD_IV_BIKE_CAMERA", false);
+  if (!useIv) Wr32(c.eax, 7);
+}
 
 // CCamFollowPed: how strongly the camera swings back behind the player
 // this frame, (target - current heading) / time (divss xmm0, xmm1; stored

@@ -100,7 +100,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-109 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+110 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -130,6 +130,7 @@ The game was made for 30 fps; these keep it right at any frame rate.
 | Keep camera shake (hand-held, drunk, vehicles) | on |
 | Cutscene cameras steady, without sudden zooms or flicker at cuts | on |
 | Car camera swings back faster with keyboard and mouse | on |
+| Use the GTA IV motorcycle camera in TLAD | off |
 | Cinematic camera when vaulting walls and jacking cars | on |
 | Cinematic camera and slow motion on stunt jumps | on |
 | On foot, the camera waits 2 s after the mouse before recentring | on |

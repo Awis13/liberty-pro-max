@@ -162,6 +162,7 @@ const Fix kFixes[] = {
     {@"FixDrawDistance", "GTAIV_DRAW_DISTANCE_FIX", @"Draw distance settings apply from the start (costs fps)", false},
     {@"FixRadio", "GTAIV_RADIO_FIX", @"Radio keeps playing after cutscenes"},
     {@"InstantMenus", "GTAIV_INSTANT_MENUS", @"Pause menu opens and closes without delay"},
+    {@"SkipLoadingSpinner", "GTAIV_SKIP_LOADING_SPINNER", @"Skip the loading spinner", false},
     {@"VehicleBudget", "GTAIV_VEHICLE_BUDGET", @"More kinds of cars in traffic (no streets full of taxis)"},
     {@"BiggerPools", "GTAIV_BIGGER_POOLS", @"Twice the game's limits for people's actions and object lists"},
     {@"DrawableLimit", "GTAIV_DRAWABLE_LIMIT", @"No crash in \"In the Crosshairs\" at long draw distance"},

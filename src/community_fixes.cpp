@@ -8,6 +8,8 @@
 //   GTAIV_RADIO_FIX: the radio station keeps playing after a cutscene;
 //   GTAIV_INSTANT_MENUS: no waits entering and leaving the pause menu or
 //     before it can be opened at start;
+//   GTAIV_SKIP_LOADING_SPINNER (off by default): hide the disc and help
+//     message while loading a save;
 //   GTAIV_VEHICLE_BUDGET: twice the memory for vehicle models (streets of
 //     nothing but taxis), and twice the vehicle structures to match;
 //   GTAIV_BIGGER_POOLS: twice the task and pointer node pools;
@@ -140,6 +142,15 @@ bool InstantMenus() {
 void hook_0047C735(Ctx& c) { Push(c, InstantMenus() ? 20 : 400); }
 void hook_0047D3F0(Ctx& c) { Push(c, InstantMenus() ? 0 : 800); }
 void hook_008578A5(Ctx& c) { CmpFlags<4>(c, c.ecx, InstantMenus() ? 300 : 3000); }
+
+// Only state 2 shows SG_LOADING_PC. Skip its HUD call and keep the
+// active flag and timer that the save loader checks for completion.
+void hook_0085785C(Ctx& c) {
+  static const bool skip = OptionOn("GTAIV_SKIP_LOADING_SPINNER", false);
+  constexpr uint32_t kLoading = 2;
+  if (!skip || Rd32(c.esi + 8) != kLoading) CallGuest(c, 0x008ABA20, {});
+  c.esp += 0x38;  // The original HUD call pops its arguments (ret 0x38).
+}
 
 // The vehicle population's model memory budget ([00F49B98], 40 MB): when
 // a few models fill it (taxis above all) no other model is streamed in,

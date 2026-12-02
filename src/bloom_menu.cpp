@@ -1,4 +1,4 @@
-// FusionFix's PREF_BLOOM row, with the launcher choosing who may change it.
+// Optional FusionFix menu rows. The launcher chooses who may change them.
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -26,14 +26,25 @@ namespace recomp::gen {
 namespace {
 namespace fs = std::filesystem;
 
-bool MenuOwnsBloom() {
+struct ToggleSpec {
+  uint32_t id;
+  const char* key;
+  const char* label;
+  const char* owner;
+  const char* file;
+  const char* menu;
+};
+
+constexpr ToggleSpec kBloom{0xA5, "PREF_BLOOM", "Bloom", "GTAIV_BLOOM_OWNER", "bloom", "Display menu"};
+constexpr ToggleSpec kDialogue{0xC1, "PREF_ALTDIALOGUE", "Alt. Dialogues", "GTAIV_ALT_DIALOGUE_OWNER",
+                               "alternative-dialogues", "Audio menu"};
+
+bool MenuOwns(const ToggleSpec& spec) {
 #if TARGET_OS_OSX
-  static const bool enabled = [] {
-    const char* owner = std::getenv("GTAIV_BLOOM_OWNER");
-    return owner && std::strcmp(owner, "menu") == 0;
-  }();
-  return enabled;
+  const char* owner = std::getenv(spec.owner);
+  return owner && std::strcmp(owner, "menu") == 0;
 #else
+  (void)spec;
   return false;
 #endif
 }
@@ -43,23 +54,24 @@ bool LogTimecycle() {
   return log && *log && *log != '0';
 }
 
-struct BloomSetting {
+struct ToggleSetting {
+  const ToggleSpec& spec;
+  const bool menu_owned;
   fs::path path;
-  std::atomic<bool> enabled{OptionOn("GTAIV_BLOOM", true)};
-  std::atomic<bool> reload{false};
+  std::atomic<bool> enabled;
 
-  BloomSetting() {
-    if (MenuOwnsBloom()) {
-      // Use a separate path from the experimental integration's preferences.
-      path = fs::path(DataDir()) / "menu-settings" / "bloom";
+  ToggleSetting(const ToggleSpec& spec, bool initial)
+      : spec(spec), menu_owned(MenuOwns(spec)), enabled(initial) {
+    if (menu_owned) {
+      path = fs::path(DataDir()) / "menu-settings" / spec.file;
       std::ifstream input(path);
       std::string value, extra;
       if (input >> value && (value == "0" || value == "1") && !(input >> extra))
         enabled.store(value == "1", std::memory_order_relaxed);
     }
     if (LogTimecycle())
-      WarnF("gtaiv: Bloom %s from %s\n", enabled.load() ? "on" : "off",
-            MenuOwnsBloom() ? "Display menu" : "launcher");
+      WarnF("gtaiv: %s %s from %s\n", spec.label, enabled.load() ? "on" : "off",
+            menu_owned ? spec.menu : "launcher");
   }
 
   bool Save(bool value) const {
@@ -76,36 +88,52 @@ struct BloomSetting {
     return false;
   }
 
-  void Set(bool value) {
-    if (!MenuOwnsBloom() || enabled.load(std::memory_order_relaxed) == value) return;
+  bool Set(bool value) {
+    if (!menu_owned || enabled.load(std::memory_order_relaxed) == value) return false;
     if (!Save(value)) {
-      WarnF("gtaiv: could not save the Display menu's Bloom setting\n");
-      return;
+      WarnF("gtaiv: could not save %s from the %s\n", spec.label, spec.menu);
+      return false;
     }
     enabled.store(value, std::memory_order_relaxed);
-    reload.store(true, std::memory_order_release);
+    return true;
   }
 };
 
-BloomSetting& Bloom() {
-  static BloomSetting setting;
+ToggleSetting& Bloom() {
+  static ToggleSetting setting{kBloom, OptionOn("GTAIV_BLOOM", true)};
   return setting;
 }
 
-constexpr uint32_t kBloomPreference = 0xA5;
+ToggleSetting& AlternativeDialogues() {
+  static ToggleSetting setting{kDialogue, OptionOn("GTAIV_ALT_DIALOGUE", false)};
+  return setting;
+}
+
+ToggleSetting* CustomSetting(uint32_t id) {
+  if (id == kBloom.id) return &Bloom();
+  if (id == kDialogue.id) return &AlternativeDialogues();
+  return nullptr;
+}
+
+std::atomic<bool> g_reload_bloom{false};
 constexpr uint32_t kPreferences = 0x010FC0B8;
 constexpr uint32_t kScalers = 0x010FC3A8;
 
 uint32_t ReadPreference(uint32_t id) {
-  if (id == kBloomPreference) return Bloom().enabled.load(std::memory_order_relaxed);
+  if (const auto* setting = CustomSetting(id))
+    return setting->enabled.load(std::memory_order_relaxed);
   return Rd32(kPreferences + id * 4);
 }
 void WritePreference(uint32_t id, uint32_t value) {
-  if (id == kBloomPreference) Bloom().Set(value != 0);
-  else Wr32(kPreferences + id * 4, value);
+  if (auto* setting = CustomSetting(id)) {
+    if (setting->Set(value != 0) && id == kBloom.id)
+      g_reload_bloom.store(true, std::memory_order_release);
+    return;
+  }
+  Wr32(kPreferences + id * 4, value);
 }
 void WriteScaler(uint32_t id, uint32_t value) {
-  if (id != kBloomPreference) Wr32(kScalers + id * 4, value);
+  if (!CustomSetting(id)) Wr32(kScalers + id * 4, value);
 }
 
 struct FrontendFiles {
@@ -119,32 +147,36 @@ struct FrontendFiles {
 };
 
 // Keep each game's own layout. Only insert before the end marker of the two
-// Display pages. A custom layout that already supplies the row stays intact.
-bool InsertBloomRow(std::string& xml, std::string_view page) {
+// menu pages. A custom layout that already supplies the row stays intact.
+bool InsertToggleRow(std::string& xml, std::string_view page, const ToggleSpec& spec) {
   const std::string selector = "enum=\"" + std::string(page) + "\"";
   const size_t start = xml.find(selector);
   if (start == std::string::npos) return false;
   const size_t next = xml.find("</menu", start);
   const size_t end = xml.find("action=\"END_OF_MENU_OPTIONS\"", start);
   if (next == std::string::npos || end >= next) return false;
-  const size_t row = xml.find("value=\"PREF_BLOOM\"", start);
+  const std::string value = std::string("value=\"") + spec.key + "\"";
+  const size_t row = xml.find(value, start);
   if (row < next) return false;
   xml.insert(xml.rfind('<', end),
-             "<optionspc action=\"MENUOPT_ADJUST\" label=\"Bloom\" value=\"PREF_BLOOM\" "
-             "scaler=\"2\" displayValue=\"MENU_DISPLAY_ON_OFF\"/>\n");
+             std::string("<optionspc action=\"MENUOPT_ADJUST\" label=\"") + spec.label + "\" " + value +
+             " scaler=\"2\" displayValue=\"MENU_DISPLAY_ON_OFF\"/>\n");
   return true;
 }
 }  // namespace
 
 bool GtaivBloomEnabled() { return Bloom().enabled.load(std::memory_order_relaxed); }
+bool GtaivAlternativeDialogues() { return AlternativeDialogues().enabled.load(std::memory_order_relaxed); }
 
-std::string BloomMenuRedirect(const std::string& guest_path, const std::string& redirected) {
+std::string SettingsMenuRedirect(const std::string& guest_path, const std::string& redirected) {
   static thread_local bool resolving = false;
-  if (resolving || !MenuOwnsBloom()) return {};
+  if (resolving) return {};
   constexpr std::string_view suffix = "\\common\\data\\frontend_menus.xml";
   if (guest_path.size() < suffix.size() ||
       strcasecmp(guest_path.c_str() + guest_path.size() - suffix.size(), suffix.data()) != 0)
     return {};
+  const bool bloom = Bloom().menu_owned, dialogue = AlternativeDialogues().menu_owned;
+  if (!bloom && !dialogue) return {};
   // Resolve the real source through the normal install/overlay logic. The
   // nested redirect must not enter this function again.
   resolving = true;
@@ -159,16 +191,23 @@ std::string BloomMenuRedirect(const std::string& guest_path, const std::string& 
   std::ifstream in(source, std::ios::binary);
   if (!in) return {};
   std::string xml((std::istreambuf_iterator<char>(in)), {});
-  const bool pause = InsertBloomRow(xml, "SCR_DISPLAY");
-  const bool title = InsertBloomRow(xml, "SCR_TDISPLAY");
-  if (!pause && !title) return {};
+  bool changed = false;
+  if (bloom) {
+    changed |= InsertToggleRow(xml, "SCR_DISPLAY", kBloom);
+    changed |= InsertToggleRow(xml, "SCR_TDISPLAY", kBloom);
+  }
+  if (dialogue) {
+    changed |= InsertToggleRow(xml, "SCR_AUDIO", kDialogue);
+    changed |= InsertToggleRow(xml, "SCR_TAUDIO", kDialogue);
+  }
+  if (!changed) return {};
 
   if (files.directory.empty()) {
     const auto drive = fs::path(DataDir()) / "drive_c";
     std::error_code ec;
     fs::create_directories(drive, ec);
     if (ec) return {};
-    std::string directory = (drive / ".liberty-bloom-XXXXXX").string();
+    std::string directory = (drive / ".liberty-menu-XXXXXX").string();
     if (!mkdtemp(directory.data())) return {};
     files.directory = directory;
   }
@@ -182,9 +221,9 @@ std::string BloomMenuRedirect(const std::string& guest_path, const std::string& 
 }
 
 void GtaivBloomSettingsFrame(Ctx& c) {
-  if (!MenuOwnsBloom() || !Bloom().reload.load(std::memory_order_acquire) ||
+  if (!g_reload_bloom.load(std::memory_order_acquire) ||
       !Rd32(0x00F488EC) || Rd8(0x018CB06C)) return;
-  if (!Bloom().reload.exchange(false, std::memory_order_acq_rel)) return;
+  if (!g_reload_bloom.exchange(false, std::memory_order_acq_rel)) return;
   hook::KeepRegs keep(c);
   CallGuest(c, 0x00A3B450, {});  // reload the active episode's timecycle
   if (LogTimecycle())
@@ -193,11 +232,15 @@ void GtaivBloomSettingsFrame(Ctx& c) {
 
 void f_0049BD90_lifted(Ctx& c);
 void f_0049BD90(Ctx& c) {
-  if (MenuOwnsBloom() && c.edi &&
-      strcasecmp(reinterpret_cast<const char*>(GPtr(c.edi)), "PREF_BLOOM") == 0) {
-    c.eax = kBloomPreference;
-    c.esp += 4;
-    return;
+  if (c.edi) {
+    const auto* key = reinterpret_cast<const char*>(GPtr(c.edi));
+    for (const auto* setting : {&Bloom(), &AlternativeDialogues()}) {
+      if (setting->menu_owned && strcasecmp(key, setting->spec.key) == 0) {
+        c.eax = setting->spec.id;
+        c.esp += 4;
+        return;
+      }
+    }
   }
   f_0049BD90_lifted(c);
 }
@@ -205,7 +248,7 @@ void f_0049BD90(Ctx& c) {
 void hook_0048DB56(Ctx& c) { WriteScaler(c.ecx, c.edx); }
 void hook_0048E4B7(Ctx& c) { WriteScaler(c.ebp, c.edi); }
 void hook_0049BD38(Ctx& c) { WriteScaler(c.ecx, c.eax); }
-void hook_007BEF34(Ctx& c) { c.eax = c.eax == kBloomPreference ? 2 : Rd32(kScalers + c.eax * 4); }
+void hook_007BEF34(Ctx& c) { c.eax = CustomSetting(c.eax) ? 2 : Rd32(kScalers + c.eax * 4); }
 void hook_007C3F0F(Ctx& c) { c.ecx = ReadPreference(c.ecx); }
 void hook_007C4785(Ctx& c) { hook::SetLane0(c.xmm[1], float(int32_t(ReadPreference(c.eax)))); }
 void hook_007C9CE4(Ctx& c) { c.ebx = ReadPreference(c.ecx); }

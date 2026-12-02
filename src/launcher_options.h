@@ -144,6 +144,19 @@ inline void ApplyBloomOwner(NSUserDefaults* d) {
   else unsetenv("GTAIV_BLOOM_OWNER");
 }
 
+NSString* const kAltDialogueKey = @"AltDialogue";
+NSString* const kAltDialogueInGameKey = @"AltDialogueInGame";
+
+inline NSInteger AltDialogueSelection(NSUserDefaults* d) {
+  if ([d boolForKey:kAltDialogueInGameKey]) return 2;
+  return [d boolForKey:kAltDialogueKey] ? 1 : 0;
+}
+
+inline void ApplyAltDialogueOwner(NSUserDefaults* d) {
+  if ([d boolForKey:kAltDialogueInGameKey]) setenv("GTAIV_ALT_DIALOGUE_OWNER", "menu", 1);
+  else unsetenv("GTAIV_ALT_DIALOGUE_OWNER");
+}
+
 // Advanced, the community's fixes (community_fixes.cpp, widescreen.cpp):
 // each a checkbox, on unless the player turns it off. Extras, the port's
 // own additions: a tab (Mac) and a section (iPad, iPhone) of their own,

@@ -343,6 +343,25 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestAltDialogueOwnership() {
+  auto* d = [NSUserDefaults standardUserDefaults];
+  RegisterDefaults(d);
+  [d setVolatileDomain:@{kAltDialogueKey:@NO, kAltDialogueInGameKey:@YES} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  ApplyAltDialogueOwner(d);
+  EXPECT(AltDialogueSelection(d) == 2);
+  EXPECT(std::string(std::getenv("GTAIV_ALT_DIALOGUE") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_ALT_DIALOGUE_OWNER") ?: "") == "menu");
+
+  [d setVolatileDomain:@{kAltDialogueKey:@YES, kAltDialogueInGameKey:@NO} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  ApplyAltDialogueOwner(d);
+  EXPECT(AltDialogueSelection(d) == 1);
+  EXPECT(std::string(std::getenv("GTAIV_ALT_DIALOGUE") ?: "") == "1");
+  EXPECT(std::getenv("GTAIV_ALT_DIALOGUE_OWNER") == nullptr);
+  [d removeVolatileDomainForName:NSArgumentDomain];
+}
+
 }  // namespace
 
 int main() {
@@ -363,6 +382,7 @@ int main() {
     TestSharpening();
     TestConsoleGamma();
     TestBloomOwnership();
+    TestAltDialogueOwnership();
     TestColourFilter();
     TestEpisodesNote();
     TestTvDefaults();

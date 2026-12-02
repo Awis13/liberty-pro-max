@@ -19,6 +19,11 @@ turn them on. The list and the toast style are on the **Achievements** tab.
 a switch. Most fixes follow FusionFix's and ZolikaPatch's (by what they do;
 their code is not used), some are this port's own.
 
+**Alternative Dialogues** is Off by default. On selects alternative
+conversations at mission start in GTA IV, TLAD and TBoGT.
+**Use in-game setting (Audio)** lets the title and pause Audio menus
+save their own choice. Explicit launcher choices take effect at launch.
+
 On the iPad and iPhone the settings screen has the same in sections: **Game**
 (touch controls, continuing the last save, skipping the start screens, the
 game's language, mods, fast loading, stun punch and executions on anyone), **Extras**, **Graphics**

@@ -19,6 +19,12 @@ turn them on. The list and the toast style are on the **Achievements** tab.
 a switch. Most fixes follow FusionFix's and ZolikaPatch's (by what they do;
 their code is not used), some are this port's own.
 
+In Mac Advanced, **Radar zoom hold (ms)** sets how long the radar stays
+zoomed out after release. The default is 3000 ms. Enter a value from 0
+to 60000 ms. Zero gives the game its usual hold-to-zoom behavior, as does
+turning the checkbox off. When starting without the launcher, set the
+duration with `GTAIV_RADAR_ZOOM_DELAY_MS`.
+
 On the iPad and iPhone the settings screen has the same in sections: **Game**
 (touch controls, continuing the last save, skipping the start screens, the
 game's language, mods, fast loading, stun punch and executions on anyone), **Extras**, **Graphics**
@@ -154,7 +160,7 @@ The game was made for 30 fps; these keep it right at any frame rate.
 | Mouse cursor scaled to the screen | on |
 | Menu cursor hidden while playing with a gamepad | on |
 | Target health on the reticle with the mouse | on |
-| Radar stays zoomed out for 3 seconds | on |
+| Keep the radar zoomed out after release | on |
 | Pause menu opens and closes without delay | on |
 | Right click goes back in menus and steps an option down | on |
 | Pause menu shows the game's version, the archives open and memory use | off |

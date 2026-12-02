@@ -2,6 +2,7 @@
 // "0" off, unset its default.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
@@ -12,6 +13,17 @@ inline bool OptionOn(const char* name, bool def) {
 }
 
 namespace recomp::gen {
+inline constexpr int kDefaultRadarZoomDelayMs = 3000;
+inline constexpr int kMaxRadarZoomDelayMs = 60000;
+
+inline int ParseRadarZoomDelayMs(const char* value) {
+  if (!value || !*value) return kDefaultRadarZoomDelayMs;
+  char* end = nullptr;
+  const long delay = std::strtol(value, &end, 10);
+  if (end == value || *end) return kDefaultRadarZoomDelayMs;
+  return static_cast<int>(std::clamp<long>(delay, 0, kMaxRadarZoomDelayMs));
+}
+
 // The episodes' option, GTAIV_EPISODES, with its fallback: the one reader
 // (src/episodes.cpp).
 bool EpisodesOn();

@@ -73,6 +73,25 @@ int main() {
         check(getenv(f.env) && std::strcmp(getenv(f.env),on ? "1" : "0") == 0,f.env);
       }
     }
+    [d removeObjectForKey:kCenteredCarCameraKey];
+    // Both launchers preserve an earlier Off/On choice and clear delegation
+    // when the player gives the setting back to the launcher.
+    for (bool tv : {false,true}) {
+      check(CenteredCarCameraSelection(d) == 0,"centred car camera defaults off");
+      StoreCenteredCarCameraSelection(d, 1);
+      check(CenteredCarCameraSelection(d) == 1,"launcher remembers On");
+      StoreCenteredCarCameraSelection(d, 2);
+      ApplyMobileOptions(d,tv,60);
+      check(CenteredCarCameraSelection(d) == 2,"launcher remembers Controls ownership");
+      check([d boolForKey:kCenteredCarCameraKey],"Controls preserves the earlier On choice");
+      check(getenv("GTAIV_CENTERED_CAR_CAMERA_OWNER") &&
+            std::strcmp(getenv("GTAIV_CENTERED_CAR_CAMERA_OWNER"),"menu") == 0,
+            "Controls ownership reaches the game");
+      StoreCenteredCarCameraSelection(d, 0);
+      ApplyMobileOptions(d,tv,60);
+      check(getenv("GTAIV_CENTERED_CAR_CAMERA_OWNER") == nullptr,"Off clears Controls ownership");
+      check(std::strcmp(getenv("GTAIV_CENTERED_CAR_CAMERA"),"0") == 0,"Off reaches the game");
+    }
     [d removePersistentDomainForName:suite];
     NSString* install = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     [NSFileManager.defaultManager createDirectoryAtPath:install withIntermediateDirectories:YES attributes:nil error:nil];

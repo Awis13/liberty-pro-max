@@ -144,6 +144,20 @@ inline void ApplyBloomOwner(NSUserDefaults* d) {
   else unsetenv("GTAIV_BLOOM_OWNER");
 }
 
+// Preserve the existing launcher override while Controls owns the setting.
+NSString* const kCenteredCarCameraKey = @"CenteredCarCamera";
+NSString* const kCenteredCarCameraInGameKey = @"CenteredCarCameraInGame";
+
+inline NSInteger CenteredCarCameraSelection(NSUserDefaults* d) {
+  if ([d boolForKey:kCenteredCarCameraInGameKey]) return 2;
+  return [d boolForKey:kCenteredCarCameraKey] ? 1 : 0;
+}
+
+inline void StoreCenteredCarCameraSelection(NSUserDefaults* d, NSInteger selection) {
+  [d setBool:selection == 2 forKey:kCenteredCarCameraInGameKey];
+  if (selection < 2) [d setBool:selection == 1 forKey:kCenteredCarCameraKey];
+}
+
 // Advanced, the community's fixes (community_fixes.cpp, widescreen.cpp):
 // each a checkbox, on unless the player turns it off. Extras, the port's
 // own additions: a tab (Mac) and a section (iPad, iPhone) of their own,
@@ -507,6 +521,10 @@ void ApplyOptions(NSUserDefaults* d) {
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
+  if ([d boolForKey:kCenteredCarCameraInGameKey])
+    setenv("GTAIV_CENTERED_CAR_CAMERA_OWNER", "menu", 1);
+  else
+    unsetenv("GTAIV_CENTERED_CAR_CAMERA_OWNER");
   setenv("GTAIV_ACHIEVEMENT_STYLE",
          AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
   setenv("GTAIV_ACHIEVEMENT_POSITION",

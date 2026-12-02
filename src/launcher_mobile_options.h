@@ -63,6 +63,29 @@ inline const Fix& MobileFix(NSInteger index, bool tv) {
   for (const Fix& f : kFixes) if (MobileFixShown(f,tv) && index-- == 0) return f;
   return kFixes[0];
 }
+// Keep both return-speed choices directly after the switch in Fixes.
+inline NSInteger MobileVehicleReturnSpeedStart(bool tv) {
+  NSInteger row = 0;
+  for (const Fix& f : kFixes) {
+    if (!MobileFixShown(f, tv)) continue;
+    ++row;
+    if ([f.key isEqual:kCustomVehicleReturnSpeedKey]) break;
+  }
+  return row;
+}
+inline NSInteger MobileFixRowCount(bool tv) {
+  return MobileFixCount(tv) + VehicleCameraReturnSpeedRows().count;
+}
+inline NSArray* MobileVehicleReturnSpeedRow(NSInteger row, bool tv) {
+  row -= MobileVehicleReturnSpeedStart(tv);
+  NSArray* choices = VehicleCameraReturnSpeedRows();
+  return row >= 0 && row < NSInteger(choices.count) ? choices[row] : nil;
+}
+inline const Fix& MobileFixAtRow(NSInteger row, bool tv) {
+  const NSInteger choices = VehicleCameraReturnSpeedRows().count;
+  if (row >= MobileVehicleReturnSpeedStart(tv) + choices) row -= choices;
+  return MobileFix(row, tv);
+}
 inline void RegisterMobileDefaults(NSUserDefaults* d, bool tv) {
   RegisterDefaults(d);
   if (tv) {

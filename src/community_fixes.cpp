@@ -91,6 +91,7 @@
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 #include "script_natives.h"
+#include "vehicle_camera_return_speed.h"
 #include "water_surface.h"
 
 namespace recomp::gen {
@@ -703,12 +704,25 @@ void hook_008FC1A5(Ctx& c) {
 namespace {
 float CarCameraReturn(Ctx& c, float v, float time) {
   static const bool on = OptionOn("GTAIV_CAR_CAMERA_RETURN", true);
-  if (!on) return v / time;
+  static const bool custom = OptionOn("GTAIV_CUSTOM_VEHICLE_CAMERA_RETURN_SPEED", false);
+  if (!custom && !on) return v / time;
   KeepRegs keep(c);  // no call here in the game's code
-  const uint32_t pad = uint32_t(CallGuest(c, 0x0086A1A0, {1}));
-  if (pad && Rd8(pad + 0x328D) == 0) return v / time;
-  if (Rd32(0x017945D0) || Rd32(0x017945C0)) return 0.0f;
-  return v / (time * 0.7f);
+  if (on) {
+    const uint32_t pad = uint32_t(CallGuest(c, 0x0086A1A0, {1}));
+    const bool keyboard = !pad || Rd8(pad + 0x328D) != 0;
+    if (keyboard && (Rd32(0x017945D0) || Rd32(0x017945C0))) return 0.0f;
+    if (!custom) return keyboard ? v / (time * 0.7f) : v / time;
+  }
+  static const auto step = [](const char* key, int fallback) {
+    const char* e = std::getenv(key);
+    return e && *e >= '0' && *e <= '7' && !e[1] ? *e - '0' : fallback;
+  };
+  static const gtaiv::VehicleCameraReturnSpeeds speeds{
+      step("GTAIV_VEHICLE_MOUSE_RETURN_SPEED", 3), step("GTAIV_VEHICLE_PAD_RETURN_SPEED", 0)};
+  // Use the game's last-input test here. The legacy mouse guard above
+  // retains its own keyboard byte.
+  const bool using_controller = uint8_t(CallGuest(c, 0x00B4D3D0, {})) != 0;
+  return gtaiv::VehicleCameraReturnSpeed(v, time, using_controller, speeds);
 }
 }  // namespace
 void hook_00A813F9(Ctx& c) {  // divss xmm0, xmm1; movss [esp+58], xmm0

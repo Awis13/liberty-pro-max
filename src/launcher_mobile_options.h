@@ -63,6 +63,29 @@ inline const Fix& MobileFix(NSInteger index, bool tv) {
   for (const Fix& f : kFixes) if (MobileFixShown(f,tv) && index-- == 0) return f;
   return kFixes[0];
 }
+// Keep both duration choices directly after the switch in Fixes.
+inline NSInteger MobileVehicleDelayStart(bool tv) {
+  NSInteger row = 0;
+  for (const Fix& f : kFixes) {
+    if (!MobileFixShown(f, tv)) continue;
+    ++row;
+    if ([f.key isEqual:kCustomVehicleDelayKey]) break;
+  }
+  return row;
+}
+inline NSInteger MobileFixRowCount(bool tv) {
+  return MobileFixCount(tv) + VehicleCameraDelayRows().count;
+}
+inline NSArray* MobileVehicleDelayRow(NSInteger row, bool tv) {
+  row -= MobileVehicleDelayStart(tv);
+  NSArray* choices = VehicleCameraDelayRows();
+  return row >= 0 && row < NSInteger(choices.count) ? choices[row] : nil;
+}
+inline const Fix& MobileFixAtRow(NSInteger row, bool tv) {
+  const NSInteger choices = VehicleCameraDelayRows().count;
+  if (row >= MobileVehicleDelayStart(tv) + choices) row -= choices;
+  return MobileFix(row, tv);
+}
 inline void RegisterMobileDefaults(NSUserDefaults* d, bool tv) {
   RegisterDefaults(d);
   if (tv) {

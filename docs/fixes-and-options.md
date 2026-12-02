@@ -133,7 +133,7 @@ The game was made for 30 fps; these keep it right at any frame rate.
 | Cinematic camera when vaulting walls and jacking cars | on |
 | Cinematic camera and slow motion on stunt jumps | on |
 | On foot, the camera waits 2 s after the mouse before recentring | on |
-| Car camera centred behind the car (Off, On, or Controls) | off |
+| Car camera centred behind the car | off |
 | On-foot camera centred behind the player | off |
 | On foot with a gamepad: camera waits 2 s before recentring | off |
 | In vehicles: camera waits 2 s before recentring | off |
@@ -143,11 +143,6 @@ The game was made for 30 fps; these keep it right at any frame rate.
 | Video editor: free camera without bounds | on |
 | Drive-by shots land in the crosshair when high up | on |
 | No motion blur flicker while the camera shakes (drunk) | on |
-
-Choose **Use in-game setting (Controls)** (**Controls** on iPad and iPhone) to put
-**Center Car Cam** in the game's title and pause Controls menus. The game saves
-this choice for the current profile. **Off** and **On** use the launcher's
-choice. The separate on-foot camera still has its own switch.
 
 #### Wide screens and the interface
 
@@ -270,6 +265,11 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 <!-- fixes:end -->
 
 </details>
+
+Choose **Use in-game setting (Controls)** (**Controls** on iPad and iPhone) to put
+**Center Car Cam** in the game's title and pause Controls menus. The game saves
+this choice for the current profile. **Off** and **On** use the launcher's
+choice. The separate on-foot camera still has its own switch.
 
 With turn indicators on, flick the left stick to set an indicator before a
 turn; flick the same way to turn it off.

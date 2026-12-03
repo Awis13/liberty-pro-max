@@ -59,6 +59,8 @@ to resume it. Play warns when the transfer marker is not ready. After the
 transfer has stopped, **Try Existing Files** can start an existing install
 without removing the marker; incomplete game files may still fail to load.
 The recovery action is unavailable when `GTAIV.exe` is missing or empty.
+A `GTAIV.exe` that is not version 1.0.8.0 does not disable it: the app
+then closes at Play, and `log.txt` names the file.
 
 The app's icon is made on your Mac from the logo in your own game files,
 as on the iPad.

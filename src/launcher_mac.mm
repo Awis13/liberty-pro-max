@@ -32,6 +32,7 @@
 
 #include "achievement_overlay.h"
 #include "achievements.h"
+#include "game_exe.h"
 #include "launcher_options.h"
 #include "save_paths.h"
 #include "runtime/gfx/prewarm.h"
@@ -40,9 +41,26 @@
 
 namespace {
 
-bool HasGame(NSString* dir) {
-  return dir.length &&
-         [NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:@"GTAIV.exe"]];
+// A folder the game can start from (game_exe.h): the game's, and with the
+// executable the game's code is from, the folder's or the app's own copy.
+game_exe::Folder GameFolder(NSString* dir) {
+  return game_exe::Check(game_exe::Resources(), dir.length ? dir.fileSystemRepresentation : "");
+}
+
+bool HasGame(NSString* dir) { return GameFolder(dir) == game_exe::Folder::kReady; }
+
+// What to tell the player of a folder the game cannot start from; nil for
+// one it can. Each sentence must fit one line of the window: its label
+// does not wrap.
+NSString* FolderProblem(game_exe::Folder folder) {
+  switch (folder) {
+    case game_exe::Folder::kReady: return nil;
+    case game_exe::Folder::kNoGame:
+      return @"Choose the folder of your Grand Theft Auto IV (PC) install: the one with GTAIV.exe.";
+    case game_exe::Folder::kUnsupported:
+      return @"This is not Rockstar's GTAIV.exe 1.0.8.0. For the Complete Edition, build the app with the Builder and Patch 8.";
+  }
+  return nil;
 }
 
 // The arguments this process was given: a game folder to start with and
@@ -831,8 +849,9 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 
 - (void)showFolder {
   self.folderField.stringValue = self.folder.length ? self.folder.stringByAbbreviatingWithTildeInPath : @"Not chosen";
-  const bool ok = HasGame(self.folder);
-  self.problem.stringValue = ok ? @"" : @"Choose the folder of your Grand Theft Auto IV (PC) install: the one with GTAIV.exe.";
+  NSString* problem = FolderProblem(GameFolder(self.folder));
+  const bool ok = problem == nil;
+  self.problem.stringValue = problem ?: @"";
   self.problem.hidden = ok;
   self.play.enabled = ok;
   NSString* note = EpisodesNote(self.folder);

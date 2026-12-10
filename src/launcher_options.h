@@ -144,6 +144,19 @@ inline void ApplyBloomOwner(NSUserDefaults* d) {
   else unsetenv("GTAIV_BLOOM_OWNER");
 }
 
+NSString* const kStuntJumpCameraKey = @"StuntJumpCamera";
+NSString* const kStuntJumpCameraInGameKey = @"StuntJumpCameraInGame";
+
+inline NSInteger StuntJumpCameraSelection(NSUserDefaults* d) {
+  if ([d boolForKey:kStuntJumpCameraInGameKey]) return 2;
+  return [d boolForKey:kStuntJumpCameraKey] ? 1 : 0;
+}
+
+inline void ApplyStuntJumpCameraOwner(NSUserDefaults* d) {
+  if ([d boolForKey:kStuntJumpCameraInGameKey]) setenv("GTAIV_STUNT_JUMP_CAMERA_OWNER", "menu", 1);
+  else unsetenv("GTAIV_STUNT_JUMP_CAMERA_OWNER");
+}
+
 // Advanced, the community's fixes (community_fixes.cpp, widescreen.cpp):
 // each a checkbox, on unless the player turns it off. Extras, the port's
 // own additions: a tab (Mac) and a section (iPad, iPhone) of their own,

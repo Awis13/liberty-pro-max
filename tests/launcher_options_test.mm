@@ -343,6 +343,25 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestStuntJumpCameraOwnership() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.stunt_jump_camera"];
+  RegisterDefaults(d);
+  EXPECT(StuntJumpCameraSelection(d) == 1);
+  [d setVolatileDomain:@{kStuntJumpCameraKey:@NO, kStuntJumpCameraInGameKey:@YES} forName:NSArgumentDomain];
+  EXPECT(StuntJumpCameraSelection(d) == 2);
+  ApplyOptions(d);
+  ApplyStuntJumpCameraOwner(d);
+  EXPECT(std::string(std::getenv("GTAIV_STUNT_JUMP_CAMERA") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_STUNT_JUMP_CAMERA_OWNER") ?: "") == "menu");
+  [d setVolatileDomain:@{kStuntJumpCameraKey:@NO, kStuntJumpCameraInGameKey:@NO} forName:NSArgumentDomain];
+  EXPECT(StuntJumpCameraSelection(d) == 0);
+  ApplyOptions(d);
+  ApplyStuntJumpCameraOwner(d);
+  EXPECT(std::getenv("GTAIV_STUNT_JUMP_CAMERA_OWNER") == nullptr);
+  EXPECT(std::string(std::getenv("GTAIV_STUNT_JUMP_CAMERA") ?: "") == "0");
+  [d removeVolatileDomainForName:NSArgumentDomain];
+}
+
 }  // namespace
 
 int main() {
@@ -363,6 +382,7 @@ int main() {
     TestSharpening();
     TestConsoleGamma();
     TestBloomOwnership();
+    TestStuntJumpCameraOwnership();
     TestColourFilter();
     TestEpisodesNote();
     TestTvDefaults();

@@ -145,6 +145,14 @@ bloom from the launcher. **On** is the game's default. **Use in-game setting
 that menu choice for the next time you delegate control. The first time,
 it starts from your last launcher On or Off choice.
 
+## Stunt Jump Camera on Mac
+
+In the launcher's **Advanced** tab, choose **Use in-game setting (Display)**
+to add **Stunt Jump Camera** to the title and pause Display menus. It starts
+with the last launcher choice, On by default, and saves changes made in the
+game. Off skips the cinematic camera and its slow motion. The jump can still
+count toward your progress.
+
 ## If something goes wrong
 
 The game's log is `~/Library/Logs/gtaiv.log` on the Mac (written anew at every

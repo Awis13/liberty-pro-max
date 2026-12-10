@@ -439,6 +439,8 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property BOOL denoiser;
 @property(strong) NSPopUpButton* fov;
 @property(strong) NSPopUpButton* bloom;
+@property(strong) NSButton* padIconsCheck;
+@property(strong) NSPopUpButton* padIconsStyle;
 @property(strong) NSButton* fastLoading;
 @property(strong) NSButton* stunPunch;
 @property(strong) NSButton* executions;
@@ -670,6 +672,19 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
         where.preferredMaxLayoutWidth = kNoteWidth;
         [extraRows addObject:@[ where ]];
       }
+      if ([f.key isEqualToString:@"PadIcons"]) {
+        self.padIconsCheck = b;
+        b.target = self;
+        b.action = @selector(padIconsChanged:);
+        self.padIconsStyle = [self popup:PadIconsStyleTitles()
+                                selected:PadIconsStyleIndex([d stringForKey:kPadIconsStyleKey])];
+        self.padIconsStyle.enabled = b.state == NSControlStateValueOn;
+        NSTextField* styleLabel = [NSTextField labelWithString:@"Icon layout:"];
+        NSStackView* styleRow = [NSStackView stackViewWithViews:@[ styleLabel, self.padIconsStyle ]];
+        styleRow.spacing = 8;
+        styleRow.edgeInsets = NSEdgeInsetsMake(0, 20, 0, 0);
+        [extraRows addObject:@[ styleRow ]];
+      }
       if ([f.key isEqualToString:@"Episodes"]) [extraRows addObject:@[ self.episodesNote ]];
     } else if (AdvancedFixShown(f)) {
       [rows addObject:@[ fixesLabelled ? NSGridCell.emptyContentView : [self label:@"Fixes:"], b ]];
@@ -886,6 +901,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     Store(d, kAchievementStyleKey, AchievementStyleKeys()[self.achievementsTab.style.indexOfSelectedItem]);
   if (self.achievementsTab.place)
     Store(d, kAchievementPositionKey, AchievementPositionKeys()[self.achievementsTab.place.indexOfSelectedItem]);
+  if (self.padIconsStyle)
+    Store(d, kPadIconsStyleKey, PadIconsStyleKeys()[self.padIconsStyle.indexOfSelectedItem]);
   for (NSUInteger i = 0; i < self.shaderChoices.count; i++)
     Store(d, kShaderChoices[i].key, @(self.shaderChoices[i].indexOfSelectedItem));
   Store(d, kSkipKey, @(self.skip.state == NSControlStateValueOn));
@@ -896,6 +913,10 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 // Sharpening follows TAA and MetalFX only: greyed with the others.
 - (void)antialiasingChanged:(id)sender {
   self.sharpening.enabled = SharpeningApplies(self.antialiasing.indexOfSelectedItem);
+}
+
+- (void)padIconsChanged:(id)sender {
+  self.padIconsStyle.enabled = self.padIconsCheck.state == NSControlStateValueOn;
 }
 
 - (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {

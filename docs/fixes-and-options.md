@@ -255,7 +255,7 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Turn indicators when steering, hazard lights after a crash | off |
 | Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators) | off |
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |
-| Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder) | off |
+| Pad icons: PlayStation, Xbox, Switch and Steam buttons on screen (needs their textures in the update folder) | off |
 | DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted | off |
 | Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods | on |
 | Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100) | off |

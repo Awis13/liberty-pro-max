@@ -866,7 +866,11 @@ replace 008905E0 ExtraContent_Load   # an episode's radio only in that episode (
 replace 008906B0 ExtraContent_LoadAudio   #   the same, the audio lists alone
 # The icons of the pad in use (src/pad_icons.cpp).
 hook 0088798D 0088798E   # the game's button textures loaded (push ebp): the other pads' sets beside them (GTAIV_PAD_ICONS)
+hook 007C5B03 007C5B08   # Controller Configuration diagram loaded (call 0x0085DF40): keep stock slot and report alternate sets
+hook 007C2465 007C246A   # Controller Configuration diagram drawn (call 0x0085CF20): substitute active set's diagram
 replace 00887E80 MenuManager_ReleaseButtonTextures   # the other pad sets released, the game's own given back
+replace 00B4DB30 PadIcons_GetControlValue   # GET_CONTROL_VALUE(99, 98/99): FusionFix script art-set query
+replace 00B09D60 PadIcons_GetTexture   # GET_TEXTURE: prefixed script button prompts (A/B/X/LT/RT)
 hook 007BC38E 007BC393   # the speaker setting the game mixes by: a surround placement for headphones or stereo while its output is 5.1 (GTAIV_SPATIAL_AUDIO)
 
 # The optional Bloom preference (src/bloom_menu.cpp). Custom values live

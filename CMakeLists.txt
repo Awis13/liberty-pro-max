@@ -282,6 +282,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_siren_lights_test tests/siren_lights_test.cpp)
   target_include_directories(gtaiv_siren_lights_test PRIVATE src)
   add_test(NAME siren_lights COMMAND gtaiv_siren_lights_test)
+  # Pad icon style selection and script-sprite matching (src/pad_icons_style.h).
+  add_executable(gtaiv_pad_icons_style_test tests/pad_icons_style_test.cpp)
+  target_include_directories(gtaiv_pad_icons_style_test PRIVATE src)
+  add_test(NAME pad_icons_style COMMAND gtaiv_pad_icons_style_test)
   # The tools' Python tests (tests/test_*.py), so that ctest runs them too.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)

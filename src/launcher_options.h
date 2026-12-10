@@ -129,6 +129,21 @@ inline NSInteger AchievementPositionIndex(NSString* key) {
   const NSUInteger i = [AchievementPositionKeys() indexOfObject:key.lowercaseString ?: @""];
   return i == NSNotFound ? 0 : NSInteger(i);
 }
+// GTAIV_PAD_ICONS_STYLE: automatic (first connected gamepad) or a fixed art set.
+NSString* const kPadIconsStyleKey = @"PadIconsStyle";
+inline NSArray<NSString*>* PadIconsStyleTitles() {
+  return @[
+    @"Automatic (connected pad)", @"Xbox 360", @"Xbox One / Series", @"PlayStation 3", @"PlayStation 4",
+    @"PlayStation 5", @"Nintendo Switch", @"Steam Deck", @"Steam Controller"
+  ];
+}
+inline NSArray<NSString*>* PadIconsStyleKeys() {
+  return @[ @"auto", @"xbox360", @"xbone", @"ps3", @"ps4", @"ps5", @"switch", @"steamdeck", @"steamcontroller" ];
+}
+inline NSInteger PadIconsStyleIndex(NSString* key) {
+  const NSUInteger i = [PadIconsStyleKeys() indexOfObject:key.lowercaseString ?: @""];
+  return i == NSNotFound ? 0 : NSInteger(i);
+}
 
 // Keep the existing Bloom checkbox value for users upgrading the launcher.
 NSString* const kBloomKey = @"Bloom";
@@ -274,7 +289,7 @@ const Fix kFixes[] = {
     {@"TurnIndicators", "GTAIV_TURN_INDICATORS", @"Turn indicators when steering, hazard lights after a crash", false, true},
     {@"TurnIndicatorsManual", "GTAIV_TURN_INDICATORS_MANUAL", @"Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators)", false, true},
     {@"RouteIndicators", "GTAIV_TURN_INDICATORS_ROUTE", @"Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand)", false, true},
-    {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
+    {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox, Switch and Steam buttons on screen (needs their textures in the update folder)", false, true},
     {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
     {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
@@ -413,7 +428,7 @@ NSString* ModsFolder() {
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default", kPadIconsStyleKey : @"auto"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -511,6 +526,8 @@ void ApplyOptions(NSUserDefaults* d) {
          AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
   setenv("GTAIV_ACHIEVEMENT_POSITION",
          AchievementPositionKeys()[AchievementPositionIndex([d stringForKey:kAchievementPositionKey])].UTF8String, 1);
+  setenv("GTAIV_PAD_ICONS_STYLE",
+         PadIconsStyleKeys()[PadIconsStyleIndex([d stringForKey:kPadIconsStyleKey])].UTF8String, 1);
   for (const ShaderChoice& sc : kShaderChoices) {
     const NSInteger v = std::clamp<NSInteger>([d integerForKey:sc.key], 0, NSInteger(sc.items.count) - 1);
     setenv(sc.env, std::to_string(v).c_str(), 1);

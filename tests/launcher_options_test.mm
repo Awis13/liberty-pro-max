@@ -343,6 +343,28 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestPadIconsStyle() {
+  NSString* suite = [@"launcher_options_test.pad_icons." stringByAppendingString:NSUUID.UUID.UUIDString];
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
+  RegisterDefaults(d);
+  EXPECT([kPadIconsStyleKey isEqualToString:@"PadIconsStyle"]);
+  EXPECT([[d stringForKey:kPadIconsStyleKey] isEqualToString:@"auto"]);
+  EXPECT(PadIconsStyleTitles().count == 9);
+  EXPECT(PadIconsStyleKeys().count == 9);
+  EXPECT(PadIconsStyleIndex(nil) == 0);
+  EXPECT(PadIconsStyleIndex(@"unknown") == 0);
+  for (NSUInteger i = 0; i < PadIconsStyleKeys().count; ++i) {
+    NSString* key = PadIconsStyleKeys()[i];
+    EXPECT(PadIconsStyleIndex(key) == NSInteger(i));
+    EXPECT(PadIconsStyleIndex(key.uppercaseString) == NSInteger(i));
+    [d setObject:key forKey:kPadIconsStyleKey];
+    ApplyOptions(d);
+    const char* got = std::getenv("GTAIV_PAD_ICONS_STYLE");
+    EXPECT(got && std::strcmp(got, key.UTF8String) == 0);
+  }
+  [d removePersistentDomainForName:suite];
+}
+
 }  // namespace
 
 int main() {
@@ -368,6 +390,7 @@ int main() {
     TestTvDefaults();
     TestLauncherLanguage();
     TestRayTracing();
+    TestPadIconsStyle();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");

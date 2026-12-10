@@ -1,4 +1,5 @@
-// FusionFix's PREF_BLOOM row, with the launcher choosing who may change it.
+// FusionFix Display menu rows (Bloom, Camera Shake), with the launcher choosing
+// who may change each setting (GPL-3.0, ThirteenAG and FusionFix contributors).
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -26,16 +27,24 @@ namespace recomp::gen {
 namespace {
 namespace fs = std::filesystem;
 
-bool MenuOwnsBloom() {
+bool MenuOwns(const char* variable) {
 #if TARGET_OS_OSX
-  static const bool enabled = [] {
-    const char* owner = std::getenv("GTAIV_BLOOM_OWNER");
-    return owner && std::strcmp(owner, "menu") == 0;
-  }();
-  return enabled;
+  const char* owner = std::getenv(variable);
+  return owner && std::strcmp(owner, "menu") == 0;
 #else
+  (void)variable;
   return false;
 #endif
+}
+
+bool MenuOwnsBloom() {
+  static const bool enabled = MenuOwns("GTAIV_BLOOM_OWNER");
+  return enabled;
+}
+
+bool MenuOwnsCameraShake() {
+  static const bool enabled = MenuOwns("GTAIV_CAMERA_SHAKE_OWNER");
+  return enabled;
 }
 
 bool LogTimecycle() {
@@ -43,23 +52,18 @@ bool LogTimecycle() {
   return log && *log && *log != '0';
 }
 
-struct BloomSetting {
+struct MenuToggle {
   fs::path path;
-  std::atomic<bool> enabled{OptionOn("GTAIV_BLOOM", true)};
-  std::atomic<bool> reload{false};
+  std::atomic<bool> enabled;
 
-  BloomSetting() {
-    if (MenuOwnsBloom()) {
-      // Use a separate path from the experimental integration's preferences.
-      path = fs::path(DataDir()) / "menu-settings" / "bloom";
-      std::ifstream input(path);
-      std::string value, extra;
-      if (input >> value && (value == "0" || value == "1") && !(input >> extra))
-        enabled.store(value == "1", std::memory_order_relaxed);
-    }
-    if (LogTimecycle())
-      WarnF("gtaiv: Bloom %s from %s\n", enabled.load() ? "on" : "off",
-            MenuOwnsBloom() ? "Display menu" : "launcher");
+  MenuToggle(bool menu_owned, bool initial, const char* filename) : enabled(initial) {
+    if (!menu_owned) return;
+    // Use a separate path from the experimental integration's preferences.
+    path = fs::path(DataDir()) / "menu-settings" / filename;
+    std::ifstream input(path);
+    std::string value, extra;
+    if (input >> value && (value == "0" || value == "1") && !(input >> extra))
+      enabled.store(value == "1", std::memory_order_relaxed);
   }
 
   bool Save(bool value) const {
@@ -76,14 +80,24 @@ struct BloomSetting {
     return false;
   }
 
-  void Set(bool value) {
-    if (!MenuOwnsBloom() || enabled.load(std::memory_order_relaxed) == value) return;
+  bool Set(bool value, const char* label) {
+    if (path.empty() || enabled.load(std::memory_order_relaxed) == value) return false;
     if (!Save(value)) {
-      WarnF("gtaiv: could not save the Display menu's Bloom setting\n");
-      return;
+      WarnF("gtaiv: could not save the Display menu's %s setting\n", label);
+      return false;
     }
     enabled.store(value, std::memory_order_relaxed);
-    reload.store(true, std::memory_order_release);
+    return true;
+  }
+};
+
+struct BloomSetting : MenuToggle {
+  std::atomic<bool> reload{false};
+
+  BloomSetting() : MenuToggle(MenuOwnsBloom(), OptionOn("GTAIV_BLOOM", true), "bloom") {
+    if (LogTimecycle())
+      WarnF("gtaiv: Bloom %s from %s\n", enabled.load() ? "on" : "off",
+            MenuOwnsBloom() ? "Display menu" : "launcher");
   }
 };
 
@@ -92,20 +106,36 @@ BloomSetting& Bloom() {
   return setting;
 }
 
+MenuToggle& CameraShake() {
+  static MenuToggle setting(MenuOwnsCameraShake(), OptionOn("GTAIV_CAMERA_SHAKE", true), "camera-shake");
+  return setting;
+}
+
 constexpr uint32_t kBloomPreference = 0xA5;
+constexpr uint32_t kCameraShakePreference = 0xB1;
 constexpr uint32_t kPreferences = 0x010FC0B8;
 constexpr uint32_t kScalers = 0x010FC3A8;
 
+bool IsCustomToggle(uint32_t id) {
+  return id == kBloomPreference || id == kCameraShakePreference;
+}
+
 uint32_t ReadPreference(uint32_t id) {
   if (id == kBloomPreference) return Bloom().enabled.load(std::memory_order_relaxed);
+  if (id == kCameraShakePreference) return CameraShake().enabled.load(std::memory_order_relaxed);
   return Rd32(kPreferences + id * 4);
 }
 void WritePreference(uint32_t id, uint32_t value) {
-  if (id == kBloomPreference) Bloom().Set(value != 0);
-  else Wr32(kPreferences + id * 4, value);
+  if (id == kBloomPreference) {
+    if (Bloom().Set(value != 0, "Bloom")) Bloom().reload.store(true, std::memory_order_release);
+  } else if (id == kCameraShakePreference) {
+    CameraShake().Set(value != 0, "Camera Shake");
+  } else {
+    Wr32(kPreferences + id * 4, value);
+  }
 }
 void WriteScaler(uint32_t id, uint32_t value) {
-  if (id != kBloomPreference) Wr32(kScalers + id * 4, value);
+  if (!IsCustomToggle(id)) Wr32(kScalers + id * 4, value);
 }
 
 struct FrontendFiles {
@@ -120,27 +150,29 @@ struct FrontendFiles {
 
 // Keep each game's own layout. Only insert before the end marker of the two
 // Display pages. A custom layout that already supplies the row stays intact.
-bool InsertBloomRow(std::string& xml, std::string_view page) {
+bool InsertDisplayToggleRow(std::string& xml, std::string_view page, std::string_view label,
+                            std::string_view preference) {
   const std::string selector = "enum=\"" + std::string(page) + "\"";
   const size_t start = xml.find(selector);
   if (start == std::string::npos) return false;
   const size_t next = xml.find("</menu", start);
   const size_t end = xml.find("action=\"END_OF_MENU_OPTIONS\"", start);
   if (next == std::string::npos || end >= next) return false;
-  const size_t row = xml.find("value=\"PREF_BLOOM\"", start);
+  const size_t row = xml.find("value=\"" + std::string(preference) + "\"", start);
   if (row < next) return false;
   xml.insert(xml.rfind('<', end),
-             "<optionspc action=\"MENUOPT_ADJUST\" label=\"Bloom\" value=\"PREF_BLOOM\" "
-             "scaler=\"2\" displayValue=\"MENU_DISPLAY_ON_OFF\"/>\n");
+             "<optionspc action=\"MENUOPT_ADJUST\" label=\"" + std::string(label) + "\" value=\"" +
+                 std::string(preference) + "\" scaler=\"2\" displayValue=\"MENU_DISPLAY_ON_OFF\"/>\n");
   return true;
 }
 }  // namespace
 
 bool GtaivBloomEnabled() { return Bloom().enabled.load(std::memory_order_relaxed); }
+bool GtaivCameraShake() { return CameraShake().enabled.load(std::memory_order_relaxed); }
 
 std::string BloomMenuRedirect(const std::string& guest_path, const std::string& redirected) {
   static thread_local bool resolving = false;
-  if (resolving || !MenuOwnsBloom()) return {};
+  if (resolving || (!MenuOwnsBloom() && !MenuOwnsCameraShake())) return {};
   constexpr std::string_view suffix = "\\common\\data\\frontend_menus.xml";
   if (guest_path.size() < suffix.size() ||
       strcasecmp(guest_path.c_str() + guest_path.size() - suffix.size(), suffix.data()) != 0)
@@ -159,9 +191,16 @@ std::string BloomMenuRedirect(const std::string& guest_path, const std::string& 
   std::ifstream in(source, std::ios::binary);
   if (!in) return {};
   std::string xml((std::istreambuf_iterator<char>(in)), {});
-  const bool pause = InsertBloomRow(xml, "SCR_DISPLAY");
-  const bool title = InsertBloomRow(xml, "SCR_TDISPLAY");
-  if (!pause && !title) return {};
+  bool changed = false;
+  if (MenuOwnsBloom()) {
+    changed |= InsertDisplayToggleRow(xml, "SCR_DISPLAY", "Bloom", "PREF_BLOOM");
+    changed |= InsertDisplayToggleRow(xml, "SCR_TDISPLAY", "Bloom", "PREF_BLOOM");
+  }
+  if (MenuOwnsCameraShake()) {
+    changed |= InsertDisplayToggleRow(xml, "SCR_DISPLAY", "Camera Shake", "PREF_CAMERASHAKE");
+    changed |= InsertDisplayToggleRow(xml, "SCR_TDISPLAY", "Camera Shake", "PREF_CAMERASHAKE");
+  }
+  if (!changed) return {};
 
   if (files.directory.empty()) {
     const auto drive = fs::path(DataDir()) / "drive_c";
@@ -193,11 +232,18 @@ void GtaivBloomSettingsFrame(Ctx& c) {
 
 void f_0049BD90_lifted(Ctx& c);
 void f_0049BD90(Ctx& c) {
-  if (MenuOwnsBloom() && c.edi &&
-      strcasecmp(reinterpret_cast<const char*>(GPtr(c.edi)), "PREF_BLOOM") == 0) {
-    c.eax = kBloomPreference;
-    c.esp += 4;
-    return;
+  if (c.edi) {
+    const auto* name = reinterpret_cast<const char*>(GPtr(c.edi));
+    if (MenuOwnsBloom() && strcasecmp(name, "PREF_BLOOM") == 0) {
+      c.eax = kBloomPreference;
+      c.esp += 4;
+      return;
+    }
+    if (MenuOwnsCameraShake() && strcasecmp(name, "PREF_CAMERASHAKE") == 0) {
+      c.eax = kCameraShakePreference;
+      c.esp += 4;
+      return;
+    }
   }
   f_0049BD90_lifted(c);
 }
@@ -205,7 +251,7 @@ void f_0049BD90(Ctx& c) {
 void hook_0048DB56(Ctx& c) { WriteScaler(c.ecx, c.edx); }
 void hook_0048E4B7(Ctx& c) { WriteScaler(c.ebp, c.edi); }
 void hook_0049BD38(Ctx& c) { WriteScaler(c.ecx, c.eax); }
-void hook_007BEF34(Ctx& c) { c.eax = c.eax == kBloomPreference ? 2 : Rd32(kScalers + c.eax * 4); }
+void hook_007BEF34(Ctx& c) { c.eax = IsCustomToggle(c.eax) ? 2 : Rd32(kScalers + c.eax * 4); }
 void hook_007C3F0F(Ctx& c) { c.ecx = ReadPreference(c.ecx); }
 void hook_007C4785(Ctx& c) { hook::SetLane0(c.xmm[1], float(int32_t(ReadPreference(c.eax)))); }
 void hook_007C9CE4(Ctx& c) { c.ebx = ReadPreference(c.ecx); }

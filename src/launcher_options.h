@@ -144,6 +144,19 @@ inline void ApplyBloomOwner(NSUserDefaults* d) {
   else unsetenv("GTAIV_BLOOM_OWNER");
 }
 
+NSString* const kCameraShakeKey = @"CameraShake";
+NSString* const kCameraShakeInGameKey = @"CameraShakeInGame";
+
+inline NSInteger CameraShakeSelection(NSUserDefaults* d) {
+  if ([d boolForKey:kCameraShakeInGameKey]) return 2;
+  return [d boolForKey:kCameraShakeKey] ? 1 : 0;
+}
+
+inline void ApplyCameraShakeOwner(NSUserDefaults* d) {
+  if ([d boolForKey:kCameraShakeInGameKey]) setenv("GTAIV_CAMERA_SHAKE_OWNER", "menu", 1);
+  else unsetenv("GTAIV_CAMERA_SHAKE_OWNER");
+}
+
 // Advanced, the community's fixes (community_fixes.cpp, widescreen.cpp):
 // each a checkbox, on unless the player turns it off. Extras, the port's
 // own additions: a tab (Mac) and a section (iPad, iPhone) of their own,

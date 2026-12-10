@@ -343,6 +343,25 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestCameraShakeOwnership() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.camera_shake"];
+  RegisterDefaults(d);
+  EXPECT(CameraShakeSelection(d) == 1);
+  [d setVolatileDomain:@{kCameraShakeKey:@NO, kCameraShakeInGameKey:@YES} forName:NSArgumentDomain];
+  EXPECT(CameraShakeSelection(d) == 2);
+  ApplyOptions(d);
+  ApplyCameraShakeOwner(d);
+  EXPECT(std::string(std::getenv("GTAIV_CAMERA_SHAKE") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_CAMERA_SHAKE_OWNER") ?: "") == "menu");
+  [d setVolatileDomain:@{kCameraShakeKey:@NO, kCameraShakeInGameKey:@NO} forName:NSArgumentDomain];
+  EXPECT(CameraShakeSelection(d) == 0);
+  ApplyOptions(d);
+  ApplyCameraShakeOwner(d);
+  EXPECT(std::getenv("GTAIV_CAMERA_SHAKE_OWNER") == nullptr);
+  EXPECT(std::string(std::getenv("GTAIV_CAMERA_SHAKE") ?: "") == "0");
+  [d removeVolatileDomainForName:NSArgumentDomain];
+}
+
 }  // namespace
 
 int main() {
@@ -363,6 +382,7 @@ int main() {
     TestSharpening();
     TestConsoleGamma();
     TestBloomOwnership();
+    TestCameraShakeOwnership();
     TestColourFilter();
     TestEpisodesNote();
     TestTvDefaults();

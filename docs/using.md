@@ -145,6 +145,14 @@ bloom from the launcher. **On** is the game's default. **Use in-game setting
 that menu choice for the next time you delegate control. The first time,
 it starts from your last launcher On or Off choice.
 
+## Camera Shake on Mac
+
+In the launcher's **Advanced** tab, choose **Use in-game setting (Display)**
+to add **Camera Shake** to the title and pause Display menus. It starts with
+the last launcher choice, On by default, then remembers changes made in the
+game. Turning it off takes effect immediately for the player camera.
+Helicopter searchlights keep their shake.
+
 ## If something goes wrong
 
 The game's log is `~/Library/Logs/gtaiv.log` on the Mac (written anew at every

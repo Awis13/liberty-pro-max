@@ -343,6 +343,35 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestCameraSensitivityOptions() {
+  auto* d = [NSUserDefaults standardUserDefaults];
+  RegisterDefaults(d);
+  [d removeVolatileDomainForName:NSArgumentDomain];
+  EXPECT(![d boolForKey:kCustomCameraSensitivityKey]);
+  EXPECT(CameraSensitivityIndex(d, kPadLookSensitivityKey) == 10);
+  EXPECT(CameraSensitivityIndex(d, kPadAimSensitivityKey) == 10);
+  EXPECT(CameraSensitivityIndex(d, kMouseAimSensitivityKey) == 10);
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_CUSTOM_CAMERA_SENSITIVITY") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_PAD_LOOK_SENSITIVITY") ?: "") == "10");
+  EXPECT(std::string(std::getenv("GTAIV_PAD_AIM_SENSITIVITY") ?: "") == "10");
+  EXPECT(std::string(std::getenv("GTAIV_MOUSE_AIM_SENSITIVITY") ?: "") == "10");
+
+  [d setVolatileDomain:@{
+    kCustomCameraSensitivityKey : @YES,
+    kPadLookSensitivityKey : @20,
+    kPadAimSensitivityKey : @0,
+    kMouseAimSensitivityKey : @99,
+  }
+               forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_CUSTOM_CAMERA_SENSITIVITY") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_PAD_LOOK_SENSITIVITY") ?: "") == "20");
+  EXPECT(std::string(std::getenv("GTAIV_PAD_AIM_SENSITIVITY") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_MOUSE_AIM_SENSITIVITY") ?: "") == "20");
+  [d removeVolatileDomainForName:NSArgumentDomain];
+}
+
 }  // namespace
 
 int main() {
@@ -363,6 +392,7 @@ int main() {
     TestSharpening();
     TestConsoleGamma();
     TestBloomOwnership();
+    TestCameraSensitivityOptions();
     TestColourFilter();
     TestEpisodesNote();
     TestTvDefaults();

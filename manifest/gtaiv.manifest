@@ -740,6 +740,21 @@ hook 0080EDAE 0080EDB4   # radio next station: not while the wheel steers a stun
 hook 0080EDD6 0080EDDC   # radio previous station: the same
 hook 00CC3ED4 00CC3ED9   # stunt jump help text for the mouse (FusionFix's, if loaded)
 hook 00CC3F10 00CC3F15
+# Custom controller look and controller/mouse aim sensitivities (FusionFix 5.1.2, option).
+hook 00A8A80A 00A8A810   # on-foot controller look, horizontal
+hook 00A8A81E 00A8A822   # on-foot controller look, vertical
+hook 00A7CF90 00A7CF94   # in-vehicle controller look
+hook 00A7DAC0 00A7DAC9   # in-vehicle first-person look: native sensitivity multiplier
+hook 00A7DB1C 00A7DB25
+hook 00A7D993 00A7D999   # in-vehicle first-person look: apply controller look sensitivity
+hook 00A9C051 00A9C058   # allow aim sensitivity path for all weapons
+hook 00A9C124 00A9C127   # third-person mouse aim
+hook 00A82123 00A82126   # scoped mouse aim
+hook 00A9C13A 00A9C142   # third-person controller aim
+hook 00A8204A 00A82053   # scoped controller aim: native sensitivity multipliers
+hook 00A8206B 00A82074
+hook 00A820CA 00A820D3
+hook 00A82142 00A8214A   # scoped controller aim: apply controller aim sensitivity
 # Shadows and lights (src/shadows_lights.cpp).
 hook 008CB242 008CB244   # vehicle night shadows: register "wd_local" after "wd" (FF shaders only)
 hook 0095AEE9 0095AEEE   # vehicle night shadows: lists 0, 1 into local lights' shadow maps

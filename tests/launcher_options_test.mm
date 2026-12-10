@@ -343,6 +343,24 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestCrouchCameraTimingOption() {
+  NSString* suite = [@"launcher_options_test.crouch_cam." stringByAppendingString:NSUUID.UUID.UUIDString];
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
+  RegisterDefaults(d);
+  EXPECT(Find(@"CrouchCameraTiming") != nullptr);
+  EXPECT(Find(@"CrouchCameraTiming") && !Find(@"CrouchCameraTiming")->on && !Find(@"CrouchCameraTiming")->extra &&
+         !Find(@"CrouchCameraTiming")->hidden);
+  EXPECT(![d boolForKey:@"CrouchCameraTiming"]);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_CROUCH_CAMERA_TIMING") &&
+         std::strcmp(std::getenv("GTAIV_CROUCH_CAMERA_TIMING"), "0") == 0);
+  [d setBool:YES forKey:@"CrouchCameraTiming"];
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_CROUCH_CAMERA_TIMING") &&
+         std::strcmp(std::getenv("GTAIV_CROUCH_CAMERA_TIMING"), "1") == 0);
+  [d removePersistentDomainForName:suite];
+}
+
 }  // namespace
 
 int main() {
@@ -368,6 +386,7 @@ int main() {
     TestTvDefaults();
     TestLauncherLanguage();
     TestRayTracing();
+    TestCrouchCameraTimingOption();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");

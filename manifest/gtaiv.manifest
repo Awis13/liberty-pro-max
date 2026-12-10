@@ -896,3 +896,7 @@ hook 0088A1ED 0088A1F3   # mov cl,[font]: a CJK string drawn with font 2, before
 hook 00884BC0 00884BC3   # sub esp,0x24: the string-width function, the same font
 hook 00884121 00884128   # mov cl,[slot font]: the menus' per-character width, font 2 for CJK
 hook 00858DE6 00858DF7   # the loading screen's save name: copied wide in Chinese, not through bytes
+
+# Crouch camera Z smoothing at high frame rates (src/high_fps_fixes.cpp, GTAIV_CROUCH_CAMERA_TIMING, off by default).
+hook 00A849CD 00A849D5   # CCamFollowPed::GetCrouchZOffset: scale 30 fps lerp rate in xmm2
+hook 00A98C5D 00A98C65   # CCamAimWeapon::GetCrouchZOffset: scale 30 fps lerp rate in xmm2

@@ -282,6 +282,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_siren_lights_test tests/siren_lights_test.cpp)
   target_include_directories(gtaiv_siren_lights_test PRIVATE src)
   add_test(NAME siren_lights COMMAND gtaiv_siren_lights_test)
+  # Crouch camera Z timing at high frame rates (src/crouch_camera_timing.h).
+  add_executable(gtaiv_crouch_camera_timing_test tests/crouch_camera_timing_test.cpp)
+  target_include_directories(gtaiv_crouch_camera_timing_test PRIVATE src)
+  add_test(NAME crouch_camera_timing COMMAND gtaiv_crouch_camera_timing_test)
   # The tools' Python tests (tests/test_*.py), so that ctest runs them too.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)

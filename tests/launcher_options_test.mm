@@ -343,6 +343,21 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestRawInputOption() {
+  NSString* suite = [@"launcher_options_test.raw_input." stringByAppendingString:NSUUID.UUID.UUIDString];
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
+  RegisterDefaults(d);
+  EXPECT(Find(@"RawInput") != nullptr);
+  EXPECT(Find(@"RawInput") && !Find(@"RawInput")->on && !Find(@"RawInput")->extra && !Find(@"RawInput")->hidden);
+  EXPECT(![d boolForKey:@"RawInput"]);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_RAW_INPUT") && std::strcmp(std::getenv("GTAIV_RAW_INPUT"), "0") == 0);
+  [d setBool:YES forKey:@"RawInput"];
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_RAW_INPUT") && std::strcmp(std::getenv("GTAIV_RAW_INPUT"), "1") == 0);
+  [d removePersistentDomainForName:suite];
+}
+
 }  // namespace
 
 int main() {
@@ -368,6 +383,7 @@ int main() {
     TestTvDefaults();
     TestLauncherLanguage();
     TestRayTracing();
+    TestRawInputOption();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");

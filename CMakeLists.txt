@@ -51,7 +51,7 @@ if(TARGET gtaiv_lifted)
     src/ff_shaders.cpp
     src/coronas.cpp
     src/camera_controls.cpp src/shadows_lights.cpp src/render_misc.cpp src/gameplay_misc.cpp src/stability.cpp src/vehicles_misc.cpp
-    src/camera_controls2.cpp src/tree_shadows.cpp src/render_misc2.cpp src/ff_timecycext.cpp src/gameplay_misc2.cpp src/stability2.cpp
+    src/camera_controls2.cpp src/raw_input.cpp src/tree_shadows.cpp src/render_misc2.cpp src/ff_timecycext.cpp src/gameplay_misc2.cpp src/stability2.cpp
     $<TARGET_OBJECTS:gtaiv_lifted>)
   if(RECOMP_LTO)
     # (The lifted code's -mcpu travels in its bitcode.)
@@ -282,6 +282,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_siren_lights_test tests/siren_lights_test.cpp)
   target_include_directories(gtaiv_siren_lights_test PRIVATE src)
   add_test(NAME siren_lights COMMAND gtaiv_siren_lights_test)
+  # Raw mouse input math (src/raw_input.h).
+  add_executable(gtaiv_raw_input_test tests/raw_input_test.cpp)
+  target_include_directories(gtaiv_raw_input_test PRIVATE src)
+  add_test(NAME raw_input COMMAND gtaiv_raw_input_test)
   # The tools' Python tests (tests/test_*.py), so that ctest runs them too.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)

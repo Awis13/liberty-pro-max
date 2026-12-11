@@ -55,6 +55,10 @@ int main() {
   EXPECT(tbogt_points == 250);
   EXPECT(Find(0) == nullptr);
   EXPECT(Find(66) == nullptr);
+  // Ids the game (or a mod) could write, past the table: the catalog is
+  // indexed by id, so none may wrap into it (ids over INT_MAX).
+  EXPECT(Find(0x80000000u) == nullptr);
+  EXPECT(Find(0xFFFFFFFFu) == nullptr);
   EXPECT(Find(1) && std::strcmp(Find(1)->name, "Off The Boat") == 0);
   EXPECT(Find(51) && std::strcmp(Find(51)->name, "TLAD: One Percenter") == 0);
   EXPECT(Find(65) && std::strcmp(Find(65)->name, "TBoGT: Gold Star") == 0);

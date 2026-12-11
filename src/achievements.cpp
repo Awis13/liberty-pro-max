@@ -124,7 +124,7 @@ const Def kCatalog[] = {
 constexpr int kCount = int(std::size(kCatalog));
 
 const Def* Lookup(uint32_t id) {
-  if (id == 0 || int(id) > kCount) return nullptr;
+  if (id == 0 || id > uint32_t(kCount)) return nullptr;  // (not int(id): ids over INT_MAX would wrap)
   const Def& row = kCatalog[id - 1];
   return row.id == id ? &row : nullptr;
 }

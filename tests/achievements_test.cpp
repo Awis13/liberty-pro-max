@@ -10,6 +10,8 @@
 #include <fstream>
 #include <string>
 
+#include <unistd.h>
+
 namespace {
 
 int g_failures = 0;
@@ -148,6 +150,21 @@ int main() {
   clearing.Clear();
   EXPECT(clearing.Save());
   EXPECT(Store::Load(path).unlocks().empty());
+
+  // The temp file's name is the writer's own (mkstemp), not a fixed one a
+  // symlink could point elsewhere: a planted link is not followed, and the
+  // file it names keeps its bytes.
+  {
+    const std::string victim = dir + "/victim.txt", link_path = dir + "/link-test.json";
+    { std::ofstream out(victim, std::ios::binary); out << "keep"; }
+    EXPECT(::symlink(victim.c_str(), (link_path + ".tmp").c_str()) == 0);
+    Store s = Store::Load(link_path);
+    EXPECT(s.Add(1234, 1'700'000'300));
+    EXPECT(s.Save());
+    EXPECT(Read(victim) == "keep");
+    std::remove((link_path + ".tmp").c_str());
+    std::remove(link_path.c_str());
+  }
 
   std::vector<Row> with_unknown = Rows(Store::Load(path));
   {

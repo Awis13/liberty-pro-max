@@ -36,6 +36,7 @@
 #include <numbers>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace gtaiv::achievements {
 
@@ -157,20 +158,25 @@ std::string ReadAll(const std::string& path) {
 
 bool WriteAtomic(const std::string& path, const std::string& body) {
   MakeDirs(ParentDir(path));
-  const std::string tmp = path + ".tmp";
-  FILE* f = std::fopen(tmp.c_str(), "wb");
-  if (!f) return false;
-  const size_t n = std::fwrite(body.data(), 1, body.size(), f);
-  const int closed = std::fclose(f);
-  if (closed != 0 || n != body.size()) {
-    std::remove(tmp.c_str());
-    return false;
+  // A temp name of its own (mkstemp: O_EXCL, never a symlink followed - two
+  // writers, the launcher's reset and the game's unlock, do not share it),
+  // flushed to the disk before the rename, so a power loss keeps the old
+  // file or the new one, not an empty one.
+  std::string tmp = path + ".tmpXXXXXX";
+  const int fd = mkstemp(tmp.data());
+  if (fd < 0) return false;
+  bool ok = false;
+  if (FILE* f = fdopen(fd, "wb")) {
+    const size_t n = std::fwrite(body.data(), 1, body.size(), f);
+    const bool flushed = std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+    const bool closed = std::fclose(f) == 0;
+    ok = n == body.size() && flushed && closed;
+  } else {
+    close(fd);
   }
-  if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-    std::remove(tmp.c_str());
-    return false;
-  }
-  return true;
+  if (ok && std::rename(tmp.c_str(), path.c_str()) == 0) return true;
+  std::remove(tmp.c_str());
+  return false;
 }
 
 std::string FormatUnix(int64_t unix_sec) {

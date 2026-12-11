@@ -151,6 +151,20 @@ int main() {
   EXPECT(clearing.Save());
   EXPECT(Store::Load(path).unlocks().empty());
 
+  // A value nested far deeper than any file this writes is refused (not
+  // parsed to a stack overflow) and kept aside as unreadable.
+  {
+    const std::string deep = dir + "/deep.json";
+    const std::string text = "{\"note\": " + std::string(1'000'000, '[') + std::string(1'000'000, ']') + "}";
+    {
+      std::ofstream out(deep);
+      out << text;
+    }
+    const Store s = Store::Load(deep);
+    EXPECT(s.unlocks().empty());
+    EXPECT(Read(deep + ".bak") == text);
+  }
+
   // The temp file's name is the writer's own (mkstemp), not a fixed one a
   // symlink could point elsewhere: a planted link is not followed, and the
   // file it names keeps its bytes.

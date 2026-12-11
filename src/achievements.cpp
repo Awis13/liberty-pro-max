@@ -273,12 +273,18 @@ struct Json {
     std::string ignored;
     return TakeString(&ignored);
   }
-  bool SkipValue();
+  bool SkipValue(int depth = 0);
 };
 
-bool Json::SkipValue() {
+// The depth a value may nest to: this file's own shape takes 3, and a file
+// is the player's (or a mod's) - one of hundreds of thousands of brackets
+// would exhaust the stack, not fail the parse.
+constexpr int kMaxJsonDepth = 32;
+
+bool Json::SkipValue(int depth) {
   Ws();
   if (i >= s.size()) return false;
+  if (depth > kMaxJsonDepth) return false;
   const char ch = s[i];
   if (ch == '"') return SkipString();
   if (ch == '-' || (ch >= '0' && ch <= '9')) {
@@ -292,7 +298,7 @@ bool Json::SkipValue() {
   if (ch == '[') {
     i++;
     if (See(']')) return Eat(']');
-    while (SkipValue()) {
+    while (SkipValue(depth + 1)) {
       if (Eat(']')) return true;
       if (!Eat(',')) return false;
     }
@@ -303,7 +309,7 @@ bool Json::SkipValue() {
     if (See('}')) return Eat('}');
     while (true) {
       std::string key;
-      if (!TakeString(&key) || !Eat(':') || !SkipValue()) return false;
+      if (!TakeString(&key) || !Eat(':') || !SkipValue(depth + 1)) return false;
       if (Eat('}')) return true;
       if (!Eat(',')) return false;
     }

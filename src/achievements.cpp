@@ -204,12 +204,19 @@ std::string FormatUnix(int64_t unix_sec) {
   return buf;
 }
 
+// The exact form FormatUnix writes: YYYY-MM-DDTHH:MM:SSZ, a whole string,
+// every field in range. timegm normalises an impossible date (month 13, the
+// 31st of February), so the date is read back and must be the same.
 bool ParseUnix(const std::string& text, int64_t* out) {
-  int year, month, day, hour, minute, second;
+  int year, month, day, hour, minute, second, used = -1;
   char zone = 0;
-  if (std::sscanf(text.c_str(), "%d-%d-%dT%d:%d:%d%c", &year, &month, &day, &hour, &minute, &second, &zone) < 6)
+  if (std::sscanf(text.c_str(), "%d-%d-%dT%d:%d:%d%c%n", &year, &month, &day, &hour, &minute, &second, &zone,
+                  &used) != 7 ||
+      zone != 'Z' || used != int(text.size()))
     return false;
-  if (zone != 0 && zone != 'Z') return false;
+  if (year < 1970 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 ||
+      minute < 0 || minute > 59 || second < 0 || second > 59)
+    return false;
   std::tm tm{};
   tm.tm_year = year - 1900;
   tm.tm_mon = month - 1;
@@ -217,8 +224,15 @@ bool ParseUnix(const std::string& text, int64_t* out) {
   tm.tm_hour = hour;
   tm.tm_min = minute;
   tm.tm_sec = second;
+  // timegm may normalise tm itself: keep what was given to compare.
+  const int was_mon = tm.tm_mon, was_mday = tm.tm_mday, was_hour = tm.tm_hour, was_min = tm.tm_min,
+            was_sec = tm.tm_sec;
   const std::time_t t = timegm(&tm);
-  if (t == static_cast<std::time_t>(-1) && year > 1971) return false;
+  std::tm back{};
+  if (t == static_cast<std::time_t>(-1) || !gmtime_r(&t, &back) || back.tm_year != year - 1900 ||
+      back.tm_mon != was_mon || back.tm_mday != was_mday || back.tm_hour != was_hour || back.tm_min != was_min ||
+      back.tm_sec != was_sec)
+    return false;
   *out = static_cast<int64_t>(t);
   return true;
 }

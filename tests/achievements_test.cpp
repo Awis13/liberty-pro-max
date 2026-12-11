@@ -165,6 +165,25 @@ int main() {
     EXPECT(Read(deep + ".bak") == text);
   }
 
+  // Unlock times: only the exact form the writer emits is taken. A date it
+  // would have normalised, trailing junk, a missing zone or a year before
+  // 1970 makes the file unreadable (kept aside), a leap day is fine.
+  {
+    const std::string dates = dir + "/dates.json";
+    auto load = [&](const char* when) {
+      { std::ofstream out(dates); out << "{\"unlocks\": [{\"id\": 1, \"unlocked_at\": \"" << when << "\"}]}"; }
+      const Store s = Store::Load(dates);
+      const bool ok = !s.unlocks().empty();
+      std::remove((dates + ".bak").c_str());
+      std::remove(dates.c_str());
+      return ok;
+    };
+    EXPECT(load("2024-02-29T12:34:56Z"));
+    for (const char* bad : {"2023-13-01T00:00:00Z", "2023-02-31T00:00:00Z", "2023-11-14T24:00:00Z",
+                            "2023-11-14T00:00:00Zjunk", "2023-11-14T00:00:00", "1969-12-31T23:59:59Z"})
+      EXPECT(!load(bad));
+  }
+
   // A file far bigger than any store: read up to the cap only, refused.
   {
     const std::string big = dir + "/big.json";

@@ -165,6 +165,19 @@ int main() {
     EXPECT(Read(deep + ".bak") == text);
   }
 
+  // A file far bigger than any store: read up to the cap only, refused.
+  {
+    const std::string big = dir + "/big.json";
+    {
+      std::ofstream out(big);
+      out << "{\"note\": \"" << std::string((16u << 20) + 1000, 'A') << "\", \"unlocks\": []}";
+    }
+    const Store s = Store::Load(big);
+    EXPECT(s.unlocks().empty());
+    EXPECT(!Read(big + ".bak").empty());
+    std::remove((big + ".bak").c_str());
+  }
+
   // The temp file's name is the writer's own (mkstemp), not a fixed one a
   // symlink could point elsewhere: a planted link is not followed, and the
   // file it names keeps its bytes.

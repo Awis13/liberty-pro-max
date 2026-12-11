@@ -146,13 +146,27 @@ void MakeDirs(const std::string& dir) {
   mkdir(dir.c_str(), 0755);
 }
 
-std::string ReadAll(const std::string& path) {
+// A store bigger than this is not one of ours (65 rows are a few KB; an
+// accumulation of unknown ids, ~230k): read no further, so a corrupt or
+// hostile file cannot take the memory its size says.
+constexpr size_t kMaxStoreBytes = 16u << 20;
+
+std::string ReadAll(const std::string& path, bool* too_big = nullptr) {
+  if (too_big) *too_big = false;
   FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return {};
   std::string out;
   char buf[4096];
-  while (size_t n = std::fread(buf, 1, sizeof buf, f)) out.append(buf, n);
+  while (out.size() <= kMaxStoreBytes)
+    if (size_t n = std::fread(buf, 1, std::min(sizeof buf, kMaxStoreBytes + 1 - out.size()), f))
+      out.append(buf, n);
+    else
+      break;
   std::fclose(f);
+  if (out.size() > kMaxStoreBytes) {
+    out.resize(kMaxStoreBytes);
+    if (too_big) *too_big = true;
+  }
   return out;
 }
 
@@ -777,10 +791,11 @@ ToastCopy CopyFor(Style style, int points, const std::string& name, const std::s
 Store Store::Load(const std::string& path) {
   Store store;
   store.path = path;
-  const std::string text = ReadAll(path);
-  if (text.empty()) return store;
+  bool too_big = false;
+  const std::string text = ReadAll(path, &too_big);
+  if (text.empty() && !too_big) return store;
   std::vector<Unlock> rows;
-  if (!ParseUnlocks(text, &rows)) {
+  if (too_big || !ParseUnlocks(text, &rows)) {
     const std::string bak = path + ".bak";
     if (std::rename(path.c_str(), bak.c_str()) != 0) {
       store.save_blocked = true;

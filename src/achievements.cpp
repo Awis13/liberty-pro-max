@@ -1044,9 +1044,12 @@ bool RecordUnlock(uint32_t id) {
       g_cache = store;
       g_cache_loaded = true;
       EnqueueLocked(item, SteadyMs());
+    } else {
+      // A reset landed mid-cycle: the saved file stands; drop any cache a
+      // concurrent load published under the new generation (it may
+      // predate this save), so the next call re-reads the saved store.
+      g_cache_loaded = false;
     }
-    // Else a reset landed mid-cycle: the saved file stands, cache and
-    // queue stay reset, and the next call re-reads the saved store.
   }
   LogLine("achievement: unlocked %u %s\n", id, item.line2.c_str());
   return true;

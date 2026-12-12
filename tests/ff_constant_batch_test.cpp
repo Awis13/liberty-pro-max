@@ -1,0 +1,70 @@
+// The frame constants' runs (src/ff_constant_batch.h): the frame's real
+// write set (FrameConstants + SkyConstants in src/ff_shaders.cpp) groups
+// into vertex 228-229, vertex 231-237, pixel 208, pixel 210-218 and
+// pixel 220-223 - five guest calls instead of twenty-three.
+
+#include <cstdio>
+
+#include "ff_constant_batch.h"
+
+namespace {
+
+namespace ff = gtaiv_ff_constants;
+
+int failures = 0;
+
+void Check(bool ok, const char* what) {
+  std::printf("%s %s\n", ok ? "ok" : "FAIL", what);
+  if (!ok) failures++;
+}
+
+void FrameWrites() {
+  ff::ConstantBatch b;
+  const float v[4] = {1, 2, 3, 4};
+  // The real set, in the order ff_shaders.cpp adds them.
+  const struct {
+    bool pixel;
+    uint32_t reg;
+  } kFrame[] = {{false, 233}, {true, 218}, {true, 217}, {true, 220}, {true, 221}, {true, 222}, {true, 223},
+                {true, 211}, {false, 235}, {true, 210}, {false, 236}, {false, 237}, {true, 208}};
+  const struct {
+    bool pixel;
+    uint32_t reg;
+  } kSky[] = {{true, 212}, {false, 228}, {true, 213}, {false, 229}, {true, 214},
+              {false, 234}, {true, 215}, {false, 231}, {true, 216}, {false, 232}};
+  for (const auto& w : kFrame) b.Add(w.pixel, w.reg, v);
+  for (const auto& w : kSky) b.Add(w.pixel, w.reg, v);
+  ff::ConstantBatch::Run runs[32];
+  const int n = b.Runs(runs, 32);
+  const ff::ConstantBatch::Run want[] = {{false, 228, 2}, {false, 231, 7}, {true, 208, 1},
+                                         {true, 210, 9}, {true, 220, 4}};
+  bool ok = n == 5 && b.count == 23;
+  for (int i = 0; ok && i < n; i++)
+    ok = runs[i].pixel == want[i].pixel && runs[i].reg == want[i].reg && runs[i].count == want[i].count;
+  // The sorted writes themselves carry consecutive registers in run order.
+  for (int i = 0; ok && i < b.count; i++) ok = b.writes[i].v[0] == 1.0f && b.writes[i].v[3] == 4.0f;
+  Check(ok, "frame+sky writes group into 5 runs (vertex 228-237, pixel 208/210-218/220-223)");
+}
+
+void SmallCases() {
+  const float v[4] = {0, 0, 0, 0};
+  ff::ConstantBatch empty;
+  ff::ConstantBatch::Run runs[32];
+  Check(empty.Runs(runs, 32) == 0, "no writes, no runs");
+  ff::ConstantBatch one;
+  one.Add(true, 7, v);
+  Check(one.Runs(runs, 32) == 1 && runs[0].reg == 7 && runs[0].count == 1, "one write, one run");
+  // The same register number in both kinds stays two runs, vertex first.
+  ff::ConstantBatch both;
+  both.Add(true, 233, v);
+  both.Add(false, 233, v);
+  Check(both.Runs(runs, 32) == 2 && !runs[0].pixel && runs[1].pixel, "vertex and pixel 233 are separate runs");
+}
+
+}  // namespace
+
+int main() {
+  FrameWrites();
+  SmallCases();
+  return failures ? 1 : 0;
+}

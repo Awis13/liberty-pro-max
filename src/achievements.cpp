@@ -988,20 +988,25 @@ bool Enabled() { return OptionOn("GTAIV_ACHIEVEMENTS", false); }
 // store is never cached: the next call re-reads, so moving the file aside
 // as the log says recovers without a restart.
 Store CachedStore() {
-  uint64_t gen;
-  {
-    std::lock_guard<std::mutex> lock(g_mu);
-    if (g_cache_loaded) return g_cache;
-    gen = g_generation;
+  for (;;) {
+    uint64_t gen;
+    {
+      std::lock_guard<std::mutex> lock(g_mu);
+      if (g_cache_loaded) return g_cache;
+      gen = g_generation;
+    }
+    Store store = Store::Load(DefaultPath());
+    {
+      std::lock_guard<std::mutex> lock(g_mu);
+      if (g_cache_loaded) return g_cache;
+      if (gen != g_generation) continue;  // reset mid-load: re-read, lock released by the retry
+      if (!store.save_blocked) {
+        g_cache = store;
+        g_cache_loaded = true;
+      }
+      return store;
+    }
   }
-  Store store = Store::Load(DefaultPath());
-  if (store.save_blocked) return store;
-  std::lock_guard<std::mutex> lock(g_mu);
-  if (g_cache_loaded) return g_cache;
-  if (gen != g_generation) return CachedStore();  // reset mid-load: start over
-  g_cache = store;
-  g_cache_loaded = true;
-  return store;
 }
 
 std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
@@ -1011,6 +1016,11 @@ std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
 bool RecordUnlock(uint32_t id) {
   if (!Enabled() || id == 0) return false;
   std::lock_guard<std::mutex> cycle(g_store_mu);
+  uint64_t gen;
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    gen = g_generation;
+  }
   Store store = CachedStore();
   if (store.save_blocked) {
     LogLine("achievement: unlock %u not recorded: the store at %s is blocked (see above)\n", id,
@@ -1030,9 +1040,13 @@ bool RecordUnlock(uint32_t id) {
   const PendingToast item = MakeToast(CurrentStyle(), points, name, description, false);
   {
     std::lock_guard<std::mutex> lock(g_mu);
-    g_cache = store;
-    g_cache_loaded = true;
-    EnqueueLocked(item, SteadyMs());
+    if (gen == g_generation) {
+      g_cache = store;
+      g_cache_loaded = true;
+      EnqueueLocked(item, SteadyMs());
+    }
+    // Else a reset landed mid-cycle: the saved file stands, cache and
+    // queue stay reset, and the next call re-reads the saved store.
   }
   LogLine("achievement: unlocked %u %s\n", id, item.line2.c_str());
   return true;

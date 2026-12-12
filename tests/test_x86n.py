@@ -268,6 +268,62 @@ CALLEE_PROBE_FAILED = """\
   401005: ret
 """
 
+MOVSD_PARTIAL = """\
+  401000: mov byte ptr [esp - 8], 0x1
+  401007: movsd xmm0, qword ptr [esp - 8]
+  40100f: ret
+"""
+
+MOVUPS_PARTIAL = """\
+  401000: mov byte ptr [esp - 8], 0x1
+  401007: movups xmm0, xmmword ptr [esp - 8]
+  40100f: ret
+"""
+
+SUB_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: sub ebp, 8
+  401007: mov eax, dword ptr [ebp - 8]
+  40100e: ret
+"""
+
+LEA_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: lea ebp, [eax + 8]
+  401009: ret
+"""
+
+AND_ESP_ADC = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: cmp eax, ecx
+  401006: and esp, -0x10
+  40100a: adc eax, ebx
+  40100c: ret
+"""
+
+INC_ESP = """\
+  401000: inc esp
+  401001: ret
+"""
+
+PUSH_ESP = """\
+  401000: push esp
+  401001: ret
+"""
+
+CW_SAVED_WHILE_CHANGED = """\
+  401000: fldcw word ptr [esp - 12]
+  401007: fld dword ptr [0x500000]
+  40100e: fadd dword ptr [0x500004]
+  401015: fnstcw word ptr [esp - 8]
+  40101c: fldcw word ptr [esp - 8]
+  401023: fadd dword ptr [0x500008]
+  40102a: ret
+"""
+
 
 class FrameLoadTest(unittest.TestCase):
     def test_partial_store_merges_guest_bytes(self):
@@ -305,6 +361,18 @@ class FrameLoadTest(unittest.TestCase):
         self.assertIn("Rd<uint32_t>(uint32_t(fbE + 0xfffffff8u))", out)
         self.assertNotIn("FrRd", out)
 
+    def test_movsd_partial_merges_double(self):
+        # The double is built from the merged low dword and the guest high.
+        out = lift(MOVSD_PARTIAL)
+        self.assertIn("FrRd<uint8_t>(Fr,", out)
+        self.assertIn("<< 32", out)
+
+    def test_movups_partial_merges_lanes(self):
+        out = lift(MOVUPS_PARTIAL)
+        self.assertIn("FrRd<uint8_t>(Fr,", out)
+        self.assertIn("V{", out)
+        self.assertIn("Rd<uint32_t>(uint32_t(fbE +", out)
+
 
 class EbpAliasTest(unittest.TestCase):
     def test_mov_reg_ebp_refused_in_local_frame(self):
@@ -317,6 +385,18 @@ class EbpAliasTest(unittest.TestCase):
         r = run_lift(MOV_EBP_FROM_REG)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("ebp copied", r.stderr)
+
+    def test_sub_ebp_refused_in_local_frame(self):
+        # Non-mov writers of ebp stale the frame displacement just as a
+        # copy does: [ebp-8] after sub ebp, 8 must not lift.
+        r = run_lift(SUB_EBP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ebp written", r.stderr)
+
+    def test_lea_ebp_refused_in_local_frame(self):
+        r = run_lift(LEA_EBP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ebp written", r.stderr)
 
     def test_mov_from_entry_ebp_allowed(self):
         # No ebp frame of this function's own: ebp is the caller's, and an
@@ -338,6 +418,23 @@ class EspFlagsTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("without known flags", r.stderr)
 
+    def test_and_esp_local_clears_flags(self):
+        # The local-mode and esp path returns early: it must clear too.
+        r = run_lift(AND_ESP_ADC)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("adc after unknown carry", r.stderr)
+
+    def test_inc_esp_is_a_clean_failure(self):
+        r = run_lift(INC_ESP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("esp arithmetic", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_push_esp_local_refused(self):
+        r = run_lift(PUSH_ESP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("esp in local mode", r.stderr)
+
 
 class CwRestoreTest(unittest.TestCase):
     def test_restoring_saved_word_clears_changed(self):
@@ -345,6 +442,11 @@ class CwRestoreTest(unittest.TestCase):
         # changed; reloading the saved word must not emit CheckCw again.
         out = lift(CW_RESTORE)
         self.assertEqual(out.count("CheckCw"), 1)
+
+    def test_word_saved_while_changed_does_not_restore(self):
+        # Saving the already-changed word and reloading it is no restore.
+        out = lift(CW_SAVED_WHILE_CHANGED)
+        self.assertEqual(out.count("CheckCw"), 2)
 
 
 class CalleeProbeTest(unittest.TestCase):

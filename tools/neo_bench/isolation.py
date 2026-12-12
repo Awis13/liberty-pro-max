@@ -188,7 +188,7 @@ def bundle(folder, work):
     return exe
 
 
-def prepare_env(host, folder, home, work, config, diagnostic, validation):
+def prepare_env(host, folder, home, work, config, diagnostic, validation, temporal=None):
     data = work / 'data'
     tmp = work / 'tmp'
     tmp.mkdir()
@@ -210,6 +210,11 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation):
         env.update(RECOMP_UPSCALER='metalfx-spatial', RECOMP_RENDER_SCALE='0.88',
                    GTAIV_FPS_LIMIT='60', GTAIV_VSYNC='0')
         args.extend(['--', '-width', '1920', '-height', '1200'])
+    if temporal:
+        env.update(RECOMP_UPSCALER='metalfx', RECOMP_RENDER_SCALE='0.67',
+                   GTAIV_MFX_REACTIVE='1' if temporal in ('mask', 'both', 'full') else '0',
+                   GTAIV_OBJECT_MOTION='1' if temporal in ('objects', 'both', 'full') else '0',
+                   GTAIV_MFX_SAMPLING='1' if temporal == 'full' else '0')
     if diagnostic:
         env.update(RECOMP_FRAME_LOG=str(folder / 'frames.log'), GTAIV_HITCH='50',
                    GTAIV_PERF='1', GTAIV_LOAD_LOG='1')

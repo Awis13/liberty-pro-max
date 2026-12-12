@@ -134,11 +134,38 @@ def scene_checks(log):
     return len(checks)
 
 
+def motion_samples(log):
+    # Visibility queries count samples passing the depth test, including
+    # overlapping draws. These are neither pixel counts nor object counts.
+    rows = re.findall(r'gfx: motion samples: ([^\n]+)', log.partition(PLACED)[2])
+    keys = {'mask': 'mask', '0': 'other', '1': 'vehicles', '2': 'characters'}
+    counts = dict.fromkeys(keys.values(), 0)
+    for row in rows:
+        for key, value in re.findall(r'(mask|[0-9]+)=([0-9]+)', row):
+            if key in keys:
+                counts[keys[key]] += int(value)
+    return dict(reports=len(rows), **counts)
+
+
 def analyze(folder, meta, env):
     log = (folder / 'game.log').read_text(errors='replace')
     startup = (folder / 'startup.log').read_text(errors='replace')
     meta['effective'] = effective(log, env)
-    if meta['config'] == 'b':
+    if meta.get('temporal'):
+        eff = meta['effective']
+        require(eff['output'] == [1920, 1200] and eff['render'] == [1286, 804]
+                and eff['upscaler'] == 'MetalFX (temporal)', 'wrong temporal configuration')
+        mask = 'gfx: MetalFX reactive mask active with lighting depth' in log
+        require(mask == (env['GTAIV_MFX_REACTIVE'] == '1'), 'reactive mask activation mismatch')
+        sampling = 'gfx: MetalFX sampling: 18 phases' in log
+        require(sampling == (env['GTAIV_MFX_SAMPLING'] == '1'), 'sampling activation mismatch')
+        if 'RECOMP_FRAME_LOG' in env:
+            samples = meta['motion_samples'] = motion_samples(log)
+            if env['GTAIV_OBJECT_MOTION'] == '1':
+                require(samples['vehicles'] or samples['characters'], 'no tagged motion passed the depth test')
+            elif mask:
+                require(samples['mask'], 'no visible geometry in mask')
+    elif meta['config'] == 'b':
         eff = meta['effective']
         require(eff['output'] == [1920, 1200] and eff['render'] == [1690, 1056]
                 and eff['upscaler'] == 'SMAA and MetalFX (spatial)', 'wrong configuration b')
@@ -195,6 +222,9 @@ def markdown(meta):
              f"mean slot wait {fmt(stats.get('slot_mean_ms'))} ms",
              f"\nMissing records in window: {stats.get('missing')}",
              f"\nMetal errors: {len(meta['metal_errors']) if 'metal_errors' in meta else 'n/a'}"]
+    if meta.get('temporal'):
+        lines.extend(['', f"Temporal mode `{meta['temporal']}`",
+                      f"Sampled depth-test passes after placement `{meta.get('motion_samples')}`"])
     if stats.get('passes'):
         lines.extend(['', '| GPU pass | Raw ms/frame | Normalized ms/frame |', '|---|---:|---:|'])
         for name, row in sorted(stats['passes'].items(), key=lambda p: -p[1]['raw_ms']):

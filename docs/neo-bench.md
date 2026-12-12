@@ -47,6 +47,60 @@ defaults, commandline.txt and explicit arguments in that order. The last
 back buffer and scaler lines verify the actual dimensions. The fps limit
 comes from the final environment.
 
+## Temporal motion experiments
+
+The experiment uses the matching local `neo/temporal-motion` branches in
+the port and `vendor/x86recomp`. The engine commit in `X86RECOMP` is local.
+A fresh checkout needs that commit before following the manual build.
+After building the port and its pinned engine, run
+`tools/neo_bench/run validate --temporal full` to check the temporal path.
+These modes replace configuration b's upscaler and scale with
+`RECOMP_UPSCALER=metalfx` and `RECOMP_RENDER_SCALE=0.67`. At 1920×1200
+the input is 1286×804. The user preset is left alone.
+
+| Argument to `--temporal` | Experimental switches set to 1 |
+|---|---|
+| `baseline` | None |
+| `mask` | `GTAIV_MFX_REACTIVE` |
+| `objects` | `GTAIV_OBJECT_MOTION` |
+| `both` | `GTAIV_MFX_REACTIVE` and `GTAIV_OBJECT_MOTION` |
+| `full` | Both plus `GTAIV_MFX_SAMPLING` |
+
+All three switches default to off. They require the MetalFX temporal
+upscaler. No ray tracing is needed. The mask requires macOS 14.4 or newer.
+The sampling switch adjusts the Halton cycle to the nearest integer to
+8 divided by the squared render scale and adds log2(render scale) to the
+LOD bias of mipmapped material textures. It leaves render targets alone.
+
+The renderer captures the clip positions **after vertex animation and before
+jitter** for eligible depth-writing draws. Material tags in
+[`motion_tokens.h`](../src/motion_tokens.h) include vehicles and pedestrians
+drawn before lighting. The engine also considers skinned draws. It matches
+meshes across consecutive frames by buffer identity, versions and topology.
+Repeated instances must be each other's closest match within six world
+units. A cut, skipped frame, streaming change or ambiguous match leaves
+camera motion in place. The optional mask marks captured surfaces lacking
+matches and pixels whose depth changed after deferred lighting. A successful
+depth-tested replay writes previous minus current UV and clears the mask.
+
+In diagnostic runs, the engine samples visibility every 120 frames with
+replays. `motion_samples` in the summary totals depth-test passes **after**
+the player has been placed. Group 1 covers vehicle materials, group 2
+character materials, group 0 other skinned meshes. The mask count covers
+mask-only replays, excluding the separate depth comparison. Draws may
+overlap. These figures measure coverage. They cannot establish unique pixel
+or object counts, motion magnitude or the amount of ghosting. Traffic varies by run.
+The timed `metalfx motion` pass excludes vertex capture in scene draws.
+
+The feature skips instanced draws, frequently rewritten or unidentified
+buffers, nonstandard viewports, clipped or biased geometry and effects
+without depth writes. The two GPU position buffers occupy 8 MiB together.
+Each frame is limited to 262144 vertices, 393216 triangles and 2048 draws.
+The renderer keeps the normal camera field for geometry outside that limit.
+The scene still reaches MetalFX after the game's post-processing. The
+motion pass can supply a future interpolation pass, but these switches
+do not create intermediate frames.
+
 ## Isolation and checks
 
 * Every launch starts from the release `gtaiv`, **all** current

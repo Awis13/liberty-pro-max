@@ -24,6 +24,7 @@
 #include "game_args.h"
 #include "language.h"
 #include "light_volume_tokens.h"
+#include "motion_tokens.h"
 #include "occlusion_tokens.h"
 #include "option.h"
 #include "rt_cascades.h"
@@ -381,6 +382,7 @@ int main(int argc, char** argv) {
   // the system and GPU have it: the sun pass draws the lit scene from the
   // G-buffer, the post-processing reads it (denoise_tokens.h).
   game.ray_denoise_consumer = GtaivRayDenoiseConsumer;
+  game.motion_group = gtaiv_motion::Group;
   // The local lights lit by the renderer with ray-traced shadows (in place
   // of the game's light volumes; GTAIV_RT_MANY_LIGHTS=add|off): the deferred
   // lighting's G-buffer and light volumes, and how those light a pixel

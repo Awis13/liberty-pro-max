@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from frames import Frames, bootstrap, low, stable
 from isolation import BENCH, DOMAIN, NAME, SAFE, check_games, guard, prepare_env, verify_snapshot
-from metrics import PLACED, effective, gpu_clock, scene_checks, system_metrics
+from metrics import PLACED, effective, gpu_clock, motion_samples, scene_checks, system_metrics
 
 
 class FrameTests(unittest.TestCase):
@@ -118,6 +118,12 @@ gfx: MetalFX spatial scaler 1690x1056 -> 1920x1200"""
         with self.assertRaises(RuntimeError):
             effective(text + ' unavailable: bilinear', env)
 
+    def test_motion_samples_after_placement(self):
+        log = ('gfx: motion samples: mask=3 1=4444\n' + PLACED +
+               '\ngfx: motion samples: mask=16 1=12 2=38\ngfx: motion samples: mask=0 0=6 1=10')
+        self.assertEqual(motion_samples(log), dict(reports=2, mask=16, vehicles=22, characters=38, other=6))
+        self.assertFalse(motion_samples('unplaced')['reports'])
+
     def test_unknown_p_states(self):
         row = dict(gpu_ticks={'OFF': 2, 'P1': 3, 'P2': 1})
         self.assertIsNone(gpu_clock(row, {'P1': 100}))
@@ -149,6 +155,15 @@ gfx: MetalFX spatial scaler 1690x1056 -> 1920x1200"""
             self.assertEqual(env['GTAIV_FPS_REPORT'], '5')
             self.assertNotIn('RECOMP_FRAME_LOG', env)
             self.assertNotIn('GTAIV_PERF', env)
+            self.assertNotIn('GTAIV_OBJECT_MOTION', env)
+        for mode, flags in [('baseline', '000'), ('mask', '100'), ('objects', '010'), ('both', '110'), ('full', '111')]:
+            with tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                env, _ = prepare_env('helper', folder, folder / 'home', folder, 'b', True, True, mode)
+                self.assertTrue(SAFE.items() <= env.items())
+                self.assertEqual(env['RECOMP_UPSCALER'], 'metalfx')
+                self.assertEqual(env['GTAIV_MFX_REACTIVE'] + env['GTAIV_OBJECT_MOTION'] + env['GTAIV_MFX_SAMPLING'],
+                                 flags)
 
     @patch('isolation.check_games')
     def test_last_gate(self, check):

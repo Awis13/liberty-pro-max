@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "denoise_tokens.h"
+#include "motion_tokens.h"
 #include "reflection_tokens.h"
 #include "runtime/hlsl/hlsl.h"
 
@@ -75,6 +76,10 @@ Tokens Synthetic(uint32_t version, const std::vector<Entry>& entries) {
 void SyntheticChecks() {
   using gtaiv_shader::kFloatSet, gtaiv_shader::kSamplerSet;
   recomp::gfx::RayDenoise d;
+  Check(gtaiv_motion::Group(Synthetic(0xFFFE0300, {{"gBoneDamage0", kFloatSet, 30}})) == 2 &&
+            gtaiv_motion::Group(Synthetic(0xFFFF0300, {{"DirtSampler", kSamplerSet, 1}})) == 1 &&
+            !gtaiv_motion::Group(Synthetic(0xFFFF0300, {{"DirtSampler", kFloatSet, 1}})) &&
+            !gtaiv_motion::Group({}), "motion tags respect register sets and stages");
   const Tokens post = Synthetic(0xFFFF0300, {{"AdapLumSampler", kSamplerSet, 4}, {"HDRSampler", kSamplerSet, 2}});
   Check(gd::DenoiseConsumer(post, &d) && d.post_input && d.input_sampler == 2,
         "synthetic: a post-process shader's HDRSampler (s2)");
@@ -159,6 +164,18 @@ void GameChecks(const char* game) {
     std::vector<Fragment> post, light;
     if (!Load(dir + "/rage_postfx.fxc", &post) || !Load(dir + "/deferred_lighting.fxc", &light)) continue;
     folders++;
+    for (const char* file : {"gta_vehicle_paint1.fxc", "gta_vehicle_tire.fxc", "gta_ped.fxc"}) {
+      std::vector<Fragment> fragments;
+      if (!Load(dir + "/" + file, &fragments)) continue;
+      const int want = std::strcmp(file, "gta_ped.fxc") == 0 ? 2 : 1;
+      std::set<int> groups;
+      for (auto& f : fragments)
+        if (int group = gtaiv_motion::Group(f.tokens)) groups.insert(group);
+      Check(groups == std::set<int>{want}, (std::string(folder) + " motion tags for " + file).c_str());
+    }
+    bool tagged_light = false;
+    for (const Fragment& f : light) tagged_light |= gtaiv_motion::Group(f.tokens) != 0;
+    Check(!tagged_light, "no motion tags on deferred lighting");
     // The post-processing: every pixel shader naming HDRSampler, at its
     // register; nothing else; all still translate.
     int named = 0, taken = 0, others = 0;

@@ -327,6 +327,8 @@ class Walk:
             fail(a, 'esp/sp destination not modelled')
         if op == 'bp' and direct:
             fail(a, 'bp destination not modelled')
+        if direct and op not in R32:
+            fail(a, f'{op} destination not modelled')
         if op in ('ebp', 'bp') and self.ebp_frame():
             fail(a, 'ebp written in local mode')
         if local and op == 'esp':

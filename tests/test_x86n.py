@@ -433,6 +433,36 @@ CVTT_BP_NONLOCAL = """\
   40100a: ret
 """
 
+LEA_AX = """\
+  401000: lea ax, [ecx]
+  401003: ret
+"""
+
+CW_PUSH_OVERWRITE = """\
+  401000: fnstcw word ptr [esp - 4]
+  401007: fldcw word ptr [esp - 8]
+  40100e: fld dword ptr [0x500000]
+  401015: fadd dword ptr [0x500004]
+  40101c: lea ecx, [esp + 4]
+  401022: push eax
+  401023: fldcw word ptr [esp - 4]
+  40102a: fadd dword ptr [0x500008]
+  401031: ret
+"""
+
+CW_REP_OVERWRITE = """\
+  401000: fnstcw word ptr [esp - 8]
+  401007: fldcw word ptr [esp - 12]
+  40100e: fld dword ptr [0x500000]
+  401015: fadd dword ptr [0x500004]
+  40101c: lea edi, [esp - 8]
+  401022: mov ecx, 1
+  401025: rep stosd
+  401027: fldcw word ptr [esp - 8]
+  40102e: fadd dword ptr [0x500008]
+  401035: ret
+"""
+
 CW_CALL_OVERWRITE = """\
   401000: fnstcw word ptr [esp - 4]
   401007: fldcw word ptr [esp - 8]
@@ -554,6 +584,12 @@ class EbpAliasTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("esp/sp destination not modelled", r.stderr)
 
+    def test_lea_ax_refused(self):
+        # 16-bit direct destinations have no declared variable to emit.
+        r = run_lift(LEA_AX)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ax destination not modelled", r.stderr)
+
     def test_cvtt_bp_refused_nonlocal(self):
         # bp has no declared local in the output: a direct assignment to it
         # is refused too (through store() it keeps working via R16).
@@ -635,6 +671,14 @@ class CwRestoreTest(unittest.TestCase):
     def test_call_over_saved_word_forgets_it(self):
         # The return address is written below esp, over a saved [esp-4].
         out = lift(CW_CALL_OVERWRITE)
+        self.assertEqual(out.count("CheckCw"), 2)
+
+    def test_push_over_saved_word_forgets_it(self):
+        out = lift(CW_PUSH_OVERWRITE)
+        self.assertEqual(out.count("CheckCw"), 2)
+
+    def test_rep_over_saved_word_forgets_it(self):
+        out = lift(CW_REP_OVERWRITE)
         self.assertEqual(out.count("CheckCw"), 2)
 
 

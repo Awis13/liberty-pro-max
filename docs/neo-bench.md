@@ -1,0 +1,135 @@
+# Neo Bench — S1 on macOS
+
+This measures **rendering** in one hidden, muted street scene on the release
+build. A Present in this mode skips presentation to a display. The Metal
+backend emits `s 0`. Do not infer refresh cadence, displayed fps, Game Mode,
+latency, fullscreen performance or frame generation from this test.
+
+## Run
+
+Use the [manual release build](building.md) with the lifted sources already
+in `generated/`. Run from the port repository. The scripts need macOS, the
+command line developer tools, Python 3.10+, a sibling `../GTAIV` clone with
+the game files, installed launcher preferences and a local save. Connect AC
+power, turn off Low Power Mode, keep the same displays and close the game.
+
+```sh
+cmake --preset release
+cmake --build --preset release
+python3 -m unittest discover -s tools/neo_bench -b
+tools/neo_bench/run prime
+tools/neo_bench/run
+```
+
+The last command alone runs S1. Prime the private shader cache first for
+comparisons. The daily cache persists under `../results/YYYY-MM-DD-neo-state/`.
+Check the recorded runtime and Metal file counts and byte sizes, especially
+after a new build or a date change. The runner never clears a cache.
+
+| Command after `tools/neo_bench/run` | Configuration | Measurement |
+|---|---|---|
+| `prime` | b | 10 s to populate the cache, discard for comparisons |
+| `cold` (default) | b | 30 s from a cooled Mac |
+| `cold --lean` | b | same, with just the common fps reports and system probes |
+| `warm` | b | 30 s after GPU time stabilizes |
+| `validate` | b | 10 s with the Metal debug layer and NSLog error mode |
+| `user` | a | 30 s using the copied launcher and in-game settings |
+
+**Configuration a** uses the stored launcher options. The headless helper
+reads an export via stdin, registers defaults and applies the same
+`ApplyOptions`, `ApplyLauncherLanguage` and `ApplyBloomOwner` as the Mac
+launcher using a volatile domain. The game loads the copied SETTINGS.CFG.
+**Configuration b** overrides the upscaler with SMAA and spatial MetalFX,
+render scale 0.88, 1920×1200 output, vsync off and a 60 fps ceiling. A
+lower user cap would hide changes in throughput. Both use the game's
+`--no-launcher` path. Its log records the final command line including the
+defaults, commandline.txt and explicit arguments in that order. The last
+back buffer and scaler lines verify the actual dimensions. The fps limit
+comes from the final environment.
+
+## Isolation and checks
+
+* Every launch starts from the release `gtaiv`, **all** current
+  `x86recomp/*.dylib` products and `macos/Info.plist`. The app in the build
+  directory may contain stale libraries. The runner compares SHA-256
+  before edits, sets the name to Liberty Neo Bench and the identifier to
+  `io.github.wroblewski476.neo.bench`, localizes rpaths, hashes the signing
+  inputs, signs ad hoc and verifies the signature and final file list.
+  It checks `otool -L`, `LC_RPATH` and dyld's actual library loads. System
+  and Homebrew dependencies use absolute paths.
+* A fresh data copy goes under XDG_DATA_HOME. HOME and CFFIXED_USER_HOME
+  point at the private home. The game receives an explicit environment
+  assembled from clean helper output, fixed system paths and overrides.
+  GTAIV_SAVE_SYNC is forced to 0 even if the launcher enables it.
+  GTAIV_LOG is private. Intro skipping and continue are forced on.
+  GTAIV_HIDDEN, GTAIV_BACKGROUND and RECOMP_AUDIO_MUTE are 1.
+  GTAIV_FULLSCREEN is always window. The runner has no onscreen mode.
+* Another gtaiv blocks startup. If one appears mid-run the runner stops
+  only its own child. Normal completion also uses SIGTERM after a margin
+  for frame log flushing. The temporary app and data copy are then removed.
+* Check `isolation.json` even for rejections. The runner compares file lists,
+  nanosecond mtimes, sizes, inodes and link targets for the installed app,
+  its /Applications link, player data, shared runtime cache, gtaiv*.log and
+  preference files. It also compares hashes of the exported preferences.
+  Changes reject the run, regardless of who made them. These snapshots
+  cannot detect transient writes that leave identical metadata.
+* The private result folders include local paths and game logs. Keep them
+  local. Stop on any isolation failure and investigate the difference.
+
+## Timing and interpretation
+
+The game places the player once via GTAIV_BENCH at
+`-421.9,1494,18.9,90,13,1`. Allow 15 seconds for streaming and check
+subsequent play log samples for position, heading, time, on-foot status and
+exterior. Missing natives or failed checks reject the run. The current port
+does not read back the weather or camera for this test.
+
+Cold refers to **hardware**, with at least 180 s since the previous bench
+process and a nominal thermal state. Other runs wait at least 45 s between
+processes. For warm measurements, compute median GPU busy time over successive
+non-overlapping 30 s windows after settling. Both relative changes across
+the last three medians must be below 3%. These are pilot parameters. Check
+the medians and the subsequent measurement for drift. A short plateau does
+not establish sustained performance.
+
+Each run writes `../results/YYYY-MM-DD-HHMMSS-s1-*/summary.md` and
+`summary.json` with its status, machine and Git revisions. Review
+`launcher.json` (before overrides), `env.txt` (exact child environment),
+`launch.json`, `manifest.txt`, `startup.log`, `game.log` and, with diagnostics,
+`frames.log`. Use accepted runs with comparable power, cache, save hashes
+and display information.
+
+* Join p, c, g, q and r by serial. An intermediate readback can skip a
+  serial. Compare p timestamps with intervals and check missing partners,
+  duplicates, drops and pass IDs. Missing trailing completions outside
+  the window are counted separately. Unknown event types are skipped.
+* Frame fps is 1000 divided by mean Present interval in ms. For each low
+  use the reciprocal of the mean of the slowest floor(N × fraction)
+  intervals, with at least five tail observations (500 or 5000 intervals).
+  A short run usually gives null for 0.1% low. Slot wait and render-thread
+  record time come from c. Hitch events above 50 ms, PERF and loading
+  messages are diagnostic clues only.
+* GPU busy time is g. Sum repeated q pass names within each frame. Raw
+  pass times use the stage counters. Normalized times multiply each
+  frame's passes by g / sum(q) before averaging. This apportions busy time
+  and does not measure isolated costs. Both columns use frames with g and
+  a positive q sum, including zeros for absent passes. Check pass_frames.
+  A GPU without stage counters produces null pass data.
+* The 95% percentile bootstrap resamples complete five-second fps blocks
+  (5000 draws, fixed seed). For matched runs use `frames.bootstrap(a, b)`
+  on paired run metrics in matched order. Its result is for B minus A.
+  Use an ABBA or BAAB order. A small pilot interval describes these
+  samples only. It cannot establish equivalence.
+* For diagnostic overhead compare `common_fps` from six complete five-second
+  reports after the next report boundary in both modes. This window can
+  start a few seconds later than the exact 30 s frame window. Lean omits
+  frame logging, pass timing, HITCH, PERF and LOAD_LOG. Both modes retain
+  GTAIV_FPS_REPORT=5, the scene checks and the system samplers.
+* `system.jsonl` samples thermal state, power source, Low Power Mode,
+  process physical footprint and system swap once per second.
+  `counters.jsonl` is optional, following a separate unprivileged IOReport
+  probe. GPU MHz on M1 uses GPUPH active-state residencies and the local
+  pmgr frequency table. Energy integrates the corresponding system-wide
+  CPU or GPU Energy Model power over measured time, clipping boundary
+  intervals. It excludes other components and is not per-process energy.
+  Unsupported readings or less than 95% coverage give null.

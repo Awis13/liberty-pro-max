@@ -55,7 +55,7 @@ bool DevicectlCopy(NSArray<NSString*>* args) {
 bool IsSave(NSString* rel) {
   NSString* name = rel.lastPathComponent;
   return rel.pathComponents.count == 2 && save_paths::IsProfileFolder(rel.pathComponents[0].UTF8String) &&
-         ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]);
+         save_paths::IsSyncedName(name.UTF8String);
 }
 
 // The saves on the Mac: relative path -> modification time.
@@ -66,7 +66,8 @@ NSDictionary<NSString*, NSDate*>* LocalSaves(NSString* root) {
     if (!IsSave(rel)) continue;
     NSDictionary* attrs = [NSFileManager.defaultManager attributesOfItemAtPath:[root stringByAppendingPathComponent:rel]
                                                                          error:nil];
-    if ([attrs.fileType isEqualToString:NSFileTypeRegular]) out[rel] = attrs.fileModificationDate;
+    if ([attrs.fileType isEqualToString:NSFileTypeRegular] && attrs.fileSize > 0)
+      out[rel] = attrs.fileModificationDate;
   }
   return out;
 }

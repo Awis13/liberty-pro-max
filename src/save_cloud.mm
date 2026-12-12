@@ -92,7 +92,13 @@ NSString* Sha256(NSString* path) {
 bool IsSave(NSString* rel) {
   NSString* name = rel.lastPathComponent;
   return rel.pathComponents.count == 2 && save_paths::IsProfileFolder(rel.pathComponents[0].UTF8String) &&
-         ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]) && ![name hasSuffix:@".json"];
+         save_paths::IsSyncedName(name.UTF8String);
+}
+
+// A regular file with something in it (an empty or cut-short copy is no save).
+bool NonEmptyFile(NSString* path) {
+  NSDictionary* attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+  return [attrs.fileType isEqualToString:NSFileTypeRegular] && attrs.fileSize > 0;
 }
 
 NSDate* MTime(NSString* path) {
@@ -221,13 +227,15 @@ void Round(bool down, bool up) {
         continue;
       }
       NSString* c = Canonical(r);
-      if (!IsSave(c)) continue;
+      if (!IsSave(c) || !NonEmptyFile([cloudSaves stringByAppendingPathComponent:r])) continue;
       if (!copies[c]) copies[c] = [NSMutableArray array];
       [copies[c] addObject:[cloudSaves stringByAppendingPathComponent:r]];
     }
     NSMutableSet<NSString*>* rels = [NSMutableSet setWithArray:copies.allKeys];
     for (NSString* rel in [fm enumeratorAtPath:local])
-      if (IsSave(rel) && [Canonical(rel) isEqualToString:rel]) [rels addObject:rel];
+      if (IsSave(rel) && [Canonical(rel) isEqualToString:rel] &&
+          NonEmptyFile([local stringByAppendingPathComponent:rel]))
+        [rels addObject:rel];
 
     for (NSString* rel in rels) {
       NSString* lp = [local stringByAppendingPathComponent:rel];

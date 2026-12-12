@@ -84,6 +84,8 @@ void SmallCases() {
     dup.Add(true, 210, tagged);
     dup.Add(true, uint32_t(230 - i), v);
   }
+  // 17 runs: the sixteen 210s each alone (a duplicate is not consecutive
+  // with itself) plus 215-230 as one run.
   const int dup_runs = dup.Runs(runs, 32);
   bool ascending = dup.count == 32;
   for (int i = 0; ascending && i < 16; i++)

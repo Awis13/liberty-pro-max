@@ -188,7 +188,7 @@ def bundle(folder, work):
     return exe
 
 
-def prepare_env(host, folder, home, work, config, diagnostic, validation, temporal=None):
+def prepare_env(host, folder, home, work, config, diagnostic, validation, temporal=None, shots=None):
     data = work / 'data'
     tmp = work / 'tmp'
     tmp.mkdir()
@@ -220,6 +220,14 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
                    GTAIV_PERF='1', GTAIV_LOAD_LOG='1')
     if validation:
         env.update(MTL_DEBUG_LAYER='1', MTL_DEBUG_LAYER_ERROR_MODE='nslog')
+    if shots:
+        require(shots in ('sprint', 'drive') and not diagnostic and validation and temporal == 'full',
+                'invalid screenshot configuration')
+        env.update(GTAIV_BENCH_MOTION=shots, GTAIV_SHOT_MOTION='1', GTAIV_FPS_LIMIT='30',
+                   GTAIV_FPS_REPORT='0', GTAIV_MOTION_BLUR='0', GTAIV_DEPTH_OF_FIELD='0')
+        if shots == 'sprint':
+            env.update(GTAIV_BENCH='557.1,293.4,8.9,157,14,0', GTAIV_TEST_PAD='1', GTAIV_ALWAYS_RUN='1',
+                       GTAIV_INPUT_LIVE=str(folder / 'pad.txt'))
     (folder / 'env.txt').write_text(''.join(f'{k}={env[k]}\n' for k in sorted(env)))
     return env, args
 

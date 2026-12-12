@@ -7,6 +7,8 @@
 //   GTAIV_BENCH=x,y,z,heading[,hour,weather]: the scene;
 //   GTAIV_BENCH=log: only the player's position and heading every 2 s
 //   (logged after placing too).
+//   GTAIV_BENCH_MOTION=drive or sprint with a placement: three motion
+//   screenshots for tools/neo_bench, once the player is moving.
 //
 // And, unless GTAIV_PLAY_LOG=0, every 5 s of play a line in the game's log
 // with where the player is, on foot or in a car, the time of day and the
@@ -21,7 +23,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <string>
 
+#include "runtime/hle/present.h"
 #include "runtime/lifted.h"
 #include "runtime/log.h"
 #include "runtime/runtime.h"
@@ -60,6 +64,16 @@ enum : uint32_t {
   IS_PAUSE_MENU_ACTIVE = 0x6C4568A7,
   GET_TIME_OF_DAY = 0x384B3876,
   GET_INTERIOR_FROM_CHAR = 0x028227F7,
+  GET_CLOSEST_CAR = 0x2CB303F8,
+  GET_CLOSEST_CAR_NODE_WITH_HEADING = 0x371467E0,
+  SET_CAR_COORDINATES = 0x567B6C56,
+  SET_CAR_HEADING = 0x75E40528,
+  SET_CAR_ON_GROUND_PROPERLY = 0x0E717E98,
+  WARP_CHAR_INTO_CAR = 0x73D3504A,
+  SET_CAR_FORWARD_SPEED = 0x65BB0060,
+  SET_CHAR_COMPONENT_VARIATION = 0x71A52973,
+  GET_CHAR_SPEED = 0x3E156AFC,
+  GET_CAR_CHAR_IS_USING = 0x1B067237,
 };
 
 uint32_t Bits(float f) {
@@ -86,6 +100,7 @@ uint32_t Native(Ctx& c, uint32_t base, uint32_t hash, std::initializer_list<uint
 
 struct Scene {
   bool log = false;
+  bool drive = false, sprint = false;
   float x = 0, y = 0, z = 0, heading = 0;
   int hour = -1, weather = -1;
 };
@@ -100,9 +115,63 @@ const Scene& Config() {
       return s;
     }
     std::sscanf(e, "%f,%f,%f,%f,%d,%d", &s.x, &s.y, &s.z, &s.heading, &s.hour, &s.weather);
+    if (const char* motion = std::getenv("GTAIV_BENCH_MOTION")) {
+      s.drive = !std::strcmp(motion, "drive");
+      s.sprint = !std::strcmp(motion, "sprint");
+    }
     return s;
   }();
   return s;
+}
+
+// Short, isolated image checks. Wait for streaming and for a moving
+// player, then request one screenshot on each of three render waits.
+void MotionScene(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t frames) {
+  static bool started = false;
+  static int moving = 0, shots = 0;
+  if (shots == 3) return;
+  if (frames < (s.drive ? 240u : 170u)) return;
+  const uint32_t out = base + kOut;
+  if (!started) {
+    if (s.drive) {
+      // Reuse a streamed car. Loading a model requires a running script
+      // thread, which the main loop's render wait does not have.
+      const uint32_t car = Native(c, base, GET_CLOSEST_CAR, {Bits(s.x), Bits(s.y), Bits(s.z), Bits(80.f), 0, 70});
+      if (!car) return;
+      if (!(Native(c, base, GET_CLOSEST_CAR_NODE_WITH_HEADING,
+                   {Bits(s.x), Bits(s.y), Bits(s.z), out, out + 4, out + 8, out + 12}) & 0xff)) return;
+      const uint32_t heading = Rd32(out + 12);
+      Native(c, base, SET_CAR_COORDINATES, {car, Rd32(out), Rd32(out + 4), Rd32(out + 8)});
+      Native(c, base, SET_CAR_HEADING, {car, heading});
+      Native(c, base, SET_CAR_ON_GROUND_PROPERLY, {car});
+      Native(c, base, WARP_CHAR_INTO_CAR, {ped, car});
+      Native(c, base, SET_CAM_BEHIND_PED, {ped});
+      Native(c, base, SET_CAR_FORWARD_SPEED, {car, Bits(14.f)});
+    } else {
+      Native(c, base, SET_CHAR_COMPONENT_VARIATION, {ped, 1, 16, 0});
+    }
+    started = true;
+    WarnF("gtaiv: bench: motion ready\n");
+    return;
+  }
+  const bool in_car = (Native(c, base, IS_CHAR_IN_ANY_CAR, {ped}) & 0xff) != 0;
+  Native(c, base, GET_CHAR_SPEED, {ped, out});
+  const float speed = Float(Rd32(out));
+  if (frames % 30 == 0) WarnF("gtaiv: bench: awaiting motion, speed %.3f\n", speed);
+  if (s.drive != in_car || !(speed > (s.drive ? 7.f : 3.f))) {
+    moving = 0;
+    return;
+  }
+  if (++moving < 18) return;
+  uint32_t actor = ped;
+  if (in_car) {
+    Native(c, base, GET_CAR_CHAR_IS_USING, {ped, out});
+    actor = Rd32(out);
+  }
+  Native(c, base, GET_CHAR_COORDINATES, {ped, out, out + 4, out + 8});
+  WarnF("gtaiv: bench: motion %s %d at %.3f,%.3f,%.3f speed %.3f handle %08X\n", in_car ? "drive" : "sprint",
+        shots, Float(Rd32(out)), Float(Rd32(out + 4)), Float(Rd32(out + 8)), speed, actor);
+  hle::RequestShot("motion-" + std::to_string(shots++) + ".bmp");
 }
 
 // The play log (GTAIV_PLAY_LOG, on unless 0).
@@ -208,6 +277,8 @@ void f_008A1860(Ctx& c) {
       Native(c, base, SET_CAM_BEHIND_PED, {ped});
       WarnF("gtaiv: bench: player placed at %.2f,%.2f,%.2f heading %.1f\n", s.x, s.y, s.z,
             s.heading);
+    } else if (s.drive || s.sprint) {
+      MotionScene(c, base, ped, s, frames);
     } else if (frames % 240 == 0) {
       Native(c, base, GET_CHAR_COORDINATES, {ped, base + kOut, base + kOut + 4, base + kOut + 8});
       Native(c, base, GET_CHAR_HEADING, {ped, base + kOut + 12});

@@ -5,6 +5,9 @@ from random import Random
 import re
 from statistics import mean, median
 
+MOTION_COUNTS = ('captured', 'vertices', 'matched', 'unmatched', 'ambiguous',
+                 'dropped', 'pack_failed', 'reference_frames')
+
 
 def quantile(values, q):
     ordered = sorted(values)
@@ -72,13 +75,20 @@ class Frames:
                     self.nonzero_s += number(fields[1]) != 0
                 elif kind == 'n':
                     self.names[int(fields[1])] = line.split(maxsplit=2)[2].strip()
-                elif kind in ('p', 'c', 'g', 'q', 'r'):
+                elif kind in ('p', 'c', 'g', 'q', 'r', 'm'):
                     serial = int(fields[1])
                     if kind == 'q':
                         value = Counter()
                         for item in fields[2:]:
                             key, ms = item.split(':')
                             value[int(key)] += number(ms)
+                    elif kind == 'm':
+                        counts = [int(x) for x in fields[2:10]]
+                        if (len(fields) != 12 or min(counts) < 0 or counts[2] + counts[3] != counts[0]
+                                or counts[4] > counts[3] or counts[7] > 1):
+                            raise ValueError('invalid motion counts')
+                        value = dict(zip(MOTION_COUNTS, counts), capture_ms=number(fields[10]),
+                                     match_ms=number(fields[11]))
                     else:
                         value = [number(x) for x in fields[2:]]
                         if len(value) != {'p': 5, 'c': 5, 'g': 3, 'r': 5}[kind]:
@@ -147,7 +157,15 @@ class Frames:
         # A jump in serial alone is legal (intermediate readback). Check
         # elapsed p time against its interval instead to spot whole lost rows.
         covered_window, gaps = self.coverage(start, duration)
+        motion = [r['m'] for r in rows if 'm' in r]
+        totals = None
+        if motion:
+            totals = {key: sum(m[key] for m in motion) for key in MOTION_COUNTS}
+            totals.update(frames=len(motion), overflow_frames=sum(m['dropped'] > 0 for m in motion),
+                          capture_mean_ms=mean(m['capture_ms'] for m in motion),
+                          match_mean_ms=mean(m['match_ms'] for m in motion))
         return dict(start_s=start, duration_s=duration, frames=len(rows), covered_window=covered_window,
+                    motion=totals,
                     interval_sum_s=sum(intervals) / 1000, fps=len(rows) / duration,
                     low_1=low(intervals, .01), low_01=low(intervals, .001),
                     blocks_fps=blocks, block_ci95_fps=bootstrap(blocks),

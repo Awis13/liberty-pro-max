@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run only S1, hidden, from a freshly signed private copy on macOS."""
+"""Run S1 or capture motion screenshots from a hidden private copy on macOS."""
 import argparse
 from datetime import datetime
 import fcntl
@@ -14,7 +14,8 @@ import time
 from frames import Frames, stable
 from isolation import (BASE, HERE, REPO, RESULTS, bundle, check_games, command, copy_data,
                        guard, prepare_env, require, snapshot, verify_snapshot, write_json)
-from metrics import (FPS, PLACED, analyze, cache_state, machine, markdown, read_lines, scene_checks)
+from metrics import (FPS, PLACED, analyze, cache_state, machine, markdown, read_lines, scene_checks,
+                     verify_shots)
 
 COLD_S = 360
 STABLE_PCT = 3
@@ -80,6 +81,8 @@ def stop(process):
 
 def monitor(game, folder, meta):
     began = time.monotonic()
+    shots = meta.get('shots')
+    sent = False
     scene = start = None
     windows = meta['stabilization_ms'] = []
     duration = meta['duration_s']
@@ -102,6 +105,14 @@ def monitor(game, folder, meta):
             next_check = now + 1
         text = log.read_text(errors='replace') if log.exists() else ''
         require('bench: no native' not in text, 'missing scene native')
+        if shots:
+            require(time.monotonic() - began < 75, 'motion shot timeout')
+            if shots == 'sprint' and not sent and 'bench: motion ready' in text:
+                (folder / 'pad.txt').write_text('stick leftx 1 8\nstick rightx -0.26 8\npad a 8\n')
+                sent = True
+            if text.count('gfx: motion shot ') >= 3:
+                return
+            continue
         if scene is None:
             require(time.monotonic() - began < 300, 'S1 placement timeout')
             if PLACED in text:
@@ -176,29 +187,37 @@ def run(folder, state, meta):
             exe = bundle(folder, work)
             meta['saves'] = copy_data(work / 'data')
             env, args = prepare_env(host, folder, home, work, meta['config'], meta['diagnostic'],
-                                    meta['mode'] == 'validate', meta['temporal'])
+                                    meta['mode'] in ('validate', 'shots'), meta['temporal'], meta['shots'])
             meta['argv'] = [str(exe), *args]
             meta['cache_before'] = cache_state(home)
             cooldown(host, state, folder, meta)
             write_json(folder / 'launch.json', meta)
-            measure(exe, args, env, folder, work, home, state, host, counters, meta)
+            measure(exe, args, env, folder, work, home, state, host, None if meta['shots'] else counters, meta)
             meta['end'] = power(host)
             require(meta['start']['displays'] == meta['end']['displays'], 'displays changed')
             meta['cache_after'] = cache_state(home)
     finally:
         meta['isolation'] = verify_snapshot(folder, before)
-    analyze(folder, meta, env)
+    if meta['shots']:
+        verify_shots(folder, meta, env)
+    else:
+        analyze(folder, meta, env)
     meta['status'] = 'ok'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', nargs='?', default='cold',
-                        choices=('cold', 'warm', 'validate', 'user', 'prime'))
+                        choices=('cold', 'warm', 'validate', 'user', 'prime', 'shots'))
+    parser.add_argument('--scene', choices=('drive', 'sprint'), help='shots only, no benchmark')
     parser.add_argument('--lean', action='store_true', help='cold only, retain just FPS reports')
     parser.add_argument('--temporal', choices=('baseline', 'mask', 'objects', 'both', 'full'),
                         help='test temporal scaling at 67%% (full adds scale-aware sampling to both)')
     args = parser.parse_args()
+    if bool(args.scene) != (args.mode == 'shots') or (args.scene and args.temporal):
+        parser.error('use shots --scene {drive,sprint} without --temporal')
+    if args.scene:
+        args.temporal = 'full'
     if args.temporal and args.mode == 'user':
         parser.error('--temporal would override the user configuration')
     if args.lean and args.mode != 'cold':
@@ -217,13 +236,16 @@ def main():
         label = args.mode + ('-lean' if args.lean else '')
         if args.temporal:
             label += '-temporal-' + args.temporal
-        folder = RESULTS / f'{now:%F-%H%M%S}-s1-{label}'
+        folder = RESULTS / f'{now:%F-%H%M%S}-{args.scene or "s1"}-{label}'
         folder.mkdir()
         print(folder, flush=True)
-        meta = dict(status='rejected', mode=args.mode, temporal=args.temporal, diagnostic=not args.lean,
+        meta = dict(status='rejected', mode=args.mode, temporal=args.temporal, shots=args.scene,
+                    diagnostic=not args.lean and not args.scene,
                     config='a' if args.mode == 'user' else 'b', requested=now.isoformat(),
                     duration_s=10 if args.mode in ('prime', 'validate') else 30,
                     stable_threshold_pct=STABLE_PCT, cold_min_s=COLD_S, settle_s=SETTLE_S)
+        if args.scene:
+            meta['duration_s'] = None
         try:
             run(folder, state, meta)
         except (Exception, KeyboardInterrupt) as err:
@@ -231,8 +253,9 @@ def main():
             raise
         finally:
             write_json(folder / 'summary.json', meta)
-            (folder / 'summary.md').write_text(markdown(meta))
-        print(f"OK, common reports {meta['common_fps']:.2f} fps")
+            if not args.scene:
+                (folder / 'summary.md').write_text(markdown(meta))
+        print("OK, three consecutive motion shots" if args.scene else f"OK, common reports {meta['common_fps']:.2f} fps")
     finally:
         os.close(lock)
 

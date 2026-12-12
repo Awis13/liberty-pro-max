@@ -1,5 +1,6 @@
 """Combine the launcher's effective log, frame log and system samples."""
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -147,6 +148,65 @@ def motion_samples(log):
     return dict(reports=len(rows), **counts)
 
 
+def check_sampling(log, scale, enabled):
+    settings = re.findall(r'gfx: MetalFX sampling: (\d+) phases, material LOD bias ([-.\d]+)', log)
+    require(bool(settings) == enabled, 'sampling activation mismatch')
+    for phases, bias in settings:
+        scale = max(.25, min(1., scale))
+        require(int(phases) == math.floor(8 / scale**2 + .5)
+                and abs(float(bias) - math.log2(scale)) <= .00051, 'incorrect temporal sampling')
+
+
+def check_motion(stats, samples, objects, mask):
+    m = stats['motion']
+    if not (objects or mask):
+        require(not stats['records'].get('m') and not samples['reports'], 'unexpected object capture')
+        return
+    require(m and m['frames'] == stats['frames'], 'missing motion records')
+    require(m['matched'] and not m['pack_failed'], 'no matching or failed replay allocation')
+    if mask:
+        require(m['reference_frames'] == m['frames'], 'missing lighting depth in measured window')
+    if objects:
+        require(samples['vehicles'] and samples['characters'], 'need both vehicle and character depth coverage')
+    else:
+        require(sum(samples[k] for k in ('vehicles', 'characters', 'other', 'mask')),
+                'no visible geometry in mask replay')
+
+
+def verify_shots(folder, meta, env):
+    log = (folder / 'game.log').read_text(errors='replace')
+    startup = (folder / 'startup.log').read_text(errors='replace')
+    require('Metal API Validation Enabled' in startup + log and not ERROR.search(startup + log),
+            'Metal validation failed or unavailable')
+    require('gfx: MetalFX reactive mask active with lighting depth' in log, 'no reactive mask')
+    eff = meta['effective'] = effective(log, env)
+    require(eff['upscaler'] == 'MetalFX (temporal)' and eff['output'] == [1920, 1200], 'wrong scaler')
+    check_sampling(log, eff['scale'], True)
+    samples = re.findall(r'gtaiv: bench: motion (drive|sprint) (\d) at ([-.\d]+),([-.\d]+),([-.\d]+) '
+                         r'speed ([.\d]+) handle ([0-9A-F]{8})', log)
+    shots = re.findall(r'gfx: motion shot (\d+) (motion-\d\.bmp)', log)
+    require(len(samples) == len(shots) == 3, 'missing scene readback or screenshot')
+    handle = meta['actor_handle'] = samples[0][-1]
+    require(handle not in ('00000000', 'FFFFFFFF') and all(s[-1] == handle for s in samples),
+            'invalid or changing actor handle')
+    meta['positions'] = positions = []
+    meta['presents'] = [int(n) for n, _ in shots]
+    for i, ((frame, name), (scene, index, x, y, z, speed, _)) in enumerate(zip(shots, samples)):
+        require(int(frame) == int(shots[0][0]) + i and name == f'motion-{i}.bmp', 'nonconsecutive shots')
+        require(scene == meta['shots'] and int(index) == i and float(speed) > (7 if scene == 'drive' else 3),
+                'player motion not confirmed')
+        positions.append([float(x), float(y), float(z)])
+        with (folder / name).open('rb') as f:
+            bmp = f.read(26)
+        require(bmp[:2] == b'BM' and list(struct.unpack_from('<ii', bmp, 18)) == eff['output'], 'bad screenshot')
+        path = folder / (name + '.motion')
+        with path.open('rb') as f:
+            w, h, mask, reset = struct.unpack('<4I', f.read(16))
+        require([w, h] == eff['render'] and mask == 1 and not reset and path.stat().st_size == 80 + w * h * 9,
+                'missing mask, camera cut or invalid motion readback')
+    require(all(math.dist(a, b) > .01 for a, b in zip(positions, positions[1:])), 'stationary player')
+
+
 def analyze(folder, meta, env):
     log = (folder / 'game.log').read_text(errors='replace')
     startup = (folder / 'startup.log').read_text(errors='replace')
@@ -157,14 +217,9 @@ def analyze(folder, meta, env):
                 and eff['upscaler'] == 'MetalFX (temporal)', 'wrong temporal configuration')
         mask = 'gfx: MetalFX reactive mask active with lighting depth' in log
         require(mask == (env['GTAIV_MFX_REACTIVE'] == '1'), 'reactive mask activation mismatch')
-        sampling = 'gfx: MetalFX sampling: 18 phases' in log
-        require(sampling == (env['GTAIV_MFX_SAMPLING'] == '1'), 'sampling activation mismatch')
+        check_sampling(log, eff['scale'], env['GTAIV_MFX_SAMPLING'] == '1')
         if 'RECOMP_FRAME_LOG' in env:
-            samples = meta['motion_samples'] = motion_samples(log)
-            if env['GTAIV_OBJECT_MOTION'] == '1':
-                require(samples['vehicles'] or samples['characters'], 'no tagged motion passed the depth test')
-            elif mask:
-                require(samples['mask'], 'no visible geometry in mask')
+            meta['motion_samples'] = motion_samples(log)
     elif meta['config'] == 'b':
         eff = meta['effective']
         require(eff['output'] == [1920, 1200] and eff['render'] == [1690, 1056]
@@ -190,6 +245,8 @@ def analyze(folder, meta, env):
         start = meta['window_unix_s'] - frames.epoch
         stats = frames.report(start, meta['duration_s'])
         meta['frames'] = stats
+        if meta.get('temporal'):
+            check_motion(stats, meta['motion_samples'], env['GTAIV_OBJECT_MOTION'] == '1', mask)
         require(not any(stats['missing'].values()) and not stats['unknown_ids']
                 and not (stats['dropped_lines'] or stats['malformed'] or stats['duplicates']
                          or stats['nonzero_display_records'] or stats['present_gaps'])
@@ -225,6 +282,10 @@ def markdown(meta):
     if meta.get('temporal'):
         lines.extend(['', f"Temporal mode `{meta['temporal']}`",
                       f"Sampled depth-test passes after placement `{meta.get('motion_samples')}`"])
+        if m := stats.get('motion'):
+            lines.extend(['', f"Motion totals in the measured window and mean CPU times per frame `{m}`"])
+            if m['dropped']:
+                lines.append(f"Capture budget exceeded in {m['overflow_frames']} frames.")
     if stats.get('passes'):
         lines.extend(['', '| GPU pass | Raw ms/frame | Normalized ms/frame |', '|---|---:|---:|'])
         for name, row in sorted(stats['passes'].items(), key=lambda p: -p[1]['raw_ms']):

@@ -2,16 +2,51 @@
 from pathlib import Path
 import json
 import plistlib
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from frames import Frames, bootstrap, low, stable
 from isolation import BENCH, DOMAIN, NAME, SAFE, check_games, guard, prepare_env, verify_snapshot
-from metrics import PLACED, effective, gpu_clock, motion_samples, scene_checks, system_metrics
+from metrics import (PLACED, check_motion, check_sampling, effective, gpu_clock, motion_samples,
+                     scene_checks, system_metrics, verify_shots)
 
 
 class FrameTests(unittest.TestCase):
+    def test_motion_records(self):
+        data = Frames(['p 0 0 20 1 1 1', 'm 0 9 99 0 9 3 6 1 0 8 9',
+                       'm 1 5 50 3 2 2 0 0 1 2.5 0.1', 'p 1 1 20 1 1 1',
+                       'p 2 1.02 20 1 1 1', 'm 2 2 20 2 0 0 4 0 1 1.5 0.3'])
+        stats = data.report(1, 1)
+        self.assertEqual(stats['motion'], dict(frames=2, captured=7, vertices=70, matched=5,
+                         unmatched=2, ambiguous=2, dropped=4, pack_failed=0, reference_frames=2,
+                         overflow_frames=1, capture_mean_ms=2, match_mean_ms=.2))
+        samples = motion_samples(PLACED + '\ngfx: motion samples: mask=0 2=38')
+        check_motion(stats, samples, False, True)
+        with self.assertRaises(RuntimeError):
+            check_motion(stats, samples, True, True)
+        samples['vehicles'] = 1
+        check_motion(stats, samples, True, True)
+        for key in ('frames', 'reference_frames', 'pack_failed'):
+            with self.assertRaises(RuntimeError):
+                check_motion(dict(stats, motion=dict(stats['motion'], **{key: 1})), samples, True, True)
+        with self.assertRaises(RuntimeError):
+            check_motion(stats, samples, False, False)
+        check_motion(Frames(['p 0 0 20 1 1 1']).report(0, 1), motion_samples(''), False, False)
+        bad = ['m 2 3 20 2 0 0 4 0 1 1.5 0.3', 'm 2 2 20 2 0 1 4 0 1 1.5 0.3',
+               'm 2 2 20 2 0 0 4 0 2 1.5 0.3', 'm 2 2 20 2 0 0 4 0 1 1.5 nan', 'm 2']
+        self.assertEqual(Frames(bad).malformed, len(bad))
+
+    def test_sampling_per_scale(self):
+        text = 'gfx: MetalFX sampling: 24 phases, material LOD bias -0.786'
+        check_sampling(text, .58, True)
+        check_sampling('', .67, False)
+        for scale, enabled, log in ((.67, True, text), (.58, False, text),
+                                    (.58, True, text.replace('0.786', '0.500'))):
+            with self.assertRaises(RuntimeError):
+                check_sampling(log, scale, enabled)
+
     def test_interleaving_and_readbacks(self):
         data = Frames("""# began at unix time 123.000; foo
 g 8 20 1 1.02
@@ -98,6 +133,41 @@ unrecognized text
 
 
 class HostTests(unittest.TestCase):
+    def test_motion_shots(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / 'startup.log').write_text('Metal API Validation Enabled')
+            scene = """gtaiv: the game's arguments: -width 1920
+gfx: Metal (Apple M1)
+gfx: back buffer 1920x1200
+gfx: scene at 0.67 of the back buffer, then MetalFX (temporal)
+gfx: MetalFX sampling: 18 phases, material LOD bias -0.578
+gfx: MetalFX temporal scaler 1286x804 -> 1920x1200
+gfx: MetalFX reactive mask active with lighting depth
+"""
+            for i in range(3):
+                shot = f'motion-{i}.bmp'
+                scene += (f'gtaiv: bench: motion drive {i} at {i},1.5,2 speed 12.0 handle 00000412\n'
+                          f'gfx: motion shot {22 + i} {shot}\n')
+                (folder / shot).write_bytes(b'BM' + bytes(16) + struct.pack('<ii', 1920, 1200))
+                with (folder / (shot + '.motion')).open('wb') as f:
+                    f.write(struct.pack('<4I', 1286, 804, 1, 0))
+                    f.truncate(80 + 1286 * 804 * 9)
+            env = dict(RECOMP_RENDER_SCALE='0.67', RECOMP_UPSCALER='metalfx')
+            log = folder / 'game.log'
+            log.write_text(scene)
+            verify_shots(folder, dict(shots='drive'), env)
+            for bad in (scene.replace('shot 23', 'shot 25'), scene.replace('0412', '0413', 1),
+                        scene.replace('at 1,', 'at 0,'), scene.replace('12.0 handle', '0 handle')):
+                log.write_text(bad)
+                with self.assertRaises(RuntimeError):
+                    verify_shots(folder, dict(shots='drive'), env)
+            log.write_text(scene)
+            with (folder / 'motion-2.bmp.motion').open('r+b') as f:
+                f.write(struct.pack('<4I', 1286, 804, 1, 1))
+            with self.assertRaises(RuntimeError):
+                verify_shots(folder, dict(shots='drive'), env)
+
     def test_checks_readback_and_rejects_bad_scene(self):
         log = PLACED + '\ngtaiv: play: at -421.9,1494.0,18.9 heading 90, on foot, 13:00, interior 0'
         self.assertEqual(scene_checks(log), 1)

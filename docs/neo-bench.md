@@ -77,20 +77,59 @@ jitter** for eligible depth-writing draws. Material tags in
 [`motion_tokens.h`](../src/motion_tokens.h) include vehicles and pedestrians
 drawn before lighting. The engine also considers skinned draws. It matches
 meshes across consecutive frames by buffer identity, versions and topology.
-Repeated instances must be each other's closest match within six world
-units. A cut, skipped frame, streaming change or ambiguous match leaves
-camera motion in place. The optional mask marks captured surfaces lacking
-matches and pixels whose depth changed after deferred lighting. A successful
-depth-tested replay writes previous minus current UV and clears the mask.
+For up to eight identical instances, the renderer minimizes total squared
+travel, with a six-unit limit per pair. It rejects close alternatives,
+unequal counts and partial groups at the capture limit. A cut, skipped
+frame, streaming change or ambiguous match leaves camera motion in place.
+The optional mask starts with changes in depth since deferred lighting.
+It marks unmatched captures and invalid previous positions, even at
+unchanged depth. Valid depth-tested replay writes previous minus current UV.
+An off-screen previous point keeps that motion and sets the mask. Motion
+of half the image or more on either axis and points behind the camera
+keep camera motion and set the mask. In mask-only mode the engine still
+matches geometry but retains camera motion and marks deviations exceeding
+half an input pixel as well as invalid history.
 
 In diagnostic runs, the engine samples visibility every 120 frames with
 replays. `motion_samples` in the summary totals depth-test passes **after**
 the player has been placed. Group 1 covers vehicle materials, group 2
 character materials, group 0 other skinned meshes. The mask count covers
-mask-only replays, excluding the separate depth comparison. Draws may
+unmatched replays, excluding the separate depth comparison. Draws may
 overlap. These figures measure coverage. They cannot establish unique pixel
 or object counts, motion magnitude or the amount of ghosting. Traffic varies by run.
-The timed `metalfx motion` pass excludes vertex capture in scene draws.
+The `m` records in the frame log account for captures, vertices, matches,
+unmatched draws (including ambiguous groups), budget drops, allocation
+failures, availability of lighting depth and CPU recording time.
+`frames.motion` contains totals and mean CPU times over the measured
+window. The timed `metalfx motion` pass excludes vertex capture in scene
+draws. Object runs require both vehicle and character visibility samples.
+
+### Three-frame image checks
+
+`tools/neo_bench/run shots --scene drive` uses a nearby streamed vehicle,
+places it on the road and gives it forward speed. The car can change
+between runs. `tools/neo_bench/run shots --scene sprint` places the
+character on the plaza and uses a virtual pad to move sideways while
+turning the camera. These are short visual checks, separate from the
+timed S1 benchmark. Both use the full temporal switches, disable in-game
+motion blur and depth of field, and cap rendering at 30 fps. Readback
+stalls rendering. Keep the system on AC power.
+
+The runner checks three consecutive presents, a constant actor handle,
+player motion, the scaler, the mask and Metal validation. Each BMP has a
+`.motion` companion with a little-endian header of four uint32 values
+(width, height, mask present, reset), a column-major 4×4 float camera
+matrix, RG16Float motion, Depth32Float depth and an R8Unorm mask. Planes
+have no padding. Compare the current colour to the preceding BMP at UV
+plus the motion vector. Occlusion, postprocessing, UI and lighting can
+change the colour even for correct vectors. A stable gameplay handle
+alone does not identify a particular mesh in the render queue.
+
+Native references for the scenes include
+[vehicle lookup](https://happinessmp.net/natives/GET_CLOSEST_CAR/),
+[vehicle placement](https://happinessmp.net/natives/SET_CAR_COORDINATES/),
+[initial speed](https://happinessmp.net/natives/SET_CAR_FORWARD_SPEED/) and
+[clothing](https://happinessmp.net/natives/SET_CHAR_COMPONENT_VARIATION/).
 
 The feature skips instanced draws, frequently rewritten or unidentified
 buffers, nonstandard viewports, clipped or biased geometry and effects

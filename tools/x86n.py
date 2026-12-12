@@ -514,7 +514,7 @@ class Walk:
             if not self.flags or self.flags[0] != 'ucomi':
                 fail(a, 'lahf without ucomiss')
             # ah = SF ZF 0 AF 0 PF 1 CF of the compare (unordered: ZF PF CF)
-            E('  eax = (eax & ~0xFF00u) | (((fa < fb || fa > fb) ? (fa < fb ? 0x03u : 0x02u) : (fa == fb ? 0x42u : 0x47u)) << 8);')
+            E('  eax = (eax & ~0xFF00u) | (((fa < fb || fa > fb) ? (fa < fb ? 0x83u : 0x02u) : (fa == fb ? 0x42u : 0x47u)) << 8);')
         elif mn == 'test':
             sz = self.opsize(o[0])
             lhs, rhs = self.load(a, o[0], sz), self.load(a, o[1], sz)
@@ -537,9 +537,11 @@ class Walk:
             self.branch(a, mn, o)
         elif mn in ('adc', 'sbb'):
             f = self.flags
-            if not f or f[0] != 'cmp' and f not in (('res', 'add'), ('res', 'neg')):
+            if not f or f[0] != 'cmp' and f[:2] not in (('res', 'add'), ('res', 'neg')):
                 fail(a, f'{mn} after unknown carry')
             carry = {'cmp': '(cu < cv)', 'add': '(cl + cr < cl)', 'neg': '(res != 0)'}[f[0] if f[0] == 'cmp' else f[1]]
+            if f[0] == 'res' and f[1] == 'add' and len(f) > 2:  # a narrow add: carry out of its width
+                carry = f'(((cu + cv) >> {8 * f[2]}) != 0)'
             cur, src = self.load(a, o[0]), self.load(a, o[1])
             op = '+' if mn == 'adc' else '-'
             E(f'  {{ const uint32_t r = uint32_t({cur} {op} {src} {op} uint32_t{carry}); ' + self.store(a, o[0], 'r') + ' }')
@@ -930,6 +932,13 @@ class Walk:
                 return
             E(f'  {{ cl = {cur}; cr = {src}; cu = cl; cv = cr; const uint32_t r = uint32_t(cl - cr); ' + self.store(a, o[0], 'r') + ' res = r; }')
             self.flags = ('cmp', 4)
+            return
+        elif mn == 'add' and sz != 4:
+            # cu/cv keep the narrow operands: an adc after this add takes
+            # its carry from them at this width (see 'adc' in one()).
+            ext = {1: ' res = uint32_t(int32_t(int8_t(res)));', 2: ' res = uint32_t(int32_t(int16_t(res)));'}[sz]
+            E(f'  {{ cu = {cur}; cv = {src}; const uint32_t r = cu + cv; ' + self.store(a, o[0], 'r') + f' res = r;{ext} }}')
+            self.flags = ('res', 'add', sz)
             return
         else:
             expr = f'({cur} {dict(add="+", **{"and": "&", "or": "|", "xor": "^"})[mn]} {src})'

@@ -64,6 +64,7 @@ std::string GtaivModsRedirect(const std::string& guest_path);
 
 #if defined(__APPLE__) && !defined(GTAIV_IOS)
 // launcher_mac.mm: the app's launcher window, when run from the bundle.
+std::string MacGameImage(const std::string& gameDir);
 void RunLauncherIfWanted(int argc, char** argv);
 #endif
 #if GTAIV_IOS
@@ -284,7 +285,11 @@ int main(int argc, char** argv) {
   if (!command_line.empty()) std::fprintf(stderr, "gtaiv: the game's arguments: %s\n", command_line.c_str());
   if (const char* t = std::getenv("GTAIV_TRACE")) recomp::g_trace = *t && *t != '0';
 
-  std::string exe = game_dir + "/GTAIV.exe";
+#if defined(__APPLE__) && !defined(GTAIV_IOS)
+  const std::string exe = MacGameImage(game_dir);
+#else
+  const std::string exe = game_dir + "/GTAIV.exe";
+#endif
   struct stat st;
   if (stat(exe.c_str(), &st) != 0) {
     std::fprintf(stderr, "gtaiv: %s not found\n", exe.c_str());

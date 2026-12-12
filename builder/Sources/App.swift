@@ -121,7 +121,7 @@ struct ContentView: View {
 
   private var patchControls: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("The Builder extracts GTAIV.exe 1.0.8.0 into a temporary folder.")
+      Text("The Builder keeps GTAIV.exe 1.0.8.0 inside the app and leaves your game folder unchanged.")
         .font(.callout)
       Link("Download Rockstar's GTA IV Patch 8 installer", destination: GameInput.patchURL)
       if GameInput.extractor == nil {

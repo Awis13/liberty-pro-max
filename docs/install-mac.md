@@ -21,8 +21,9 @@ The checks use test data in place of game files and radio archives.
    [Rockstar Patch 8 notes](https://support.rockstargames.com/articles/4DH92vTMXDygNI5nFQGoy6/grand-theft-auto-iv-patch-8-title-update-notes-pc-only)
 3. Choose the optional radio settings before you click **Build Liberty Pro Max**.
    The Builder verifies the installer and uses its bundled 7-Zip to extract
-   `GTAIV.exe` 1.0.8.0 to a temporary folder. The launcher reads your
-   Complete Edition game data.
+   `GTAIV.exe` 1.0.8.0. The built app keeps this verified copy for launch
+   and reads game data from your original Complete Edition folder. You
+   can leave the original executable in place.
 
 To play an episode, enable **Episodes** in the launcher's **Extras**. The
 game uses the 1.0.8.0 save format. See [Saves from elsewhere](using.md#saves-from-elsewhere)

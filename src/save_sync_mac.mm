@@ -43,7 +43,12 @@ NSDictionary* DevicectlRun(NSArray<NSString*>* args, NSString** err) {
   t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
   [NSFileManager.defaultManager createFileAtPath:errPath contents:nil attributes:nil];
   t.standardError = [NSFileHandle fileHandleForWritingAtPath:errPath];
-  if (![t launchAndReturnError:nil]) return nil;
+  if (![t launchAndReturnError:nil]) {
+    if (err) *err = @"";
+    [NSFileManager.defaultManager removeItemAtPath:json error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:errPath error:nil];
+    return nil;
+  }
   [t waitUntilExit];
   NSData* d = [NSData dataWithContentsOfFile:json];
   if (err) *err = [NSString stringWithContentsOfFile:errPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
@@ -61,15 +66,21 @@ bool DevicectlCopy(NSArray<NSString*>* args) {
   return DevicectlFn(args, nullptr) != nil;
 }
 
+// `path`, or path with " 2", " 3", ... until it does not exist.
+NSString* FirstFreePath(NSString* path) {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* freePath = path;
+  for (uint32_t n = 2; [fm fileExistsAtPath:freePath]; n++)
+    freePath = [path stringByAppendingFormat:@" %u", n];
+  return freePath;
+}
+
 // Keeps the loser of a replacement under `backups` (one folder per device
-// per run; a second replacement of the same save gets a numbered folder):
+// per run; a second replacement of the same save gets a numbered name):
 // nothing is removed without a copy kept first.
 bool KeepCopy(NSString* from, NSString* backups, NSString* rel) {
   NSFileManager* fm = NSFileManager.defaultManager;
-  NSString* folder = backups;
-  for (uint32_t n = 2; [fm fileExistsAtPath:[folder stringByAppendingPathComponent:rel]]; n++)
-    folder = [backups stringByAppendingFormat:@" %u", n];
-  NSString* dest = [folder stringByAppendingPathComponent:rel];
+  NSString* dest = FirstFreePath([backups stringByAppendingPathComponent:rel]);
   [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES
                  attributes:nil error:nil];
   return [fm copyItemAtPath:from toPath:dest error:nil];
@@ -105,11 +116,12 @@ void SyncDevice(NSString* device, NSString* name, NSString* app, NSString* devic
   if (!listing) {
     // A failed listing that says the folder is not there is a device with
     // no saves yet; any other failure (unreachable, timed out) must not
-    // read as "no saves" and push every Mac save over the device's.
+    // read as "no saves" and push every Mac save over the device's. The
+    // phrases are devicectl's own for a missing path; anything else (in
+    // particular "device not found") fails closed.
     NSString* low = listingErr.lowercaseString ?: @"";
-    if ([low containsString:@"does not exist"] || [low containsString:@"no such file"] ||
-        [low containsString:@"not found"]) {
-      listing = @{};
+    if ([low containsString:@"does not exist"] || [low containsString:@"no such file"]) {
+      listing = @{@"files" : @[]};
     } else {
       Say([NSString stringWithFormat:@"%@: could not list its saves (%@), not syncing", name, listingErr]);
       return;
@@ -118,17 +130,26 @@ void SyncDevice(NSString* device, NSString* name, NSString* app, NSString* devic
   NSMutableDictionary<NSString*, NSDate*>* remote = [NSMutableDictionary dictionary];
   NSISO8601DateFormatter* iso = [NSISO8601DateFormatter new];
   iso.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+  if (![listing[@"files"] isKindOfClass:NSArray.class]) {
+    Say([NSString stringWithFormat:@"%@: unusable saves listing, not syncing", name]);
+    return;
+  }
   for (NSDictionary* f in listing[@"files"]) {
+    if (![f isKindOfClass:NSDictionary.class]) continue;
     NSString* rel = f[@"relativePath"];
     if (![f[@"resources"][@"isDirectory"] boolValue] && IsSave(rel)) {
       NSString* when = f[@"metadata"][@"lastModDate"];
       NSDate* d = [iso dateFromString:when];
       if (!d) d = [[NSISO8601DateFormatter new] dateFromString:when];  // without fractions
-      if (d) remote[rel] = d;
+      if (!d) {  // a save we cannot date must not read as absent
+        Say([NSString stringWithFormat:@"%@: save %@ has no readable date, not syncing", name, rel]);
+        return;
+      }
+      remote[rel] = d;
     }
   }
   NSDictionary<NSString*, NSDate*>* local = LocalSaves(localRoot);
-  NSString* keepRoot = [backups stringByAppendingPathComponent:name];  // this device's backups
+  NSString* keepRoot = [backups stringByAppendingPathComponent:device];  // by id, not the (unsafe) name
   NSMutableSet* all = [NSMutableSet setWithArray:local.allKeys];
   [all addObjectsFromArray:remote.allKeys];
   NSFileManager* fm = NSFileManager.defaultManager;
@@ -144,6 +165,7 @@ void SyncDevice(NSString* device, NSString* name, NSString* app, NSString* devic
         continue;
       }
       NSString* tmp = [path stringByAppendingString:@".sync"];
+      [fm removeItemAtPath:tmp error:nil];  // a stale temp must not pass the size check below
       [fm createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES
                      attributes:nil error:nil];
       // The listing carries no size: an empty file that landed is no save.
@@ -153,8 +175,16 @@ void SyncDevice(NSString* device, NSString* name, NSString* app, NSString* devic
                            [deviceRoot stringByAppendingPathComponent:rel], @"--destination", tmp ]) &&
           (tmpAttrs = [fm attributesOfItemAtPath:tmp error:nil]) &&
           [tmpAttrs.fileType isEqualToString:NSFileTypeRegular] && tmpAttrs.fileSize > 0) {
-        [fm removeItemAtPath:path error:nil];
-        [fm moveItemAtPath:tmp toPath:path error:nil];
+        // Atomic where the live file exists; the backup above is the
+        // fallback if even this fails.
+        const bool placed = [fm fileExistsAtPath:path]
+            ? [fm replaceItemAtURL:[NSURL fileURLWithPath:path] withItemAtURL:[NSURL fileURLWithPath:tmp]
+                    backupItemName:nil options:0 resultingItemURL:nil error:nil]
+            : [fm moveItemAtPath:tmp toPath:path error:nil];
+        if (!placed) {
+          Say([NSString stringWithFormat:@"%@ from %@: could not install the copy (kept at %@)", rel, name, tmp]);
+          continue;
+        }
         [fm setAttributes:@{NSFileModificationDate : r} ofItemAtPath:path error:nil];
         Say([NSString stringWithFormat:@"%@ from %@", rel, name]);
       } else {
@@ -165,12 +195,14 @@ void SyncDevice(NSString* device, NSString* name, NSString* app, NSString* devic
       if (r) {  // the device's copy is about to be replaced: keep it first
         NSString* dest = [[keepRoot stringByAppendingPathComponent:rel] stringByDeletingLastPathComponent];
         [fm createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:nil];
-        NSString* keep = [dest stringByAppendingPathComponent:rel.lastPathComponent];
-        for (uint32_t n = 2; [fm fileExistsAtPath:keep]; n++)
-          keep = [dest stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %u", rel.lastPathComponent, n]];
+        NSString* keep = FirstFreePath([dest stringByAppendingPathComponent:rel.lastPathComponent]);
+        NSDictionary* keepAttrs = nil;
         if (!DevicectlCopy(@[ @"device", @"copy", @"from", @"--device", device, @"--domain-type",
                               @"appDataContainer", @"--domain-identifier", app, @"--source",
-                              [deviceRoot stringByAppendingPathComponent:rel], @"--destination", keep ])) {
+                              [deviceRoot stringByAppendingPathComponent:rel], @"--destination", keep ]) ||
+            !(keepAttrs = [fm attributesOfItemAtPath:keep error:nil]) ||
+            ![keepAttrs.fileType isEqualToString:NSFileTypeRegular] || keepAttrs.fileSize == 0) {
+          [fm removeItemAtPath:keep error:nil];  // an empty backup backs nothing up
           Say([NSString stringWithFormat:@"%@ to %@: could not back up the device copy, not replaced", rel, name]);
           continue;
         }

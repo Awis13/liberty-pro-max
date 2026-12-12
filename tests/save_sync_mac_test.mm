@@ -28,6 +28,14 @@ NSString* g_listing_err = @"";
 NSMutableArray<NSString*>* g_copies = nil;
 
 NSString* g_remote_body = @"remote-body";
+bool g_fail_from = false;
+NSMutableArray<NSString*>* g_sources = nil;
+NSMutableArray<NSString*>* g_dests = nil;
+
+NSString* ArgAfter(NSArray<NSString*>* args, NSString* flag) {
+  NSUInteger i = [args indexOfObject:flag];
+  return i == NSNotFound || i + 1 >= args.count ? nil : args[i + 1];
+}
 
 NSDictionary* FakeDevicectl(NSArray<NSString*>* args, NSString** err) {
   if ([args containsObject:@"files"]) {
@@ -36,13 +44,18 @@ NSDictionary* FakeDevicectl(NSArray<NSString*>* args, NSString** err) {
   }
   if ([args containsObject:@"from"]) {
     [g_copies addObject:@"from"];
-    NSString* dest = args.lastObject;
+    [g_sources addObject:ArgAfter(args, @"--source") ?: @"<none>"];
+    NSString* dest = ArgAfter(args, @"--destination");
+    [g_dests addObject:dest ?: @"<none>"];
+    if (g_fail_from || !dest) return nil;
     [NSFileManager.defaultManager createDirectoryAtPath:dest.stringByDeletingLastPathComponent
                                             withIntermediateDirectories:YES attributes:nil error:nil];
     return [g_remote_body writeToFile:dest atomically:YES encoding:NSUTF8StringEncoding error:nil] ? @{} : nil;
   }
   if ([args containsObject:@"to"]) {
     [g_copies addObject:@"to"];
+    [g_sources addObject:ArgAfter(args, @"--source") ?: @"<none>"];
+    [g_dests addObject:ArgAfter(args, @"--destination") ?: @"<none>"];
     return @{};
   }
   return @{};
@@ -60,6 +73,8 @@ int main() {
   @autoreleasepool {
     DevicectlFn = &FakeDevicectl;
     g_copies = [NSMutableArray array];
+    g_sources = [NSMutableArray array];
+    g_dests = [NSMutableArray array];
     char root[] = "/tmp/gtaiv-save-sync-test.XXXXXX";
     if (!mkdtemp(root)) {
       std::perror("mkdtemp");
@@ -92,13 +107,18 @@ int main() {
 
     // The device has an older copy: it is backed up before the push.
     [g_copies removeAllObjects];
+    [g_sources removeAllObjects];
+    [g_dests removeAllObjects];
     NSDate* older = [localTime dateByAddingTimeInterval:-3600];
     g_listing = @{@"files" : @[ @{@"relativePath" : rel,
                                    @"resources" : @{@"isDirectory" : @NO},
                                    @"metadata" : @{@"lastModDate" : ISO(older)}} ]};
     SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backups);
     Check([g_copies isEqualToArray:@[ @"from", @"to" ]], "the device copy is backed up before it is replaced");
-    NSString* kept = [backups stringByAppendingPathComponent:@"TV/user_x/SGTA400"];
+    NSString* kept = [backups stringByAppendingPathComponent:@"dev/user_x/SGTA400"];
+    Check(g_sources.count == 2 && [g_sources[0] isEqualToString:@"root/user_x/SGTA400"] &&
+              [g_dests[0] isEqualToString:kept] && [g_dests[1] isEqualToString:@"root/user_x/SGTA400"],
+          "copies use the real source and destination paths");
     Check([@"remote-body" isEqualToString:[NSString stringWithContentsOfFile:kept encoding:NSUTF8StringEncoding error:nil]],
           "the backup holds the device's copy");
 
@@ -113,6 +133,48 @@ int main() {
     SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backups);
     Check([@"local-body" isEqualToString:[NSString stringWithContentsOfFile:save encoding:NSUTF8StringEncoding error:nil]],
           "an empty download does not replace the live save");
+
+    // "device not found" is unreachable, not a missing folder: no sync.
+    [g_copies removeAllObjects];
+    g_remote_body = @"remote-body";
+    g_listing = nil;
+    g_listing_err = @"Error: device not found";
+    SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backups);
+    Check(g_copies.count == 0, "'device not found' fails closed");
+
+    // An entry with no readable date aborts the device, overwrites nothing.
+    g_listing = @{@"files" : @[ @{@"relativePath" : rel,
+                                   @"resources" : @{@"isDirectory" : @NO},
+                                   @"metadata" : @{@"lastModDate" : @"not-a-date"}} ]};
+    SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backups);
+    Check(g_copies.count == 0, "an undated device save aborts the sync");
+
+    // The device-copy backup fails (or lands empty): the push is skipped.
+    g_listing = @{@"files" : @[ @{@"relativePath" : rel,
+                                   @"resources" : @{@"isDirectory" : @NO},
+                                   @"metadata" : @{@"lastModDate" : ISO(older)}} ]};
+    g_fail_from = true;
+    SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backups);
+    Check([g_copies isEqualToArray:@[ @"from" ]], "a failed device backup skips the push");
+    g_fail_from = false;
+    [g_copies removeAllObjects];
+    g_remote_body = @"";
+    SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backups);
+    Check([g_copies isEqualToArray:@[ @"from" ]], "an empty device backup skips the push");
+    g_remote_body = @"remote-body";
+    [g_copies removeAllObjects];
+
+    // The Mac-copy backup cannot be written (backups is a file): the
+    // newer device copy is not installed over the live save.
+    NSString* backupsFile = [base stringByAppendingPathComponent:@"backups-file"];
+    [@"x" writeToFile:backupsFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    g_listing = @{@"files" : @[ @{@"relativePath" : rel,
+                                   @"resources" : @{@"isDirectory" : @NO},
+                                   @"metadata" : @{@"lastModDate" : ISO(newer)}} ]};
+    SyncDevice(@"dev", @"TV", @"app", @"root", localRoot, backupsFile);
+    Check(g_copies.count == 0 &&
+              [@"local-body" isEqualToString:[NSString stringWithContentsOfFile:save encoding:NSUTF8StringEncoding error:nil]],
+          "a failed Mac backup skips the pull");
 
     [NSFileManager.defaultManager removeItemAtPath:base error:nil];
   }

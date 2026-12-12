@@ -86,7 +86,7 @@ class TransferPlanTests(unittest.TestCase):
                 ("pc/data/content", 4), ("pc/data/zero", 0)
             ])
 
-    def run_transfer(self, fail=False):
+    def run_transfer(self, fail=False, device="device", app="app", dest="Library/Caches/game"):
         (self.root / "GTAIV.exe").write_bytes(b"game")
         events = []
 
@@ -99,8 +99,8 @@ class TransferPlanTests(unittest.TestCase):
             events.append("payload")
             return subprocess.CompletedProcess(command, 1 if fail else 0, "", "copy failed" if fail else "")
 
-        with patch.object(upload.sys, "argv", ["ios_push_game.py", str(self.root), "device", "app"]), \
-             patch.dict(os.environ, {"STATE": str(self.root / "state"), "DEST": "Library/Caches/game", "PARALLEL": "1"}), \
+        with patch.object(upload.sys, "argv", ["ios_push_game.py", str(self.root), device, app]), \
+             patch.dict(os.environ, {"STATE": str(self.root / "state"), "DEST": dest, "PARALLEL": "1"}), \
              patch.object(upload.shutil, "disk_usage", return_value=SimpleNamespace(free=1 << 40)), \
              patch.object(upload.subprocess, "run", side_effect=copy), \
              contextlib.redirect_stdout(io.StringIO()):
@@ -116,6 +116,39 @@ class TransferPlanTests(unittest.TestCase):
 
     def test_failed_transfer_leaves_play_blocked(self):
         self.assertEqual(self.run_transfer(fail=True), ["copying", "payload"])
+
+    def test_state_is_scoped_to_device(self):
+        self.assertEqual(self.run_transfer(), ["copying", "payload", "ready"])
+        # Same state file, another device: nothing counts as sent there yet.
+        self.assertEqual(self.run_transfer(device="other"), ["copying", "payload", "ready"])
+
+    def test_legacy_state_without_scope_is_ignored(self):
+        (self.root / "state").write_text("GTAIV.exe\n")
+        self.assertEqual(self.run_transfer(), ["copying", "payload", "ready"])
+
+    def test_truncated_last_state_line_is_resent(self):
+        self.assertEqual(self.run_transfer(), ["copying", "payload", "ready"])
+        state = self.root / "state"
+        text = state.read_text()
+        state.write_text(text[:-3])  # tear the last write: no trailing newline
+        self.assertEqual(self.run_transfer(), ["copying", "payload", "ready"])
+
+    def test_empty_source_never_marks_ready(self):
+        events = []
+
+        def copy(command, **kwargs):
+            events.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(upload.sys, "argv", ["ios_push_game.py", str(self.root), "device", "app"]), \
+             patch.dict(os.environ, {"STATE": str(self.root / "state"), "PARALLEL": "1"}), \
+             patch.object(upload.shutil, "disk_usage", return_value=SimpleNamespace(free=1 << 40)), \
+             patch.object(upload.subprocess, "run", side_effect=copy), \
+             contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                upload.main()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(events, [])
 
 
 if __name__ == "__main__":

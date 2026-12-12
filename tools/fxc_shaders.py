@@ -26,15 +26,28 @@ def fragments(data):
         raise ValueError("not an rgxa effect")
     p = 4
     out = []
+
+    def need(nbytes):
+        # Every read below is bounds-checked first: a truncated effect is
+        # a ValueError for this file, never an IndexError/struct.error
+        # aborting the batch (TOOLS-15).
+        if p + nbytes > len(data):
+            raise ValueError("truncated effect")
+
     for stage in ("vs", "ps"):
+        need(1)
         n = data[p]
         p += 1
         for k in range(n):
+            need(1)
             variables = data[p]
             p += 1
             for _ in range(variables):
+                need(4)
                 p += 4
+                need(1)
                 p += 1 + data[p]
+            need(4)
             size, _ = struct.unpack_from("<HH", data, p)
             p += 4
             if p + size > len(data):
@@ -55,12 +68,15 @@ def main():
         else:
             files.append(a)
     total = 0
+    failed = 0
     for path in files:
         name = os.path.splitext(os.path.basename(path))[0]
         try:
-            frags = fragments(open(path, "rb").read())
-        except ValueError as e:
+            with open(path, "rb") as f:
+                frags = fragments(f.read())
+        except (ValueError, OSError) as e:
             print(f"{path}: {e}", file=sys.stderr)
+            failed += 1
             continue
         d = os.path.join(out_dir, name)
         os.makedirs(d, exist_ok=True)
@@ -71,7 +87,8 @@ def main():
                 f.write(blob)
             total += 1
     print(f"{total} shaders from {len(files)} effects in {out_dir}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

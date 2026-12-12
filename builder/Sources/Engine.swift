@@ -15,6 +15,40 @@ struct Failure: LocalizedError {
   init(_ s: String) { errorDescription = s }
 }
 
+/// Puts the built app at `dest` with no moment where no app exists: the
+/// copy lands beside dest first, the app already there is set aside only
+/// once the copy is complete, and goes back if the swap itself fails.
+func installApp(staged: URL, dest: URL) throws {
+  let fm = FileManager.default
+  let parent = dest.deletingLastPathComponent()
+  let fresh = parent.appendingPathComponent(".\(dest.lastPathComponent).new-\(UUID().uuidString)")
+  do {
+    try fm.copyItem(at: staged, to: fresh)
+  } catch {
+    try? fm.removeItem(at: fresh)
+    throw error
+  }
+  var aside: URL?
+  if fm.fileExists(atPath: dest.path) {
+    let old = parent.appendingPathComponent(".\(dest.lastPathComponent).old-\(UUID().uuidString)")
+    do {
+      try fm.moveItem(at: dest, to: old)
+      aside = old
+    } catch {
+      try? fm.removeItem(at: fresh)
+      throw error
+    }
+  }
+  do {
+    try fm.moveItem(at: fresh, to: dest)
+  } catch {
+    if let aside { try? fm.moveItem(at: aside, to: dest) }
+    try? fm.removeItem(at: fresh)
+    throw error
+  }
+  if let aside { try? fm.removeItem(at: aside) }
+}
+
 @MainActor
 final class Engine: ObservableObject {
   // The game.
@@ -356,8 +390,7 @@ final class Engine: ObservableObject {
         try fm.createDirectory(at: mine, withIntermediateDirectories: true)
         dest = mine.appendingPathComponent(Kit.appName)
       }
-      if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-      try fm.copyItem(at: staged, to: dest)
+      try installApp(staged: staged, dest: dest)
       try? fm.removeItem(at: work)
       return dest
     }.value

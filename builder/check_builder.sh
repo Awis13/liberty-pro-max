@@ -16,12 +16,27 @@ compile_check() {
     "${sources[@]}" "builder/Checks/$name.swift" -o "$output"
 }
 
+compile_app() {
+  # App.swift (SwiftUI) needs a full Xcode; the Command Line Tools alone
+  # have no SwiftUI macro plugin. Say so instead of silently not looking.
+  if [[ $(xcode-select -p) == *.app/Contents/Developer ]]; then
+    DEVELOPER_DIR=$(xcode-select -p) xcrun swiftc -O -warnings-as-errors -parse-as-library \
+      -target arm64-apple-macos14.0 -swift-version 5 \
+      builder/Sources/*.swift -o "$checks/BuilderApp"
+  else
+    echo "check_builder: App.swift not compiled (needs full Xcode; only the Command Line Tools are here)" >&2
+  fi
+}
+
 case "${1:-}" in
   "")
     compile_check GameInputCheck
     compile_check RadioRestorationCheck
+    compile_check InstallCheck
+    compile_app
     "$checks/GameInputCheck"
     "$checks/RadioRestorationCheck"
+    "$checks/InstallCheck"
     ;;
   game)
     shift

@@ -60,7 +60,7 @@ std::string DataRoot() {
 
 // The files below `dir` (guest: the mod's folder). dir_scan::Walk does not
 // follow directory symlinks, so a cyclic link in a mod cannot loop the
-// startup scan; files below one are not indexed.
+// startup scan; files below one are not indexed (and the skip is logged).
 void Scan(const std::string& dir, const std::string& guest) {
   dir_scan::Walk(dir, [&](const std::filesystem::path& path) {
     const std::string r = path.lexically_relative(dir).generic_string();
@@ -75,7 +75,11 @@ void Scan(const std::string& dir, const std::string& guest) {
     if (Lower(r).rfind("update/", 0) == 0) in_mod.erase(0, 7);
     const std::string key = recomp::gen::UpdateFolderAddModFile(in_mod, guest + r);
     if (!key.empty()) g_files[key] = guest + r;
-  });
+  },
+                 [&](const std::filesystem::path& path) {
+                   std::fprintf(stderr, "mods: %s is a folder link, its files are not loaded\n",
+                                path.generic_string().c_str());
+                 });
 }
 
 }  // namespace

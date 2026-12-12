@@ -18,7 +18,8 @@ namespace dir_scan {
 inline constexpr int kMaxDepth = 32;
 
 inline void Walk(const std::filesystem::path& root,
-                 const std::function<void(const std::filesystem::path&)>& fn) {
+                 const std::function<void(const std::filesystem::path&)>& fn,
+                 const std::function<void(const std::filesystem::path&)>& on_skipped_dir_link = {}) {
   namespace fs = std::filesystem;
   std::vector<std::pair<fs::path, int>> stack{{root, 0}};
   while (!stack.empty()) {
@@ -32,6 +33,8 @@ inline void Walk(const std::filesystem::path& root,
       const bool link = it->is_symlink(sec);
       if (!link && it->is_directory(sec)) {
         if (depth < kMaxDepth) stack.emplace_back(path, depth + 1);
+      } else if (link && it->is_directory(sec)) {
+        if (on_skipped_dir_link) on_skipped_dir_link(path);
       } else if (it->is_regular_file(sec)) {
         fn(path);
       }

@@ -274,7 +274,11 @@ void ScanFolder(UpdateFolder& f, const std::filesystem::path& root, const std::s
     }
     if (EpisodePath(lower)) return;
     loose.emplace_back(lower, rel);
-  });
+  },
+                 [&](const fs::path& path) {
+                   WarnF("gtaiv: update folder: %s is a folder link, its files are not loaded\n",
+                         path.generic_string().c_str());
+                 });
   // The same file in more than one place: the one at its own path below
   // the folder first, then the mod's folder that loads last.
   std::sort(loose.begin(), loose.end(), [](const auto& a, const auto& b) {
@@ -507,11 +511,7 @@ void LoadTexts(const std::string& host) {
   const size_t text = dat + 8, text_end = std::min(d.size(), text + u32(dat + 4));
   // One guest block for all of them (they live as long as the game), with
   // zeros after them: a string a broken file does not end still ends there.
-  const size_t n = text_end - text;
-  if (n > 0x7FFFFFF0u) {  // the block below is addressed by a 32-bit guest pointer
-    WarnF("gtaiv: update folder: %s has %zu text bytes, too many\n", host.c_str(), n);
-    return;
-  }
+  const size_t n = text_end - text;  // bounded by the file-size refusal above
   const uint32_t size = uint32_t((n + 4 + 0xFFFF) & ~size_t(0xFFFF));
   const uint64_t block = g_proc->vm.Reserve(0, size);
   if (!block || !g_proc->vm.Commit(block, size, Prot::RW)) return;

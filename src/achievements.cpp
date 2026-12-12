@@ -433,6 +433,18 @@ int64_t SteadyMs() {
 }
 
 std::mutex g_mu;
+// Serializes RecordUnlock's load-add-save cycle only. The disk work in it
+// (read, fsync, rename) so blocks another unlock, never the render
+// thread's toast path or an enumerator page: those take g_mu alone and
+// copy the cached store (below) under it.
+std::mutex g_store_mu;
+// The store as last loaded from disk or saved by this process, loaded
+// once: an enumerator page copies it instead of re-reading and re-parsing
+// achievements.json under g_mu (the old per-page Load). An outside rewrite
+// (the launcher's reset) lands before the game process starts, so the
+// fresh load there picks it up; ResetSessionForTests clears the cache.
+Store g_cache;
+bool g_cache_loaded = false;
 ToastQueue g_queue;
 struct PendingToast {
   Style style = Style::Classic;
@@ -936,7 +948,10 @@ uint32_t EnumBufferBytes(uint32_t count) {
   // strings sit after the rows, in the same buffer the caller allocates
   // from the size reported here: label, description, unachieved.
   const uint32_t chars = EnumLabelChars() + 1 + EnumDescriptionChars() + 1 + EnumDescriptionChars() + 1;
-  return count * (36u + chars * 2u);
+  // Saturate, not wrap: a count near UINT32_MAX must not report a small
+  // buffer (xlive caps the count today; this keeps the arithmetic honest).
+  const uint64_t bytes = uint64_t(count) * (36u + chars * 2u);
+  return bytes > 0xFFFFFFFFu ? 0xFFFFFFFFu : uint32_t(bytes);
 }
 
 void UnixToFileTime(int64_t unix_sec, uint32_t* low, uint32_t* high) {
@@ -967,14 +982,46 @@ std::string DefaultPath() {
 bool Enabled() { return OptionOn("GTAIV_ACHIEVEMENTS", false); }
 
 std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
-  std::lock_guard<std::mutex> lock(g_mu);
-  return UnlockedSlice(Store::Load(DefaultPath()), start, count);
+  Store store;
+  bool have = false;
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    have = g_cache_loaded;
+    if (have) store = g_cache;
+  }
+  if (!have) {
+    // First use in this process: read the disk without g_mu, then publish
+    // unless an unlock already did (its cache is the newer one).
+    store = Store::Load(DefaultPath());
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (g_cache_loaded) store = g_cache;
+    else {
+      g_cache = store;
+      g_cache_loaded = true;
+    }
+  }
+  return UnlockedSlice(store, start, count);
 }
 
 bool RecordUnlock(uint32_t id) {
   if (!Enabled() || id == 0) return false;
-  std::lock_guard<std::mutex> lock(g_mu);
-  Store store = Store::Load(DefaultPath());
+  std::lock_guard<std::mutex> cycle(g_store_mu);
+  Store store;
+  bool have = false;
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    have = g_cache_loaded;
+    if (have) store = g_cache;
+  }
+  if (!have) {
+    store = Store::Load(DefaultPath());
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (g_cache_loaded) store = g_cache;
+    else {
+      g_cache = store;
+      g_cache_loaded = true;
+    }
+  }
   if (store.save_blocked) {
     LogLine("achievement: unlock %u not recorded: the store at %s is blocked (see above)\n", id,
             store.path.c_str());
@@ -991,7 +1038,12 @@ bool RecordUnlock(uint32_t id) {
   const std::string description = known ? known->description : "";
   const int points = known ? known->points : -1;
   const PendingToast item = MakeToast(CurrentStyle(), points, name, description, false);
-  EnqueueLocked(item, SteadyMs());
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_cache = store;
+    g_cache_loaded = true;
+    EnqueueLocked(item, SteadyMs());
+  }
   LogLine("achievement: unlocked %u %s\n", id, item.line2.c_str());
   return true;
 }
@@ -1014,7 +1066,10 @@ void ToastQueue::Push(Style style, int points, std::string line1, std::string li
   item.line1 = std::move(line1);
   item.line2 = std::move(line2);
   item.line3 = std::move(line3);
-  if (q_.empty()) item.start_ms = now_ms;
+  if (q_.empty()) {
+    item.started = true;
+    item.start_ms = now_ms;
+  }
   q_.push_back(std::move(item));
 }
 
@@ -1022,12 +1077,18 @@ ToastFrame ToastQueue::At(int64_t now_ms) {
   ToastFrame frame;
   while (!q_.empty()) {
     Item& item = q_.front();
-    if (item.start_ms == 0) item.start_ms = now_ms;
+    if (!item.started) {
+      item.started = true;
+      item.start_ms = now_ms;
+    }
     if (now_ms < item.start_ms) now_ms = item.start_ms;
     const int64_t elapsed = now_ms - item.start_ms;
     if (elapsed >= StyleDuration(item.style)) {
       q_.erase(q_.begin());
-      if (!q_.empty() && q_.front().start_ms == 0) q_.front().start_ms = now_ms;
+      if (!q_.empty() && !q_.front().started) {
+        q_.front().started = true;
+        q_.front().start_ms = now_ms;
+      }
       continue;
     }
     const Motion motion = MotionAt(item.style, elapsed);
@@ -1095,6 +1156,8 @@ Pcm MakeUnlockChime() {
 
 void ResetSessionForTests() {
   std::lock_guard<std::mutex> lock(g_mu);
+  g_cache = Store{};
+  g_cache_loaded = false;
   g_queue.Clear();
   g_waiting.clear();
   g_test_armed = false;

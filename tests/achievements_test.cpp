@@ -9,6 +9,8 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -351,6 +353,14 @@ int main() {
   EXPECT(next.visible && next.chime);
   EXPECT(next.detail == ToastDetail(10, "Pool Shark"));
   EXPECT(!queue.At(1000 + classic_ms + classic_ms).visible);
+  // A toast pushed at time 0 has still started (0 is a clock, not a sentinel).
+  ToastQueue zero_queue;
+  zero_queue.Push("Achievement Unlocked", ToastDetail(5, "Off The Boat"), 0);
+  EXPECT(zero_queue.At(0).visible);
+  EXPECT(!zero_queue.At(StyleDuration(Style::Classic)).visible);
+  // The enumerator buffer size saturates instead of wrapping.
+  EXPECT(EnumBufferBytes(128) == 128 * (36 + 2 * (64 + 1 + 180 + 1 + 180 + 1)));
+  EXPECT(EnumBufferBytes(0xFFFFFFFFu) == 0xFFFFFFFFu);
 
   const Pcm chime = MakeUnlockChime();
   EXPECT(chime.sample_rate == 44100);
@@ -384,6 +394,7 @@ int main() {
   else unsetenv("GTAIV_ACHIEVEMENTS");
 
   setenv("GTAIV_ACHIEVEMENTS_DIR", dir.c_str(), 1);
+  std::remove(DefaultPath().c_str());  // the fixed test dir survives between runs
   setenv("GTAIV_ACHIEVEMENTS", "0", 1);
   ResetSessionForTests();
   EXPECT(!RecordUnlock(7));
@@ -392,6 +403,20 @@ int main() {
   unsetenv("GTAIV_ACHIEVEMENT_TEST");
   EXPECT(RecordUnlock(7));
   EXPECT(!RecordUnlock(7));
+  // The store is cached per process: an outside rewrite is not re-read
+  // until the session resets (the launcher's reset runs before the game
+  // process starts, so it is picked up then).
+  const size_t cached = CurrentUnlocked(0, 65).size();
+  EXPECT(cached >= 1);
+  {
+    Store outside = Store::Load(DefaultPath());
+    outside.Clear();
+    EXPECT(outside.Save());
+  }
+  EXPECT(CurrentUnlocked(0, 65).size() == cached);  // still the cached unlocks
+  ResetSessionForTests();
+  EXPECT(CurrentUnlocked(0, 65).size() == cached - 1);  // reloaded from disk
+  EXPECT(RecordUnlock(7));                              // and recorded again
   // The load presents long before the city. A toast queued then stays
   // queued, and starts kAfterSceneMs after the first scene.
   EXPECT(!PresentToastAt(false, 1000).visible);
@@ -422,6 +447,31 @@ int main() {
   EXPECT(vehicle.headline == "Entered");
   EXPECT(vehicle.detail == "Infernus");
   EXPECT(Read(DefaultPath()) == before_vehicle);
+  // Concurrent unlocks, enumerator pages and toast presents: every unlock
+  // lands in the file exactly once (run under ThreadSanitizer to prove
+  // the locking; see the item's proof in the commit history).
+  {
+    constexpr uint32_t kThreads = 4, kPerThread = 10;
+    std::vector<std::thread> threads;
+    for (uint32_t t = 0; t < kThreads; t++)
+      threads.emplace_back([t] {
+        for (uint32_t i = 0; i < kPerThread; i++) RecordUnlock(1000 + t * kPerThread + i);
+      });
+    for (int t = 0; t < 2; t++)
+      threads.emplace_back([] {
+        for (int i = 0; i < 50; i++) {
+          (void)CurrentUnlocked(0, 65);
+          (void)PresentToastAt(true, 200000 + i * 1000);
+        }
+      });
+    for (std::thread& th : threads) th.join();
+    const Store done = Store::Load(DefaultPath());
+    bool all = true;
+    for (uint32_t id = 1000; id < 1000 + kThreads * kPerThread; id++) all &= done.IsUnlocked(id);
+    EXPECT(all);
+    EXPECT(CurrentUnlocked(0, 200).size() >= kThreads * kPerThread);
+    ResetSessionForTests();
+  }
   unsetenv("GTAIV_ACHIEVEMENT_STYLE");
   unsetenv("GTAIV_ACHIEVEMENT_TEST");
   unsetenv("GTAIV_ACHIEVEMENTS_DIR");

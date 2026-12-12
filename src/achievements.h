@@ -224,6 +224,7 @@ class ToastQueue {
     Style style = Style::Classic;
     int points = -1;
     int64_t start_ms = 0;
+    bool started = false;  // start_ms is a clock that can read 0: not a sentinel
     bool chimed = false;
   };
   std::vector<Item> q_;

@@ -58,25 +58,33 @@ NSString* DeviceName() {
 }
 
 // The container's Documents folder, or nil (no iCloud, or not signed in).
+// A nil found early (iCloud not ready yet) is retried, throttled to one
+// lookup a few seconds: the first lookup can be slow, and callers are
+// sync threads, not the main thread.
 NSString* CloudDir() {
-  static NSString* dir = [] () -> NSString* {
-    NSFileManager* fm = NSFileManager.defaultManager;
-    if (const char* t = std::getenv("GTAIV_ICLOUD_DIR"); t && *t) return @(t);  // tests: any folder
+  static std::mutex mu;
+  static NSString* dir = nil;
+  static std::chrono::steady_clock::time_point last{};
+  std::lock_guard<std::mutex> lock(mu);
+  if (dir) return dir;
+  const auto now = std::chrono::steady_clock::now();
+  if (last != std::chrono::steady_clock::time_point{} && now - last < std::chrono::seconds(5)) return nil;
+  last = now;
+  NSFileManager* fm = NSFileManager.defaultManager;
+  if (const char* t = std::getenv("GTAIV_ICLOUD_DIR"); t && *t) return dir = @(t);  // tests: any folder
 #if TARGET_OS_OSX
-    NSString* mobile = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Mobile Documents"];
-    NSString* name = nil;
-    if (const char* e = std::getenv("GTAIV_ICLOUD_CONTAINER"); e && *e) name = @(e);
-    if (!name)
-      for (NSString* n in [fm contentsOfDirectoryAtPath:mobile error:nil])
-        if ([n rangeOfString:@"libertypromax"].location != NSNotFound) name = n;
-    if (!name) return nil;
-    return [[mobile stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"Documents"];
+  NSString* mobile = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Mobile Documents"];
+  NSString* name = nil;
+  if (const char* e = std::getenv("GTAIV_ICLOUD_CONTAINER"); e && *e) name = @(e);
+  if (!name)
+    for (NSString* n in [fm contentsOfDirectoryAtPath:mobile error:nil])
+      if ([n rangeOfString:@"libertypromax"].location != NSNotFound) name = n;
+  if (!name) return nil;
+  return dir = [[mobile stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"Documents"];
 #else
-    NSURL* u = [fm URLForUbiquityContainerIdentifier:nil];  // slow the first time: not on the main thread
-    return u ? [u.path stringByAppendingPathComponent:@"Documents"] : nil;
+  NSURL* u = [fm URLForUbiquityContainerIdentifier:nil];  // slow the first time: not on the main thread
+  return dir = u ? [u.path stringByAppendingPathComponent:@"Documents"] : nil;
 #endif
-  }();
-  return dir;
 }
 
 NSString* Sha256(NSString* path) {
@@ -125,11 +133,21 @@ double SidecarTime(NSString* file) {
 }
 
 // A save the game is writing right now (CreateFile truncates it in place,
-// then fills it): true once it has not changed for 2 s; waits at most 2 s.
+// then fills it): true once its time has not moved for 2 s (or 0.3 s when
+// the time is in the future, a clock-ahead writer's save, whose age can
+// never reach 2 s); waits at most ~2 s.
 bool Settled(NSString* path) {
+  NSDate* last = nil;
+  NSDate* since = NSDate.date;
   for (int i = 0;; ++i) {
     NSDate* t = MTime(path);
-    if (!t || -t.timeIntervalSinceNow >= 2) return true;
+    if (!t) return true;
+    if (![t isEqualToDate:last]) {
+      last = t;
+      since = NSDate.date;
+    }
+    const double need = t.timeIntervalSinceNow > 0 ? 0.3 : 2.0;
+    if (NSDate.date.timeIntervalSinceDate:since >= need) return true;
     if (i == 20) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }

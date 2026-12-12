@@ -4,11 +4,14 @@ on: [push, pull_request]
 
 jobs:
   tests:
-    runs-on: macos-14
+    runs-on: macos-15  # macos-14 images are retired
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install dependencies
-        run: brew install ninja llvm@23 sdl3 ffmpeg glslang spirv-cross
+        run: brew install ninja cmake pkgconf python llvm@23 sdl3 ffmpeg glslang spirv-cross
       - name: x86recomp vendor tree (pinned in X86RECOMP; see docs/building.md)
         run: |
           git clone --branch liberty https://github.com/Awis13/x86recomp vendor/x86recomp
@@ -28,5 +31,6 @@ jobs:
           cmake --build build --target $targets -j "$(sysctl -n hw.ncpu)"
       # The nine *_game tests report Skipped here (no game files in CI);
       # locally, GTAIV_GAME_DIR="$GTAIV_GAME_DIR" ctest runs them for real.
+      # (The M1 runners also skip the M3+ ray-tracing GPU halves.)
       - name: Run tests
         run: ctest --test-dir build --output-on-failure

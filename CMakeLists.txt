@@ -260,10 +260,8 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   # it they exit 77 and ctest reports them Skipped, not passed.
   foreach(shader_test sun_shadow forward_shadow forward_light light_shadow reflection occlusion denoise vehglass light_volume)
     add_test(NAME ${shader_test}_game COMMAND gtaiv_${shader_test}_test --game-only)
+    set_tests_properties(${shader_test}_game PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
-  set_tests_properties(sun_shadow_game forward_shadow_game forward_light_game light_shadow_game reflection_game
-                       occlusion_game denoise_game vehglass_game light_volume_game
-                       PROPERTIES SKIP_RETURN_CODE 77)
   # Which shadow cascades are drawn with ray-traced sun shadows
   # (src/rt_cascades.h): the mode, the decision, the far cascade's turns, the
   # entity lists left out, GTAIV_RT_GAME_SHADOWS's default.

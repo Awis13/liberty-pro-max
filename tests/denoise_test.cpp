@@ -219,6 +219,7 @@ void GameChecks(const char* game) {
 
 int main(int argc, char** argv) {
   const bool game_only = argc > 1 && std::string(argv[1]) == "--game-only";
+  if (argc > 1 && !game_only) return 2;  // an unknown argument must not pass as a full run
   if (!game_only) SyntheticChecks();
   if (const char* game = std::getenv("GTAIV_GAME_DIR"); game && *game)
     GameChecks(game);

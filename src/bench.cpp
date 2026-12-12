@@ -188,6 +188,8 @@ void f_008A1860(Ctx& c) {
     Wr32(base + kOut, 0);  // a failed lookup leaves the slot 0, never a stale pointer
     Native(c, base, GET_PLAYER_CHAR, {player, base + kOut});
     const uint32_t ped = Rd32(base + kOut);
+    if (bench && !ped && !placed && frames % 240 == 0)
+      WarnF("gtaiv: bench: no player ped (a native lookup is failing?), scene not placed\n");
     if (ped && PlayLog() && (!bench || PlayLogDue())) {
       Native(c, base, GET_CHAR_COORDINATES, {ped, base + kOut, base + kOut + 4, base + kOut + 8});
       Native(c, base, GET_CHAR_HEADING, {ped, base + kOut + 12});

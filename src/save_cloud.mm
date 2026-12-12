@@ -95,7 +95,7 @@ bool IsSave(NSString* rel) {
          save_paths::IsSyncedName(name.UTF8String);
 }
 
-// A regular file with something in it (an empty or cut-short copy is no save).
+// A regular file with something in it (an empty copy is no save).
 bool NonEmptyFile(NSString* path) {
   NSDictionary* attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
   return [attrs.fileType isEqualToString:NSFileTypeRegular] && attrs.fileSize > 0;

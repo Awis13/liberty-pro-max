@@ -53,6 +53,13 @@ int main() {
       Check(Backup(cloud, save, @"user_x/SGTA400.save", @"replaced in iCloud"),
             "the backup is copied");
     }
+    // The syncs' non-empty rule: a real save counts, an empty one, a
+    // folder, and a missing path do not.
+    Check(NonEmptyFile(save), "a file with content counts");
+    [@"" writeToFile:[save stringByAppendingString:@".empty"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    Check(!NonEmptyFile([save stringByAppendingString:@".empty"]), "an empty file does not count");
+    Check(!NonEmptyFile(cloud), "a folder does not count");
+    Check(!NonEmptyFile([base stringByAppendingPathComponent:@"missing"]), "a missing path does not count");
     NSArray<NSString*>* kept = FilesBelow([cloud stringByAppendingPathComponent:@"Backups"]);
     Check(kept.count == 2 && [kept containsObject:@"first"] && [kept containsObject:@"second"],
           "two replacements of one save leave two backups, the first not removed");

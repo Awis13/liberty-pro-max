@@ -514,7 +514,7 @@ class Walk:
             if not self.flags or self.flags[0] != 'ucomi':
                 fail(a, 'lahf without ucomiss')
             # ah = SF ZF 0 AF 0 PF 1 CF of the compare (unordered: ZF PF CF)
-            E('  eax = (eax & ~0xFF00u) | (((fa < fb || fa > fb) ? (fa < fb ? 0x83u : 0x02u) : (fa == fb ? 0x42u : 0x47u)) << 8);')
+            E('  eax = (eax & ~0xFF00u) | (((fa < fb || fa > fb) ? (fa < fb ? 0x03u : 0x02u) : (fa == fb ? 0x42u : 0x47u)) << 8);')
         elif mn == 'test':
             sz = self.opsize(o[0])
             lhs, rhs = self.load(a, o[0], sz), self.load(a, o[1], sz)
@@ -933,7 +933,7 @@ class Walk:
             E(f'  {{ cl = {cur}; cr = {src}; cu = cl; cv = cr; const uint32_t r = uint32_t(cl - cr); ' + self.store(a, o[0], 'r') + ' res = r; }')
             self.flags = ('cmp', 4)
             return
-        elif mn == 'add' and sz != 4:
+        elif mn == 'add' and sz in (1, 2):
             # cu/cv keep the narrow operands: an adc after this add takes
             # its carry from them at this width (see 'adc' in one()).
             ext = {1: ' res = uint32_t(int32_t(int8_t(res)));', 2: ' res = uint32_t(int32_t(int16_t(res)));'}[sz]

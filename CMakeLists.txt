@@ -255,6 +255,15 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   target_include_directories(gtaiv_vehglass_test PRIVATE src "${X86RECOMP_DIR}/src")
   target_link_libraries(gtaiv_vehglass_test PRIVATE recomp_hlsl)
   add_test(NAME vehglass COMMAND gtaiv_vehglass_test)
+  # The same nine binaries' real-shader halves (--game-only): with
+  # GTAIV_GAME_DIR set they run against the game's own shaders, without
+  # it they exit 77 and ctest reports them Skipped, not passed.
+  foreach(shader_test sun_shadow forward_shadow forward_light light_shadow reflection occlusion denoise vehglass light_volume)
+    add_test(NAME ${shader_test}_game COMMAND gtaiv_${shader_test}_test --game-only)
+  endforeach()
+  set_tests_properties(sun_shadow_game forward_shadow_game forward_light_game light_shadow_game reflection_game
+                       occlusion_game denoise_game vehglass_game light_volume_game
+                       PROPERTIES SKIP_RETURN_CODE 77)
   # Which shadow cascades are drawn with ray-traced sun shadows
   # (src/rt_cascades.h): the mode, the decision, the far cascade's turns, the
   # entity lists left out, GTAIV_RT_GAME_SHADOWS's default.

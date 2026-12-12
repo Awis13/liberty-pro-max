@@ -803,22 +803,25 @@ ToastCopy CopyFor(Style style, int points, const std::string& name, const std::s
 }
 
 Store Store::Load(const std::string& path) {
+  // Load never touches the file. Missing (or empty): an empty store the
+  // player may save into. Present but unreadable or unparsable: an empty
+  // store with saving blocked (Save/Add refuse), the file left in place
+  // for the player to inspect, move or delete - overwriting it would
+  // destroy the only copy of whatever is in it.
   Store store;
   store.path = path;
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) return store;
   bool too_big = false;
   const std::string text = ReadAll(path, &too_big);
-  if (text.empty() && !too_big) return store;
+  if (text.empty() && !too_big && st.st_size == 0) return store;
   std::vector<Unlock> rows;
-  if (too_big || !ParseUnlocks(text, &rows)) {
-    const std::string bak = path + ".bak";
-    if (std::rename(path.c_str(), bak.c_str()) != 0) {
-      store.save_blocked = true;
-      std::fprintf(stderr, "achievement: %s is not a list this build can read, and it could not be moved aside\n",
-                   path.c_str());
-    } else {
-      std::fprintf(stderr, "achievement: %s is not a list this build can read; kept as %s\n", path.c_str(),
-                   bak.c_str());
-    }
+  if (text.empty() || too_big || !ParseUnlocks(text, &rows)) {
+    store.save_blocked = true;
+    std::fprintf(stderr,
+                 "achievement: %s is not a list this build can read; left in place, saves are blocked until it is "
+                 "moved or deleted\n",
+                 path.c_str());
     return store;
   }
   store.unlocks_ = std::move(rows);

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <string>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -132,19 +133,39 @@ int main() {
   EXPECT(low == 0xD53E8000u);
   EXPECT(high == 0x019DB1DEu);
 
-  // A file that is not ours is moved aside, not parsed as unlocks.
+  // A file that is not ours is left in place, not parsed as unlocks, and
+  // saving into it is blocked (its bytes are the only copy of whatever
+  // they are). Removing it is the player's way back to an empty store.
   {
     std::ofstream out(path);
     out << "this is not the list";
   }
   Store broken = Store::Load(path);
   EXPECT(broken.unlocks().empty());
-  EXPECT(!broken.save_blocked);
-  EXPECT(Read(path + ".bak") == "this is not the list");
-  EXPECT(broken.Add(2, 1'700'000'200));
-  EXPECT(broken.Save());
+  EXPECT(broken.save_blocked);
+  EXPECT(Read(path) == "this is not the list");
+  EXPECT(Read(path + ".bak").empty());
+  EXPECT(!broken.Add(2, 1'700'000'200));
+  EXPECT(!broken.Save());
+  EXPECT(Read(path) == "this is not the list");
+  std::remove(path.c_str());
+  Store fresh = Store::Load(path);
+  EXPECT(!fresh.save_blocked);
+  EXPECT(fresh.Add(2, 1'700'000'200));
+  EXPECT(fresh.Save());
   EXPECT(Read(path).find("\"id\": 2") != std::string::npos);
   EXPECT(Read(save) == "save-bytes");
+
+  // A present file that cannot be read is not a missing one: blocked,
+  // and left alone.
+  if (::geteuid() != 0) {
+    EXPECT(::chmod(path.c_str(), 0) == 0);
+    Store unreadable = Store::Load(path);
+    EXPECT(unreadable.unlocks().empty());
+    EXPECT(unreadable.save_blocked);
+    EXPECT(::chmod(path.c_str(), 0644) == 0);
+    EXPECT(Read(path).find("\"id\": 2") != std::string::npos);
+  }
 
   Store clearing = Store::Load(path);
   clearing.Clear();
@@ -152,7 +173,7 @@ int main() {
   EXPECT(Store::Load(path).unlocks().empty());
 
   // A value nested far deeper than any file this writes is refused (not
-  // parsed to a stack overflow) and kept aside as unreadable.
+  // parsed to a stack overflow) and left in place, saving blocked.
   {
     const std::string deep = dir + "/deep.json";
     const std::string text = "{\"note\": " + std::string(1'000'000, '[') + std::string(1'000'000, ']') + "}";
@@ -162,19 +183,21 @@ int main() {
     }
     const Store s = Store::Load(deep);
     EXPECT(s.unlocks().empty());
-    EXPECT(Read(deep + ".bak") == text);
+    EXPECT(s.save_blocked);
+    EXPECT(Read(deep) == text);
+    EXPECT(Read(deep + ".bak").empty());
+    std::remove(deep.c_str());
   }
 
   // Unlock times: only the exact form the writer emits is taken. A date it
   // would have normalised, trailing junk, a missing zone or a year before
-  // 1970 makes the file unreadable (kept aside), a leap day is fine.
+  // 1970 makes the file unreadable (left in place, blocked), a leap day fine.
   {
     const std::string dates = dir + "/dates.json";
     auto load = [&](const char* when) {
       { std::ofstream out(dates); out << "{\"unlocks\": [{\"id\": 1, \"unlocked_at\": \"" << when << "\"}]}"; }
       const Store s = Store::Load(dates);
       const bool ok = !s.unlocks().empty();
-      std::remove((dates + ".bak").c_str());
       std::remove(dates.c_str());
       return ok;
     };
@@ -193,8 +216,9 @@ int main() {
     }
     const Store s = Store::Load(big);
     EXPECT(s.unlocks().empty());
-    EXPECT(!Read(big + ".bak").empty());
-    std::remove((big + ".bak").c_str());
+    EXPECT(s.save_blocked);
+    EXPECT(Read(big).find("\"unlocks\": []}") != std::string::npos);  // intact, in place
+    std::remove(big.c_str());
   }
 
   // The temp file's name is the writer's own (mkstemp), not a fixed one a

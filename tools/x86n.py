@@ -318,9 +318,20 @@ class Walk:
             return f'uint32_t({self.frame_load(e, TY[msz], msz)})'
         return f'uint32_t(Rd<{TY[msz]}>({e}))'
 
+    def gp_dest(self, a, op):
+        # A general-register destination that would stale the frame model.
+        if op in ('ebp', 'bp') and self.ebp_frame():
+            fail(a, 'ebp written in local mode')
+        if local and op == 'esp':
+            fail(a, 'esp in local mode')
+
     def store(self, a, op, val):
-        if self.saved_cw is not None and op == self.saved_cw:
-            self.saved_cw = None  # the saved word is gone: no longer a restore
+        # Any store may overwrite the saved control word's slot (at any
+        # width or base): forget it. fnstcw re-arms saved_cw after its own
+        # store, so a save still counts; the safe direction is one extra
+        # CheckCw, never a missing one.
+        self.saved_cw = None
+        self.gp_dest(a, op)
         if op in R32:
             return f'{op} = {val};'
         if op in R8:
@@ -393,9 +404,9 @@ class Walk:
         self.fk.setdefault(t, set()).add(self.flags)
         if t in self.kept and self.kept[t] != self.flags and not self.tolerant:
             fail(a, f'flags differ on the way to {t:08X}, used there')
-        st = (self.base, self.sd, self.fd) if local else ('guest', 0, self.fd)
+        st = (self.base, self.sd, self.fd, self.ebp_sd, self.ftag)
         if t in self.at and self.at[t] != st and not self.tolerant:
-            fail(a, f'esp differs on the way to {t:08X}')
+            fail(a, f'stack state differs on the way to {t:08X}')
         self.at[t] = st
 
     def run(self):
@@ -411,7 +422,7 @@ class Walk:
                     if st is None and not self.tolerant:
                         fail(a, 'label never jumped to')
                     if st is not None:
-                        self.base, self.sd, self.fd = st
+                        self.base, self.sd, self.fd, self.ebp_sd, self.ftag = st
                 else:
                     self.jump(a, a)
                 self.E(f'L_{a:08X}:')
@@ -630,8 +641,7 @@ class Walk:
         elif mn.startswith('set'):
             E('  ' + self.store(a, o[0], f'(({self.cond(a, mn)}) ? 1u : 0u)'))
         elif mn.startswith('cmov'):
-            if o[0] in ('ebp', 'bp') and self.ebp_frame():
-                fail(a, 'ebp written in local mode')
+            self.gp_dest(a, o[0])
             E(f'  if ({self.cond(a, mn)}) {o[0]} = {self.load(a, o[1])};')
         elif mn == 'rep' and o and re.match(r'^(movs|stos)d\b', ops_raw(o)):
             if ops_raw(o).startswith('movsd'):
@@ -726,6 +736,7 @@ class Walk:
         elif mn == 'cvtsi2ss':
             E(f'  X{x}.l[0] = U(float(int32_t({self.load(a, o[1])})));')
         elif mn == 'cvttss2si':
+            self.gp_dest(a, o[0])
             E(f'  {o[0]} = CvttF2I(F({self.xload(a, o[1])}));')
         elif mn == 'cvtdq2ps':
             E(f'  {{ const V s = {self.xload(a, o[1], True)}; for (int i = 0; i < 4; i++) X{x}.l[i] = U(float(int32_t(s.l[i]))); }}')
@@ -737,6 +748,7 @@ class Walk:
             else:
                 E('  ' + self.store(a, o[0], f'X{xmm(o[1])}.l[0]'))
         elif mn == 'movmskps':
+            self.gp_dest(a, o[0])
             E(f'  {o[0]} = (X{xmm(o[1])}.l[0] >> 31) | (X{xmm(o[1])}.l[1] >> 31 << 1) | (X{xmm(o[1])}.l[2] >> 31 << 2) | (X{xmm(o[1])}.l[3] >> 31 << 3);')
         elif mn in ('movsd',) and len(o) == 2 and 'es:' not in o[0]:
             if x is not None and xmm(o[1]) is not None:
@@ -772,6 +784,7 @@ class Walk:
         elif mn == 'cvtsi2sd':
             E(f'  SetD(X{x}, 0, double(int32_t({self.load(a, o[1])})));')
         elif mn == 'cvttsd2si':
+            self.gp_dest(a, o[0])
             E(f'  {o[0]} = CvttD2I({self.dload(a, o[1])});')
         elif mn in ('addpd', 'subpd', 'mulpd', 'divpd'):
             op = {'addpd': '+', 'subpd': '-', 'mulpd': '*', 'divpd': '/'}[mn]

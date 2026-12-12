@@ -324,6 +324,36 @@ CW_SAVED_WHILE_CHANGED = """\
   40102a: ret
 """
 
+CVTT_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: cvttss2si ebp, xmm0
+  401009: mov eax, dword ptr [ebp - 8]
+  401010: ret
+"""
+
+MOVD_ESP = """\
+  401000: movd esp, xmm0
+  401004: ret
+"""
+
+CMOV_ESP = """\
+  401000: cmp eax, ecx
+  401002: cmove esp, edx
+  401005: ret
+"""
+
+CW_STORE_OVERWRITE = """\
+  401000: fnstcw word ptr [esp - 8]
+  401007: fldcw word ptr [esp - 12]
+  40100e: fld dword ptr [0x500000]
+  401015: fadd dword ptr [0x500004]
+  40101c: mov dword ptr [esp - 8], 0x0
+  401023: fldcw word ptr [esp - 8]
+  40102a: fadd dword ptr [0x500008]
+  401031: ret
+"""
+
 
 class FrameLoadTest(unittest.TestCase):
     def test_partial_store_merges_guest_bytes(self):
@@ -365,13 +395,17 @@ class FrameLoadTest(unittest.TestCase):
         # The double is built from the merged low dword and the guest high.
         out = lift(MOVSD_PARTIAL)
         self.assertIn("FrRd<uint8_t>(Fr,", out)
+        self.assertIn("Rd<uint8_t>(uint32_t(fbE + 0xfffffff8u) + 1u)", out)
         self.assertIn("<< 32", out)
+        self.assertNotIn("FrRd<uint32_t>", out)
 
     def test_movups_partial_merges_lanes(self):
         out = lift(MOVUPS_PARTIAL)
         self.assertIn("FrRd<uint8_t>(Fr,", out)
+        self.assertIn("Rd<uint8_t>(uint32_t(fbE + 0xfffffff8u) + 1u)", out)
         self.assertIn("V{", out)
         self.assertIn("Rd<uint32_t>(uint32_t(fbE +", out)
+        self.assertNotIn("FrRd<uint32_t>", out)
 
 
 class EbpAliasTest(unittest.TestCase):
@@ -397,6 +431,22 @@ class EbpAliasTest(unittest.TestCase):
         r = run_lift(LEA_EBP)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("ebp written", r.stderr)
+
+    def test_cvtt_destroys_ebp_refused(self):
+        # SSE conversion destinations bypass store(): they must refuse too.
+        r = run_lift(CVTT_EBP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ebp written", r.stderr)
+
+    def test_movd_esp_refused_local(self):
+        r = run_lift(MOVD_ESP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("esp in local mode", r.stderr)
+
+    def test_cmov_esp_refused_local(self):
+        r = run_lift(CMOV_ESP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("esp in local mode", r.stderr)
 
     def test_mov_from_entry_ebp_allowed(self):
         # No ebp frame of this function's own: ebp is the caller's, and an
@@ -446,6 +496,12 @@ class CwRestoreTest(unittest.TestCase):
     def test_word_saved_while_changed_does_not_restore(self):
         # Saving the already-changed word and reloading it is no restore.
         out = lift(CW_SAVED_WHILE_CHANGED)
+        self.assertEqual(out.count("CheckCw"), 2)
+
+    def test_store_over_saved_word_forgets_it(self):
+        # Any store may overwrite the saved slot: the reload afterwards is
+        # no restore, so the changed word is logged again.
+        out = lift(CW_STORE_OVERWRITE)
         self.assertEqual(out.count("CheckCw"), 2)
 
 

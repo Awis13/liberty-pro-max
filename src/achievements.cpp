@@ -812,6 +812,14 @@ Store Store::Load(const std::string& path) {
   store.path = path;
   struct stat st {};
   if (::stat(path.c_str(), &st) != 0) return store;
+  if (!S_ISREG(st.st_mode)) {  // a directory, a FIFO (fopen would block), ...: not a store
+    store.save_blocked = true;
+    std::fprintf(stderr,
+                 "achievement: %s is not a regular file; left in place, saves are blocked until it is moved or "
+                 "deleted\n",
+                 path.c_str());
+    return store;
+  }
   bool too_big = false;
   const std::string text = ReadAll(path, &too_big);
   if (text.empty() && !too_big && st.st_size == 0) return store;
@@ -819,9 +827,8 @@ Store Store::Load(const std::string& path) {
   if (text.empty() || too_big || !ParseUnlocks(text, &rows)) {
     store.save_blocked = true;
     std::fprintf(stderr,
-                 "achievement: %s is not a list this build can read; left in place, saves are blocked until it is "
-                 "moved or deleted\n",
-                 path.c_str());
+                 "achievement: %s %s; left in place, saves are blocked until it is moved or deleted\n",
+                 path.c_str(), text.empty() && !too_big ? "could not be read" : "is not a list this build can read");
     return store;
   }
   store.unlocks_ = std::move(rows);
@@ -968,6 +975,11 @@ bool RecordUnlock(uint32_t id) {
   if (!Enabled() || id == 0) return false;
   std::lock_guard<std::mutex> lock(g_mu);
   Store store = Store::Load(DefaultPath());
+  if (store.save_blocked) {
+    LogLine("achievement: unlock %u not recorded: the store at %s is blocked (see above)\n", id,
+            store.path.c_str());
+    return false;
+  }
   const int64_t now = static_cast<int64_t>(std::time(nullptr));
   if (!store.Add(id, now)) return false;
   if (!store.Save()) {

@@ -167,6 +167,31 @@ int main() {
     EXPECT(Read(path).find("\"id\": 2") != std::string::npos);
   }
 
+  // An empty file is a missing one for practical purposes: nothing in
+  // it to lose, so saving into it is allowed.
+  {
+    const std::string empty = dir + "/empty.json";
+    { std::ofstream out(empty); }
+    Store s = Store::Load(empty);
+    EXPECT(!s.save_blocked);
+    EXPECT(s.Add(3, 1'700'000'400));
+    EXPECT(s.Save());
+    EXPECT(Store::Load(empty).IsUnlocked(3));
+  }
+
+  // A directory at the store's path is present-but-not-a-store: blocked
+  // (by type, not by size), and left alone.
+  {
+    const std::string dirpath = dir + "/dirpath.json";
+    EXPECT(::mkdir(dirpath.c_str(), 0755) == 0);
+    Store s = Store::Load(dirpath);
+    EXPECT(s.unlocks().empty());
+    EXPECT(s.save_blocked);
+    EXPECT(!s.Save());
+    struct stat st {};
+    EXPECT(::stat(dirpath.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
+  }
+
   Store clearing = Store::Load(path);
   clearing.Clear();
   EXPECT(clearing.Save());

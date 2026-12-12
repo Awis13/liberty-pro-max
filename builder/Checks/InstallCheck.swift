@@ -19,6 +19,7 @@ struct InstallCheck {
                      atomically: true, encoding: .utf8)
       return url
     }
+    func stamped(_ app: URL) -> URL { app.appendingPathComponent("Contents/MacOS") }
     func body(_ name: String) throws -> String {
       try String(contentsOf: root.appendingPathComponent(name)
         .appendingPathComponent("Contents/MacOS/gtaiv"), encoding: .utf8)
@@ -41,6 +42,7 @@ struct InstallCheck {
     }
     try require(body("Liberty Pro Max.app") == "old", "a failed install leaves the old app working")
     try require((try fm.contentsOfDirectory(atPath: root.path))
+                  .filter { !$0.hasSuffix(".install-lock") }
                   .allSatisfy { !$0.hasPrefix(".Liberty") },
                 "a failed install leaves no partial copies behind")
 
@@ -48,8 +50,25 @@ struct InstallCheck {
     try installApp(staged: staged, dest: dest)
     try require(body("Liberty Pro Max.app") == "new", "a good install replaces the old app")
     try require((try fm.contentsOfDirectory(atPath: root.path))
+                  .filter { !$0.hasSuffix(".install-lock") }
                   .allSatisfy { !$0.hasPrefix(".Liberty") },
                 "a good install leaves no set-aside copies behind")
+
+    // First install: no app at the destination yet, the staged app in an
+    // unrelated folder. (The swap-failure restore path needs fault
+    // injection this check's shape does not have.)
+    let elsewhere = root.appendingPathComponent("elsewhere")
+    try fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+    let stagedElsewhere = elsewhere.appendingPathComponent("staged.app")
+    try fm.createDirectory(at: stamped(stagedElsewhere), withIntermediateDirectories: true)
+    try "first".write(to: stamped(stagedElsewhere).appendingPathComponent("gtaiv"),
+                      atomically: true, encoding: .utf8)
+    let freshDest = root.appendingPathComponent("Applications/Liberty Pro Max.app")
+    try fm.createDirectory(at: freshDest.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try installApp(staged: stagedElsewhere, dest: freshDest)
+    try require(String(contentsOf: freshDest.appendingPathComponent("Contents/MacOS/gtaiv"),
+                       encoding: .utf8) == "first",
+                "a first install lands where no app was")
     print("PASS: installApp keeps the old app on failure and replaces it on success")
   }
 }

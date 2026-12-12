@@ -20,7 +20,6 @@ void Check(bool ok, const char* what) {
 
 void FrameWrites() {
   ff::ConstantBatch b;
-  const float v[4] = {1, 2, 3, 4};
   // The real set, in the order ff_shaders.cpp adds them.
   const struct {
     bool pixel;
@@ -32,8 +31,16 @@ void FrameWrites() {
     uint32_t reg;
   } kSky[] = {{true, 212}, {false, 228}, {true, 213}, {false, 229}, {true, 214},
               {false, 234}, {true, 215}, {false, 231}, {true, 216}, {false, 232}};
-  for (const auto& w : kFrame) b.Add(w.pixel, w.reg, v);
-  for (const auto& w : kSky) b.Add(w.pixel, w.reg, v);
+  // Each write carries its own register in v[0] (pixel offset by 256), so
+  // a value/register mix-up through the sort cannot pass unnoticed.
+  for (const auto& w : kFrame) {
+    const float v[4] = {float(w.reg + (w.pixel ? 256 : 0)), 0, 0, 0};
+    b.Add(w.pixel, w.reg, v);
+  }
+  for (const auto& w : kSky) {
+    const float v[4] = {float(w.reg + (w.pixel ? 256 : 0)), 0, 0, 0};
+    b.Add(w.pixel, w.reg, v);
+  }
   ff::ConstantBatch::Run runs[32];
   const int n = b.Runs(runs, 32);
   const ff::ConstantBatch::Run want[] = {{false, 228, 2}, {false, 231, 7}, {true, 208, 1},
@@ -41,8 +48,16 @@ void FrameWrites() {
   bool ok = n == 5 && b.count == 23;
   for (int i = 0; ok && i < n; i++)
     ok = runs[i].pixel == want[i].pixel && runs[i].reg == want[i].reg && runs[i].count == want[i].count;
-  // The sorted writes themselves carry consecutive registers in run order.
-  for (int i = 0; ok && i < b.count; i++) ok = b.writes[i].v[0] == 1.0f && b.writes[i].v[3] == 4.0f;
+  // The sorted writes are in (vertex, pixel) register order, each still
+  // carrying the value added for its own register.
+  for (int i = 0; ok && i < b.count; i++) {
+    const ff::ConstantBatch::Write& w = b.writes[i];
+    ok = w.v[0] == float(w.reg + (w.pixel ? 256 : 0));
+    if (i > 0) {
+      const ff::ConstantBatch::Write& p = b.writes[i - 1];
+      ok = ok && !(p.pixel && !w.pixel) && (p.pixel != w.pixel || w.reg > p.reg);
+    }
+  }
   Check(ok, "frame+sky writes group into 5 runs (vertex 228-237, pixel 208/210-218/220-223)");
 }
 

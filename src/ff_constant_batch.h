@@ -27,7 +27,10 @@ struct ConstantBatch {
   int count = 0;
 
   void Add(bool pixel, uint32_t reg, const float (&v)[4]) {
-    writes[count++] = Write{pixel, reg, {v[0], v[1], v[2], v[3]}};
+    // Past capacity the write is dropped (never a stack smash): the call
+    // sites add 23 + 2, and a 33rd would show as a missing constant to
+    // recount against, not as memory corruption.
+    if (count < 32) writes[count++] = Write{pixel, reg, {v[0], v[1], v[2], v[3]}};
   }
 
   // Sorts the writes (vertex first, then by register; the writes are
@@ -35,7 +38,7 @@ struct ConstantBatch {
   // runs of consecutive registers in one kind, in that order. Returns
   // the run count (at most max_runs; the writes stay sorted either way).
   int Runs(Run* runs, int max_runs) {
-    std::sort(writes, writes + count, [](const Write& a, const Write& b) {
+    std::stable_sort(writes, writes + count, [](const Write& a, const Write& b) {
       if (a.pixel != b.pixel) return !a.pixel;
       return a.reg < b.reg;
     });

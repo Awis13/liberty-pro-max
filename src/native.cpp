@@ -541,11 +541,13 @@ bool AnticullOn() {
 // frame counter at [0x010FCC30] (now_playing.cpp's) stamps the cache; a
 // fetch before the mask is traced caches "unknown" for that frame only.
 bool SunToward(float toward[3]) {
-  thread_local uint32_t frame = 0xFFFFFFFFu;
+  thread_local uint32_t frame = 0;
   thread_local float cached[3] = {};
   thread_local bool known = false;
+  thread_local bool valid = false;
   const uint32_t now = native::Rd<uint32_t>(0x010FCC30);
-  if (now != frame) {
+  if (!valid || now != frame) {
+    valid = true;
     frame = now;
     known = ::recomp::gfx::RtSunToward(cached);
   }

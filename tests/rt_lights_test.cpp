@@ -304,9 +304,12 @@ void TrainChecks() {
   Check(!rl::TrainCarAddress(0xFFFFF000, 2, 0x1000, &car), "train car: wrapping stride rejected");
   Check(rl::TrainCarAddress(0xFFFFFFFFu - 0x1358, 0, 0x200, &car) && car == 0xFFFFFFFFu - 0x1358,
         "train car: the type word may end at the last guest byte");
-  Check(!rl::TrainCarAddress(0xFFFFFFFFu - 0x1357, 0, 0x200, &car), "train car: one byte past rejected");
+  Check(rl::TrainCarAddress(0xFFFFECA8, 0, 0x200, &car) && car == 0xFFFFECA8,
+        "train car: the type word may end exactly at the top");
+  Check(!rl::TrainCarAddress(0xFFFFECA9, 0, 0x200, &car), "train car: one byte past rejected");
   Check(rl::PlaceAddress(0x2000, 0x10000000, &at) && at == 0x2030, "place: the matrix's +30");
   Check(rl::PlaceAddress(0, 0x10000000, &at) && at == 0x10000010, "place: the car's own +10");
+  Check(rl::PlaceAddress(0xFFFFFFC4, 0x10000000, &at) && at == 0xFFFFFFF4, "place: floats may end at the top");
   Check(!rl::PlaceAddress(0xFFFFFFF0, 0x10000000, &at), "place: a matrix at the top rejected");
 }
 

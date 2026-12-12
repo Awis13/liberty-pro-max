@@ -233,7 +233,7 @@ inline uint32_t ClampCount(int32_t n) { return n <= 0 ? 0 : n > int32_t(kMaxReco
 inline bool TrainCarAddress(uint32_t cars, uint32_t i, uint32_t stride, uint32_t* car) {
   if (!stride) return false;
   const uint64_t at = uint64_t(cars) + uint64_t(i) * stride;
-  if (at + 0x1358 > 0xFFFFFFFFull) return false;
+  if (at + 0x1358 > 0x100000000ull) return false;  // exclusive end past the guest space
   *car = uint32_t(at);
   return true;
 }
@@ -242,7 +242,7 @@ inline bool TrainCarAddress(uint32_t cars, uint32_t i, uint32_t stride, uint32_t
 // (+0x10), three floats: the last read byte must stay in guest space.
 inline bool PlaceAddress(uint32_t matrix, uint32_t car, uint32_t* at) {
   const uint64_t p = matrix ? uint64_t(matrix) + 0x30 : uint64_t(car) + 0x10;
-  if (p + 12 > 0xFFFFFFFFull) return false;
+  if (p + 12 > 0x100000000ull) return false;  // exclusive end past the guest space
   *at = uint32_t(p);
   return true;
 }

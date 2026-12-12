@@ -86,8 +86,9 @@ exterior. Missing natives or failed checks reject the run. The current port
 does not read back the weather or camera for this test.
 
 Cold refers to **hardware**, with at least 360 s since the previous bench
-process and a nominal thermal state. Other runs wait at least 45 s between
-processes. For warm measurements, compute median GPU busy time over successive
+process and a nominal thermal state. Warm runs also wait at least 360 s before
+starting their own warm-up. Prime, validation and user runs wait at least
+45 s between processes. For warm measurements, compute median GPU busy time over successive
 non-overlapping 30 s windows after settling. Both relative changes across
 the last three medians must be below 3%. Three minutes of cooling on a fanless M1
 proved insufficient even after a return to nominal. These are pilot parameters. Check

@@ -48,7 +48,9 @@ def cooldown(host, state, folder, meta):
     cold = meta['mode'] == 'cold'
     stamp = state / 'stopped'
     previous_end = float(stamp.read_text()) if stamp.exists() else None
-    minimum = COLD_S if cold else 45
+    # A warm run adds sustained load of its own. Start with the same
+    # cooling interval so residual heat cannot skip the warm-up.
+    minimum = COLD_S if meta['mode'] in ('cold', 'warm') else 45
     since = previous_end or (time.time() if cold else 0)
     deadline = time.monotonic() + 900
     while True:

@@ -74,14 +74,21 @@ void SmallCases() {
   both.Add(true, 233, v);
   both.Add(false, 233, v);
   Check(both.Runs(runs, 32) == 2 && !runs[0].pixel && runs[1].pixel, "vertex and pixel 233 are separate runs");
-  // Duplicate registers keep add order (stable sort: last add wins at the guest).
+  // Duplicate registers keep add order (stable sort: last add wins at the
+  // guest). Sixteen 210s interleaved with descending distinct registers:
+  // an unstable sort reorders the 210 values, a stable one keeps them
+  // ascending - small already-sorted inputs would pass either way.
   ff::ConstantBatch dup;
-  const float first[4] = {1, 0, 0, 0}, second[4] = {2, 0, 0, 0};
-  dup.Add(true, 210, first);
-  dup.Add(true, 210, second);
-  dup.Add(true, 211, v);
-  Check(dup.Runs(runs, 32) == 2 && dup.writes[0].v[0] == 1.0f && dup.writes[1].v[0] == 2.0f,
-        "duplicate registers keep add order");
+  for (int i = 0; i < 16; i++) {
+    const float tagged[4] = {float(100 + i), 0, 0, 0};
+    dup.Add(true, 210, tagged);
+    dup.Add(true, uint32_t(230 - i), v);
+  }
+  const int dup_runs = dup.Runs(runs, 32);
+  bool ascending = dup.count == 32;
+  for (int i = 0; ascending && i < 16; i++)
+    ascending = dup.writes[i].reg == 210 && dup.writes[i].v[0] == float(100 + i);
+  Check(dup_runs == 17 && ascending, "duplicate registers keep add order");
   // Past capacity the write is dropped, never past the array.
   ff::ConstantBatch full;
   for (int i = 0; i < 40; i++) full.Add(true, uint32_t(i), v);

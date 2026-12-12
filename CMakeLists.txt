@@ -277,6 +277,12 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   # The frame constants' register runs (src/ff_constant_batch.h).
   add_executable(gtaiv_ff_constant_batch_test tests/ff_constant_batch_test.cpp)
   target_include_directories(gtaiv_ff_constant_batch_test PRIVATE src)
+  # The capacity pin writes past 32 on purpose: a dropped guard aborts
+  # here instead of corrupting silently (mirrors the save-file test).
+  if(NOT MSVC)
+    target_compile_options(gtaiv_ff_constant_batch_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+    target_link_options(gtaiv_ff_constant_batch_test PRIVATE -fsanitize=address,undefined)
+  endif()
   add_test(NAME ff_constant_batch COMMAND gtaiv_ff_constant_batch_test)
   # What the game culls while shadows are ray traced (src/rt_anticull.h): the
   # near rule of the sphere test.

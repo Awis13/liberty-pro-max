@@ -445,7 +445,7 @@ std::mutex g_store_mu;
 // fresh load there picks it up; ResetSessionForTests clears the cache.
 Store g_cache;
 bool g_cache_loaded = false;
-uint64_t g_generation = 0;  // bumped by ResetSessionForTests (see CachedStore)
+uint64_t g_generation = 0;  // bumped by ResetSessionForTests and by a mid-cycle reset (see CachedStore)
 ToastQueue g_queue;
 struct PendingToast {
   Style style = Style::Classic;
@@ -1047,8 +1047,11 @@ bool RecordUnlock(uint32_t id) {
     } else {
       // A reset landed mid-cycle: the saved file stands; drop any cache a
       // concurrent load published under the new generation (it may
-      // predate this save), so the next call re-reads the saved store.
+      // predate this save) and bump the generation so a delayed publisher
+      // that captured the new generation also retries against the saved
+      // file instead of re-sticking its pre-save snapshot.
       g_cache_loaded = false;
+      g_generation++;
     }
   }
   LogLine("achievement: unlocked %u %s\n", id, item.line2.c_str());

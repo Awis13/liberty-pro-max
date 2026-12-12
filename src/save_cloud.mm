@@ -26,7 +26,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #include "save_paths.h"
@@ -147,7 +149,7 @@ bool Settled(NSString* path) {
       since = NSDate.date;
     }
     const double need = t.timeIntervalSinceNow > 0 ? 0.3 : 2.0;
-    if (NSDate.date.timeIntervalSinceDate:since >= need) return true;
+    if ([NSDate.date timeIntervalSinceDate:since] >= need) return true;
     if (i == 20) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
@@ -199,6 +201,19 @@ bool Replace(NSString* from, NSString* to) {
 }
 
 std::mutex g_mu;
+
+// Cloud copies whose content has not matched their sidecar, by rel: first
+// seen unmatched. Past the grace period the copy is quarantined to
+// Backups and stops blocking uploads (below).
+std::map<std::string, std::chrono::steady_clock::time_point> g_unmatched;
+
+std::chrono::seconds UnmatchedGrace() {
+  if (const char* e = std::getenv("GTAIV_CLOUD_UNMATCHED_GRACE_SEC"); e && *e) {
+    const long n = std::strtol(e, nullptr, 10);
+    if (n >= 0) return std::chrono::seconds(n);
+  }
+  return std::chrono::seconds(120);
+}
 
 // iCloud renames a folder or file two devices create at once ("user_x 2",
 // "SGTA401 2"): every such name is the same save as the one without the
@@ -254,6 +269,11 @@ void Round(bool down, bool up) {
       if (IsSave(rel) && [Canonical(rel) isEqualToString:rel] &&
           NonEmptyFile([local stringByAppendingPathComponent:rel]))
         [rels addObject:rel];
+    for (auto it = g_unmatched.begin(); it != g_unmatched.end();)
+      if (![rels containsObject:@(it->first.c_str())])
+        it = g_unmatched.erase(it);
+      else
+        ++it;
 
     for (NSString* rel in rels) {
       NSString* lp = [local stringByAppendingPathComponent:rel];
@@ -272,12 +292,33 @@ void Round(bool down, bool up) {
         }
         claimed = std::max(claimed, SidecarTime(candidate));
       }
-      const bool settled = !(up && haveLocal) || Settled(lp);
       const double lt = haveLocal ? floor(MTime(lp).timeIntervalSince1970) : 0;
       const double ct = meta ? [meta[@"time"] doubleValue] : 0;
       // A newer copy still on its way (its sidecar ahead of it, or either
       // not downloaded yet) is not sent over: it is left for the next round.
-      const bool waiting = [arriving containsObject:rel] || claimed > lt + 1;
+      bool waiting = [arriving containsObject:rel] || claimed > lt + 1;
+      // A copy whose sidecar never matches its content (corrupt, or
+      // abandoned mid-write by a device that never finished) blocks
+      // uploads forever: past the grace period it is quarantined to
+      // Backups and ours goes up.
+      if (!meta && claimed > lt + 1) {
+        const auto now = std::chrono::steady_clock::now();
+        auto it = g_unmatched.find(rel.UTF8String);
+        if (it == g_unmatched.end()) {
+          g_unmatched.emplace(rel.UTF8String, now);
+        } else if (now - it->second >= UnmatchedGrace()) {
+          if (Backup(cloud, copies[rel].firstObject, rel, @"unmatched in iCloud")) {
+            Say([NSString stringWithFormat:@"%@: a cloud copy never matched its sidecar; kept in Backups, "
+                                            @"uploading ours",
+                                         rel]);
+            g_unmatched.erase(it);
+            waiting = [arriving containsObject:rel];
+          } else {
+            Say([NSString stringWithFormat:@"%@: could not back up the unmatched cloud copy, still waiting", rel]);
+          }
+        }
+      }
+      if (meta) g_unmatched.erase(rel.UTF8String);
       if (down && meta && ct > lt + 1) {
         // No backup, no replacement: the local save would be the only copy.
         if (haveLocal && !Backup(cloud, lp, rel, @"replaced here")) {
@@ -289,7 +330,7 @@ void Round(bool down, bool up) {
                       error:nil];
           Say([NSString stringWithFormat:@"%@ from iCloud (%@)", rel, meta[@"device"]]);
         }
-      } else if (up && haveLocal && settled && !waiting && lt > ct + 1) {
+      } else if (up && haveLocal && !waiting && lt > ct + 1 && Settled(lp)) {  // Settled last: only an upload needs it
         bool backed = true;
         if (meta) backed = Backup(cloud, cp, rel, @"replaced in iCloud");
         else if ([fm fileExistsAtPath:canonicalCopy])

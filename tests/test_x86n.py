@@ -421,6 +421,29 @@ NONLOCAL_CONVERGE = """\
   401012: ret
 """
 
+CVTT_SP_NONLOCAL = """\
+  401000: cvttss2si sp, xmm0
+  401005: call 0x401020
+  40100a: ret
+"""
+
+CVTT_BP_NONLOCAL = """\
+  401000: cvttss2si bp, xmm0
+  401005: call 0x401020
+  40100a: ret
+"""
+
+CW_CALL_OVERWRITE = """\
+  401000: fnstcw word ptr [esp - 4]
+  401007: fldcw word ptr [esp - 8]
+  40100e: fld dword ptr [0x500000]
+  401015: fadd dword ptr [0x500004]
+  40101c: call dword ptr [eax]
+  401022: fldcw word ptr [esp - 4]
+  401029: fadd dword ptr [0x500008]
+  401030: ret
+"""
+
 
 class FrameLoadTest(unittest.TestCase):
     def test_partial_store_merges_guest_bytes(self):
@@ -524,7 +547,19 @@ class EbpAliasTest(unittest.TestCase):
     def test_cvtt_sp_refused_local(self):
         r = run_lift(CVTT_SP)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("esp in local mode", r.stderr)
+        self.assertIn("esp/sp destination not modelled", r.stderr)
+
+    def test_cvtt_sp_refused_nonlocal_too(self):
+        r = run_lift(CVTT_SP_NONLOCAL)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("esp/sp destination not modelled", r.stderr)
+
+    def test_cvtt_bp_refused_nonlocal(self):
+        # bp has no declared local in the output: a direct assignment to it
+        # is refused too (through store() it keeps working via R16).
+        r = run_lift(CVTT_BP_NONLOCAL)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("bp destination not modelled", r.stderr)
 
     def test_label_with_divergent_ebp_frame_refused(self):
         # One path keeps mov ebp, esp's frame, the other popped it: the
@@ -595,6 +630,11 @@ class CwRestoreTest(unittest.TestCase):
 
     def test_sse_store_over_saved_word_forgets_it(self):
         out = lift(CW_SSE_OVERWRITE)
+        self.assertEqual(out.count("CheckCw"), 2)
+
+    def test_call_over_saved_word_forgets_it(self):
+        # The return address is written below esp, over a saved [esp-4].
+        out = lift(CW_CALL_OVERWRITE)
         self.assertEqual(out.count("CheckCw"), 2)
 
 

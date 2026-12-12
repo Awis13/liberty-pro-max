@@ -318,11 +318,18 @@ class Walk:
             return f'uint32_t({self.frame_load(e, TY[msz], msz)})'
         return f'uint32_t(Rd<{TY[msz]}>({e}))'
 
-    def gp_dest(self, a, op):
+    def gp_dest(self, a, op, direct=False):
         # A general-register destination that would stale the frame model.
+        # `sp` has no working path anywhere (not in R16/R32): refuse it in
+        # every mode. `bp` works through store() (R16) but not as a direct
+        # assignment (no such local is declared): refuse only there.
+        if op == 'sp':
+            fail(a, 'esp/sp destination not modelled')
+        if op == 'bp' and direct:
+            fail(a, 'bp destination not modelled')
         if op in ('ebp', 'bp') and self.ebp_frame():
             fail(a, 'ebp written in local mode')
-        if local and op in ('esp', 'sp'):
+        if local and op == 'esp':
             fail(a, 'esp in local mode')
 
     def store(self, a, op, val):
@@ -467,6 +474,7 @@ class Walk:
     def one(self, a, mn, o, seq, i):
         E = self.E
         if mn == 'push':
+            self.saved_cw = None  # the push writes below esp: may hit the saved slot
             if local and o[0] == 'esp':
                 fail(a, 'esp in local mode')
             v = self.load(a, o[0])
@@ -510,6 +518,7 @@ class Walk:
                 E('  c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.ebp = ebp; c.esi = esi; c.edi = edi;')
                 E(f'  c.esp = esp + {4 + nret}u; XmmOut(c, X0, X1, X2, X3, X4, X5, X6, X7); return;')
         elif mn == 'call':
+            self.saved_cw = None  # the return address lands below esp, over a saved slot at [esp-4]
             self.spill_x87()
             ret = seq[i + 1][0] if i + 1 < len(seq) else a + 5
             target = None if IMM.match(o[0]) else self.load(a, o[0])  # before the push (esp-relative operands)
@@ -567,8 +576,7 @@ class Walk:
         elif mn == 'lea':
             if o[0] == 'esp':
                 fail(a, 'lea esp')
-            if o[0] in ('ebp', 'bp') and self.ebp_frame():
-                fail(a, 'ebp written in local mode')
+            self.gp_dest(a, o[0], True)
             k, e, sz = self.mem(a, o[1].replace('[', 'dword ptr [', 1))
             if k != 'guest':
                 fail(a, 'lea of the frame')
@@ -645,14 +653,16 @@ class Walk:
         elif mn.startswith('set'):
             E('  ' + self.store(a, o[0], f'(({self.cond(a, mn)}) ? 1u : 0u)'))
         elif mn.startswith('cmov'):
-            self.gp_dest(a, o[0])
+            self.gp_dest(a, o[0], True)
             E(f'  if ({self.cond(a, mn)}) {o[0]} = {self.load(a, o[1])};')
         elif mn == 'rep' and o and re.match(r'^(movs|stos)d\b', ops_raw(o)):
+            self.saved_cw = None  # a rep store may land on the saved slot
             if ops_raw(o).startswith('movsd'):
                 E('  for (; ecx; ecx--, esi += 4, edi += 4) Wr<uint32_t>(edi, Rd<uint32_t>(esi));  // rep movsd (DF = 0)')
             else:
                 E('  for (; ecx; ecx--, edi += 4) Wr<uint32_t>(edi, eax);  // rep stosd (DF = 0)')
         elif mn == 'rep' and o and re.match(r'^(movs|stos)b\b', ops_raw(o)):
+            self.saved_cw = None
             if ops_raw(o).startswith('movsb'):
                 E('  for (; ecx; ecx--, esi++, edi++) Wr<uint8_t>(edi, Rd<uint8_t>(esi));  // rep movsb (DF = 0)')
             else:
@@ -741,7 +751,7 @@ class Walk:
         elif mn == 'cvtsi2ss':
             E(f'  X{x}.l[0] = U(float(int32_t({self.load(a, o[1])})));')
         elif mn == 'cvttss2si':
-            self.gp_dest(a, o[0])
+            self.gp_dest(a, o[0], True)
             E(f'  {o[0]} = CvttF2I(F({self.xload(a, o[1])}));')
         elif mn == 'cvtdq2ps':
             E(f'  {{ const V s = {self.xload(a, o[1], True)}; for (int i = 0; i < 4; i++) X{x}.l[i] = U(float(int32_t(s.l[i]))); }}')
@@ -753,7 +763,7 @@ class Walk:
             else:
                 E('  ' + self.store(a, o[0], f'X{xmm(o[1])}.l[0]'))
         elif mn == 'movmskps':
-            self.gp_dest(a, o[0])
+            self.gp_dest(a, o[0], True)
             E(f'  {o[0]} = (X{xmm(o[1])}.l[0] >> 31) | (X{xmm(o[1])}.l[1] >> 31 << 1) | (X{xmm(o[1])}.l[2] >> 31 << 2) | (X{xmm(o[1])}.l[3] >> 31 << 3);')
         elif mn in ('movsd',) and len(o) == 2 and 'es:' not in o[0]:
             if x is not None and xmm(o[1]) is not None:
@@ -790,7 +800,7 @@ class Walk:
         elif mn == 'cvtsi2sd':
             E(f'  SetD(X{x}, 0, double(int32_t({self.load(a, o[1])})));')
         elif mn == 'cvttsd2si':
-            self.gp_dest(a, o[0])
+            self.gp_dest(a, o[0], True)
             E(f'  {o[0]} = CvttD2I({self.dload(a, o[1])});')
         elif mn in ('addpd', 'subpd', 'mulpd', 'divpd'):
             op = {'addpd': '+', 'subpd': '-', 'mulpd': '*', 'divpd': '/'}[mn]

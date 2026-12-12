@@ -41,15 +41,15 @@ def parse_pattern(pattern):
     return want
 
 
-def find(data, pattern):
-    want = parse_pattern(pattern)
-    hits = []
+def iter_hits(data, want):
+    """Yield match addresses: streaming, so a wildcard-only pattern over a
+    large section does not materialise every offset as a list."""
     for va, code in sections(data):
         if len(want) > len(code):
             continue
         first = next((i for i, b in enumerate(want) if b is not None), None)
         if first is None:  # wildcards only: every offset matches
-            hits += [va + j for j in range(len(code) - len(want) + 1)]
+            yield from (va + j for j in range(len(code) - len(want) + 1))
             continue
         start = 0
         while True:
@@ -59,9 +59,12 @@ def find(data, pattern):
             j = i - first
             if j >= 0 and j + len(want) <= len(code) and all(
                     w is None or code[j + k] == w for k, w in enumerate(want)):
-                hits.append(va + j)
+                yield va + j
             start = i + 1
-    return hits
+
+
+def find(data, pattern):
+    return list(iter_hits(data, parse_pattern(pattern)))
 
 
 def main():
@@ -69,12 +72,22 @@ def main():
     status = 0
     for p in sys.argv[2:]:
         try:
-            hits = find(data, p)
+            want = parse_pattern(p)
         except ValueError as e:
             print(f"{p}: {e}", file=sys.stderr)
             status = 2
             continue
-        print(f"{p}: {len(hits)} match(es): " + " ".join(f"{h:08X}" for h in hits))
+        count = sum(1 for _ in iter_hits(data, want))
+        sys.stdout.write(f"{p}: {count} match(es):")
+        chunk = []
+        for h in iter_hits(data, want):
+            chunk.append(f"{h:08X}")
+            if len(chunk) >= 1024:
+                sys.stdout.write(" " + " ".join(chunk))
+                chunk = []
+        if chunk:
+            sys.stdout.write(" " + " ".join(chunk))
+        sys.stdout.write("\n")
     return status
 
 

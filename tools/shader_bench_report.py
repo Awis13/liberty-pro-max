@@ -185,12 +185,12 @@ def _archive(s, key):
     """The whole run's archive figure (none: no archive in the log, or a
     summary from before the archive)."""
     a = _dig(s, "all", "archive")
-    return a[key] if a and a.get("reports") else None
+    return a.get(key) if a and a.get("reports") else None
 
 
 ROWS = [
     ("time to first scene (s)", lambda s: _dig(s, "first_scene_s")),
-    ("MSL from earlier runs", lambda s: s["msl_from_earlier_runs"]),
+    ("MSL from earlier runs", lambda s: _dig(s, "msl_from_earlier_runs")),
     ("pipelines >= 20 ms (all)", lambda s: _dig(s, "all", "compiles_slow")),
     ("worst pipeline ms (all)", lambda s: _dig(s, "all", "compile_worst_ms")),
     ("pipelines >= 20 ms (scene)", lambda s: _dig(s, "scene", "compiles_slow")),

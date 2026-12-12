@@ -162,7 +162,8 @@ def main():
             with open(state, "a") as f:
                 f.write(item + "\n")
             sent[0] += size
-            print(f"ok {sent[0] * 100 // total}% {sent[0] >> 20}/{total >> 20} MB  {item}", flush=True)
+            percent = sent[0] * 100 // total if total else 100  # a zero-byte-only plan
+            print(f"ok {percent}% {sent[0] >> 20}/{total >> 20} MB  {item}", flush=True)
 
     with ThreadPoolExecutor(max_workers=parallel) as pool:
         list(pool.map(send, [it for it in items if it[0] not in done]))

@@ -86,8 +86,8 @@ class TransferPlanTests(unittest.TestCase):
                 ("pc/data/content", 4), ("pc/data/zero", 0)
             ])
 
-    def run_transfer(self, fail=False, device="device", app="app", dest="Library/Caches/game"):
-        (self.root / "GTAIV.exe").write_bytes(b"game")
+    def run_transfer(self, fail=False, device="device", app="app", dest="Library/Caches/game", payload=b"game"):
+        (self.root / "GTAIV.exe").write_bytes(payload)
         events = []
 
         def copy(command, **kwargs):
@@ -132,6 +132,9 @@ class TransferPlanTests(unittest.TestCase):
         text = state.read_text()
         state.write_text(text[:-3])  # tear the last write: no trailing newline
         self.assertEqual(self.run_transfer(), ["copying", "payload", "ready"])
+
+    def test_zero_byte_only_plan_completes(self):
+        self.assertEqual(self.run_transfer(payload=b""), ["copying", "payload", "ready"])
 
     def test_empty_source_never_marks_ready(self):
         events = []

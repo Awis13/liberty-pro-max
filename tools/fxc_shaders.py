@@ -62,30 +62,34 @@ def main():
         sys.exit(__doc__)
     out_dir = sys.argv[1]
     files = []
+    failed = 0
     for a in sys.argv[2:]:
         if os.path.isdir(a):
-            files += sorted(os.path.join(a, f) for f in os.listdir(a) if f.lower().endswith(".fxc"))
+            try:
+                files += sorted(os.path.join(a, f) for f in os.listdir(a) if f.lower().endswith(".fxc"))
+            except OSError as e:
+                print(f"{a}: {e}", file=sys.stderr)
+                failed += 1
         else:
             files.append(a)
     total = 0
-    failed = 0
     for path in files:
         name = os.path.splitext(os.path.basename(path))[0]
         try:
             with open(path, "rb") as f:
                 frags = fragments(f.read())
+            d = os.path.join(out_dir, name)
+            os.makedirs(d, exist_ok=True)
+            for stage, k, blob in frags:
+                if not blob:
+                    continue
+                with open(os.path.join(d, f"{stage}{k}.{stage[0]}so"), "wb") as f:
+                    f.write(blob)
+                total += 1
         except (ValueError, OSError) as e:
             print(f"{path}: {e}", file=sys.stderr)
             failed += 1
             continue
-        d = os.path.join(out_dir, name)
-        os.makedirs(d, exist_ok=True)
-        for stage, k, blob in frags:
-            if not blob:
-                continue
-            with open(os.path.join(d, f"{stage}{k}.{stage[0]}so"), "wb") as f:
-                f.write(blob)
-            total += 1
     print(f"{total} shaders from {len(files)} effects in {out_dir}")
     return 1 if failed else 0
 

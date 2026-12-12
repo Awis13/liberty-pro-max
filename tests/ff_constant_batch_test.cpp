@@ -74,6 +74,18 @@ void SmallCases() {
   both.Add(true, 233, v);
   both.Add(false, 233, v);
   Check(both.Runs(runs, 32) == 2 && !runs[0].pixel && runs[1].pixel, "vertex and pixel 233 are separate runs");
+  // Duplicate registers keep add order (stable sort: last add wins at the guest).
+  ff::ConstantBatch dup;
+  const float first[4] = {1, 0, 0, 0}, second[4] = {2, 0, 0, 0};
+  dup.Add(true, 210, first);
+  dup.Add(true, 210, second);
+  dup.Add(true, 211, v);
+  Check(dup.Runs(runs, 32) == 2 && dup.writes[0].v[0] == 1.0f && dup.writes[1].v[0] == 2.0f,
+        "duplicate registers keep add order");
+  // Past capacity the write is dropped, never past the array.
+  ff::ConstantBatch full;
+  for (int i = 0; i < 40; i++) full.Add(true, uint32_t(i), v);
+  Check(full.count == 32 && full.writes[0].reg == 0 && full.writes[31].reg == 31, "writes past 32 are dropped");
 }
 
 }  // namespace

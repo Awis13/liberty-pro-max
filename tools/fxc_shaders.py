@@ -90,7 +90,7 @@ def main():
             print(f"{path}: {e}", file=sys.stderr)
             failed += 1
             continue
-    print(f"{total} shaders from {len(files)} effects in {out_dir}")
+    print(f"{total} shaders from {len(files)} collected effects in {out_dir}")
     return 1 if failed else 0
 
 

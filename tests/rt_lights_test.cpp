@@ -310,6 +310,7 @@ void TrainChecks() {
   Check(rl::PlaceAddress(0x2000, 0x10000000, &at) && at == 0x2030, "place: the matrix's +30");
   Check(rl::PlaceAddress(0, 0x10000000, &at) && at == 0x10000010, "place: the car's own +10");
   Check(rl::PlaceAddress(0xFFFFFFC4, 0x10000000, &at) && at == 0xFFFFFFF4, "place: floats may end at the top");
+  Check(!rl::PlaceAddress(0xFFFFFFC5, 0x10000000, &at), "place: one byte past the top rejected");
   Check(!rl::PlaceAddress(0xFFFFFFF0, 0x10000000, &at), "place: a matrix at the top rejected");
 }
 

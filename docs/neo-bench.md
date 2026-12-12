@@ -85,11 +85,12 @@ subsequent play log samples for position, heading, time, on-foot status and
 exterior. Missing natives or failed checks reject the run. The current port
 does not read back the weather or camera for this test.
 
-Cold refers to **hardware**, with at least 180 s since the previous bench
+Cold refers to **hardware**, with at least 360 s since the previous bench
 process and a nominal thermal state. Other runs wait at least 45 s between
 processes. For warm measurements, compute median GPU busy time over successive
 non-overlapping 30 s windows after settling. Both relative changes across
-the last three medians must be below 3%. These are pilot parameters. Check
+the last three medians must be below 3%. Three minutes of cooling on a fanless M1
+proved insufficient even after a return to nominal. These are pilot parameters. Check
 the medians and the subsequent measurement for drift. A short plateau does
 not establish sustained performance.
 
@@ -129,8 +130,8 @@ and display information.
   frame logging, pass timing, HITCH, PERF and LOAD_LOG. Both modes retain
   GTAIV_FPS_REPORT=5, the scene checks and the system samplers.
 * `system.jsonl` samples thermal state, power source, Low Power Mode,
-  process physical footprint and system swap once per second. A critical
-  thermal sample or loss of AC power invalidates the run.
+  process physical footprint and system swap once per second. A serious or
+  critical thermal sample or loss of AC power invalidates the run.
   `counters.jsonl` is optional, following a separate unprivileged IOReport
   probe. GPU MHz on M1 uses GPUPH active-state residencies and the local
   pmgr frequency table. Energy integrates the corresponding system-wide

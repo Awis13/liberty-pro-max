@@ -16,7 +16,7 @@ from isolation import (BASE, HERE, REPO, RESULTS, bundle, check_games, command, 
                        guard, prepare_env, require, snapshot, verify_snapshot, write_json)
 from metrics import (FPS, PLACED, analyze, cache_state, machine, markdown, read_lines, scene_checks)
 
-COLD_S = 180
+COLD_S = 360
 STABLE_PCT = 3
 SETTLE_S = 15
 
@@ -93,7 +93,8 @@ def monitor(game, folder, meta):
             if samples:
                 s = samples[-1]
                 require(now - s['unix_s'] < 4 and s['ac'] and not s['low_power'], 'lost power or sampler')
-                require(all(row['thermal'] != 'critical' for row in samples), 'critical thermal state')
+                require(all(row['thermal'] in ('nominal', 'fair') for row in samples),
+                        'thermal state serious or critical')
             else:
                 require(time.monotonic() - began < 5, 'no system samples')
             next_check = now + 1

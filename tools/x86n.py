@@ -322,7 +322,7 @@ class Walk:
         # A general-register destination that would stale the frame model.
         if op in ('ebp', 'bp') and self.ebp_frame():
             fail(a, 'ebp written in local mode')
-        if local and op == 'esp':
+        if local and op in ('esp', 'sp'):
             fail(a, 'esp in local mode')
 
     def store(self, a, op, val):
@@ -393,6 +393,7 @@ class Walk:
         return self.frd(k, e, 'double')
 
     def xstore(self, a, op, val, wide):
+        self.saved_cw = None  # an SSE store can overwrite the saved slot too
         k, e, sz = self.mem(a, op)
         t = 'V' if wide else 'uint32_t'
         if k == 'frame':
@@ -404,7 +405,10 @@ class Walk:
         self.fk.setdefault(t, set()).add(self.flags)
         if t in self.kept and self.kept[t] != self.flags and not self.tolerant:
             fail(a, f'flags differ on the way to {t:08X}, used there')
-        st = (self.base, self.sd, self.fd, self.ebp_sd, self.ftag)
+        # Non-local paths converge with different (base, sd) legitimately:
+        # the guest esp variable carries the value, so only the local frame
+        # state (ebp_sd/ftag included) must agree.
+        st = (self.base, self.sd, self.fd, self.ebp_sd, self.ftag) if local else ('guest', 0, self.fd, None, 'E')
         if t in self.at and self.at[t] != st and not self.tolerant:
             fail(a, f'stack state differs on the way to {t:08X}')
         self.at[t] = st
@@ -690,6 +694,7 @@ class Walk:
                     E(f'  X{x}.l[{half}] = {ld(0)}; X{x}.l[{half + 1}] = {ld(4)};')
             elif x is None:
                 xs = xmm(o[1])
+                self.saved_cw = None
                 k, e, sz = self.mem(a, o[0].replace('qword ptr', 'dword ptr'))
                 for d in (0, 1):
                     v = f'X{xs}.l[{half + d}]'
@@ -756,6 +761,7 @@ class Walk:
             elif x is not None:
                 E(f'  X{x} = V{{{{0, 0, 0, 0}}}}; SetD(X{x}, 0, {self.dload(a, o[1])});')
             else:
+                self.saved_cw = None
                 k, e, sz = self.mem(a, o[0])
                 E('  ' + (self.written(e, 8) or f'FrWr<double>(Fr, {self.fidx(e)}, GetD(X{xmm(o[1])}, 0));' if k == 'frame' else f'Wr<double>({e}, GetD(X{xmm(o[1])}, 0));'))
         elif mn in ('addsd', 'subsd', 'mulsd', 'divsd'):

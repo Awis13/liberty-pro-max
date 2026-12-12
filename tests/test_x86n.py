@@ -348,10 +348,77 @@ CW_STORE_OVERWRITE = """\
   401007: fldcw word ptr [esp - 12]
   40100e: fld dword ptr [0x500000]
   401015: fadd dword ptr [0x500004]
-  40101c: mov dword ptr [esp - 8], 0x0
+  40101c: mov dword ptr [esp - 16], 0x0
   401023: fldcw word ptr [esp - 8]
   40102a: fadd dword ptr [0x500008]
   401031: ret
+"""
+
+CW_SSE_OVERWRITE = """\
+  401000: fnstcw word ptr [esp - 8]
+  401007: fldcw word ptr [esp - 12]
+  40100e: fld dword ptr [0x500000]
+  401015: fadd dword ptr [0x500004]
+  40101c: movss dword ptr [esp - 8], xmm0
+  401023: fldcw word ptr [esp - 8]
+  40102a: fadd dword ptr [0x500008]
+  401031: ret
+"""
+
+CVTTSD_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: cvttsd2si ebp, xmm0
+  40100a: ret
+"""
+
+MOVMSK_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: movmskps ebp, xmm0
+  401009: ret
+"""
+
+CMOV_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: cmp eax, ecx
+  401006: cmove ebp, eax
+  401009: ret
+"""
+
+MOVD_EBP = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: movd ebp, xmm0
+  401008: ret
+"""
+
+CVTT_SP = """\
+  401000: cvttss2si sp, xmm0
+  401005: ret
+"""
+
+LABEL_EBP_MISMATCH = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: test eax, eax
+  401006: je 0x40100e
+  401008: pop ebp
+  401009: push ebp
+  40100e: sub ebp, 8
+  401010: mov eax, dword ptr [ebp - 8]
+  401017: add esp, 4
+  40101d: ret
+"""
+
+NONLOCAL_CONVERGE = """\
+  401000: cmp eax, ecx
+  401002: je 0x40100d
+  401004: add esp, 0x4
+  40100a: jmp 0x40100d
+  40100d: call dword ptr [eax]
+  401012: ret
 """
 
 
@@ -448,6 +515,28 @@ class EbpAliasTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("esp in local mode", r.stderr)
 
+    def test_sse_gp_destinations_refused(self):
+        for listing in (CVTTSD_EBP, MOVMSK_EBP, CMOV_EBP, MOVD_EBP):
+            r = run_lift(listing)
+            self.assertNotEqual(r.returncode, 0, listing)
+            self.assertIn("ebp written", r.stderr, listing)
+
+    def test_cvtt_sp_refused_local(self):
+        r = run_lift(CVTT_SP)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("esp in local mode", r.stderr)
+
+    def test_label_with_divergent_ebp_frame_refused(self):
+        # One path keeps mov ebp, esp's frame, the other popped it: the
+        # label's ebp state differs, so the lift refuses.
+        r = run_lift(LABEL_EBP_MISMATCH)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("stack state differs", r.stderr)
+
+    def test_nonlocal_paths_may_converge(self):
+        # Guest-stack paths legitimately differ in esp: not a refusal.
+        lift(NONLOCAL_CONVERGE)
+
     def test_mov_from_entry_ebp_allowed(self):
         # No ebp frame of this function's own: ebp is the caller's, and an
         # [eax] through the copy is a plain guest access.
@@ -499,9 +588,13 @@ class CwRestoreTest(unittest.TestCase):
         self.assertEqual(out.count("CheckCw"), 2)
 
     def test_store_over_saved_word_forgets_it(self):
-        # Any store may overwrite the saved slot: the reload afterwards is
-        # no restore, so the changed word is logged again.
+        # Any store may overwrite the saved slot (here an unrelated one):
+        # the reload afterwards is no restore, so it is logged again.
         out = lift(CW_STORE_OVERWRITE)
+        self.assertEqual(out.count("CheckCw"), 2)
+
+    def test_sse_store_over_saved_word_forgets_it(self):
+        out = lift(CW_SSE_OVERWRITE)
         self.assertEqual(out.count("CheckCw"), 2)
 
 

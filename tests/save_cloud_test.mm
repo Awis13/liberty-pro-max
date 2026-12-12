@@ -118,6 +118,51 @@ int main() {
       Check(quarantined, "the unmatched copy was quarantined to Backups");
     }
 
+    Check(!Settled([base stringByAppendingPathComponent:@"missing.save"]), "a missing file is not settled");
+    setenv("GTAIV_CLOUD_UNMATCHED_GRACE_SEC", "abc", 1);
+    Check(UnmatchedGrace() == std::chrono::seconds(120), "a nonsense grace falls back to 120 s");
+    setenv("GTAIV_CLOUD_UNMATCHED_GRACE_SEC", "0", 1);
+
+    // A newer unmatched conflict copy beside an older matched one: the
+    // matched copy must not shield it from quarantine forever.
+    {
+      NSString* cloudRoot = [base stringByAppendingPathComponent:@"cloudsync2"];
+      NSString* xdg = [base stringByAppendingPathComponent:@"xdg2"];
+      NSString* localSaves = [[xdg stringByAppendingPathComponent:@"gtaiv"] stringByAppendingPathComponent:kSavesRel];
+      NSString* lp = [localSaves stringByAppendingPathComponent:@"user_x/SGTA400"];
+      [NSFileManager.defaultManager createDirectoryAtPath:lp.stringByDeletingLastPathComponent
+                                              withIntermediateDirectories:YES attributes:nil error:nil];
+      [@"local-newer" writeToFile:lp atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate : [NSDate dateWithTimeIntervalSince1970:1700001800]}
+                                       ofItemAtPath:lp error:nil];
+      NSString* saves = [cloudRoot stringByAppendingPathComponent:@"Saves/user_x"];
+      NSString* matched = [saves stringByAppendingPathComponent:@"SGTA400"];
+      NSString* conflict = [saves stringByAppendingPathComponent:@"SGTA400 2"];
+      [NSFileManager.defaultManager createDirectoryAtPath:saves withIntermediateDirectories:YES attributes:nil error:nil];
+      [@"cloud-matched" writeToFile:matched atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      [@"cloud-partial" writeToFile:conflict atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      [[NSString stringWithFormat:@"{\"time\":1700003600,\"sha256\":\"%@\",\"device\":\"Other\"}", Sha256(matched)]
+          writeToFile:[conflict stringByAppendingString:@".json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      [[NSString stringWithFormat:@"{\"time\":1700000000,\"sha256\":\"%@\",\"device\":\"Other\"}", Sha256(matched)]
+          writeToFile:[matched stringByAppendingString:@".json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      setenv("GTAIV_ICLOUD_DIR", cloudRoot.UTF8String, 1);
+      setenv("XDG_DATA_HOME", xdg.UTF8String, 1);
+      Round(true, true);  // first sighting: the conflict copy blocks
+      Check([@"cloud-matched" isEqualToString:[NSString stringWithContentsOfFile:matched encoding:NSUTF8StringEncoding error:nil]],
+            "the first round waits on the unmatched copy");
+      Round(true, true);
+      Check([@"local-newer" isEqualToString:[NSString stringWithContentsOfFile:matched encoding:NSUTF8StringEncoding error:nil]],
+            "the unmatched conflict copy no longer blocks the upload");
+      BOOL quarantined = NO;
+      NSString* backupsDir = [cloudRoot stringByAppendingPathComponent:@"Backups"];
+      for (NSString* rel in [NSFileManager.defaultManager enumeratorAtPath:backupsDir]) {
+        NSString* body = [NSString stringWithContentsOfFile:[backupsDir stringByAppendingPathComponent:rel]
+                                                   encoding:NSUTF8StringEncoding error:nil];
+        if ([body isEqualToString:@"cloud-partial"]) quarantined = YES;
+      }
+      Check(quarantined, "the conflict copy was quarantined");
+    }
+
     NSArray<NSString*>* kept = FilesBelow([cloud stringByAppendingPathComponent:@"Backups"]);
     Check(kept.count == 2 && [kept containsObject:@"first"] && [kept containsObject:@"second"],
           "two replacements of one save leave two backups, the first not removed");

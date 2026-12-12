@@ -68,6 +68,7 @@ NSString* CloudDir() {
   static NSString* dir = nil;
   static std::chrono::steady_clock::time_point last{};
   std::lock_guard<std::mutex> lock(mu);
+  if (const char* t = std::getenv("GTAIV_ICLOUD_DIR"); t && *t) return @(t);  // tests: authoritative
   if (dir) return dir;
   const auto now = std::chrono::steady_clock::now();
   if (last != std::chrono::steady_clock::time_point{} && now - last < std::chrono::seconds(5)) return nil;
@@ -143,10 +144,10 @@ bool Settled(NSString* path) {
   NSDate* since = NSDate.date;
   for (int i = 0;; ++i) {
     NSDate* t = MTime(path);
-    if (!t) return true;
+    if (!t) return false;  // gone (or unreadable) mid-wait: not settled
     if (![t isEqualToDate:last]) {
       last = t;
-      since = NSDate.date;
+      since = t.timeIntervalSinceNow > 0 ? NSDate.date : t;  // an old file's age counts from the first look
     }
     const double need = t.timeIntervalSinceNow > 0 ? 0.3 : 2.0;
     if ([NSDate.date timeIntervalSinceDate:since] >= need) return true;
@@ -202,15 +203,22 @@ bool Replace(NSString* from, NSString* to) {
 
 std::mutex g_mu;
 
-// Cloud copies whose content has not matched their sidecar, by rel: first
-// seen unmatched. Past the grace period the copy is quarantined to
-// Backups and stops blocking uploads (below).
-std::map<std::string, std::chrono::steady_clock::time_point> g_unmatched;
+// Cloud copies whose content has not matched their sidecar, by rel: the
+// copy (its path and claimed time) and when that copy was first seen
+// unmatched. Past the grace period the copy is quarantined to Backups
+// and stops blocking uploads (below).
+struct Unmatched {
+  std::chrono::steady_clock::time_point seen;
+  std::string candidate;
+  double claimed = 0;
+};
+std::map<std::string, Unmatched> g_unmatched;
 
 std::chrono::seconds UnmatchedGrace() {
   if (const char* e = std::getenv("GTAIV_CLOUD_UNMATCHED_GRACE_SEC"); e && *e) {
-    const long n = std::strtol(e, nullptr, 10);
-    if (n >= 0) return std::chrono::seconds(n);
+    char* end = nullptr;
+    const long n = std::strtol(e, &end, 10);
+    if (end && *end == '\0' && n >= 0) return std::chrono::seconds(n);
   }
   return std::chrono::seconds(120);
 }
@@ -282,17 +290,27 @@ void Round(bool down, bool up) {
       // The newest complete cloud copy.
       NSString* cp = nil;
       NSDictionary* meta = nil;
-      // The newest time any of its sidecars gives, matched or not.
+      // The newest time any of its sidecars gives, matched or not; and
+      // separately the newest unmatched copy (a matched older copy must
+      // not shield a newer unmatched conflict copy from quarantine).
       double claimed = 0;
+      NSString* unmatchedCopy = nil;
+      double unmatchedClaimed = 0;
       for (NSString* candidate in copies[rel]) {
         NSDictionary* m = CloudMeta(candidate);
         if (m && (!meta || [m[@"time"] doubleValue] > [meta[@"time"] doubleValue])) {
           meta = m;
           cp = candidate;
+        } else if (!m) {
+          const double st = SidecarTime(candidate);
+          if (st > unmatchedClaimed) {
+            unmatchedClaimed = st;
+            unmatchedCopy = candidate;
+          }
         }
         claimed = std::max(claimed, SidecarTime(candidate));
       }
-      const double lt = haveLocal ? floor(MTime(lp).timeIntervalSince1970) : 0;
+      double lt = haveLocal ? floor(MTime(lp).timeIntervalSince1970) : 0;
       const double ct = meta ? [meta[@"time"] doubleValue] : 0;
       // A newer copy still on its way (its sidecar ahead of it, or either
       // not downloaded yet) is not sent over: it is left for the next round.
@@ -300,25 +318,33 @@ void Round(bool down, bool up) {
       // A copy whose sidecar never matches its content (corrupt, or
       // abandoned mid-write by a device that never finished) blocks
       // uploads forever: past the grace period it is quarantined to
-      // Backups and ours goes up.
-      if (!meta && claimed > lt + 1) {
+      // Backups and ours goes up. The grace clock belongs to that copy
+      // (path and claim): a different copy arriving gets its own.
+      const double blockingClaim = std::max(ct, lt);
+      if (up && haveLocal && unmatchedCopy && unmatchedClaimed > blockingClaim + 1 &&
+          ![arriving containsObject:rel]) {
         const auto now = std::chrono::steady_clock::now();
         auto it = g_unmatched.find(rel.UTF8String);
-        if (it == g_unmatched.end()) {
-          g_unmatched.emplace(rel.UTF8String, now);
-        } else if (now - it->second >= UnmatchedGrace()) {
-          if (Backup(cloud, copies[rel].firstObject, rel, @"unmatched in iCloud")) {
+        if (it == g_unmatched.end() || it->second.candidate != unmatchedCopy.UTF8String ||
+            it->second.claimed != unmatchedClaimed) {
+          g_unmatched[rel.UTF8String] = {now, unmatchedCopy.UTF8String, unmatchedClaimed};
+        } else if (now - it->second.seen >= UnmatchedGrace()) {
+          if (Backup(cloud, unmatchedCopy, rel, @"unmatched in iCloud")) {
             Say([NSString stringWithFormat:@"%@: a cloud copy never matched its sidecar; kept in Backups, "
                                             @"uploading ours",
                                          rel]);
             g_unmatched.erase(it);
-            waiting = [arriving containsObject:rel];
+            double rest = 0;
+            for (NSString* candidate in copies[rel])
+              if (candidate != unmatchedCopy) rest = std::max(rest, SidecarTime(candidate));
+            waiting = [arriving containsObject:rel] || rest > lt + 1;
           } else {
             Say([NSString stringWithFormat:@"%@: could not back up the unmatched cloud copy, still waiting", rel]);
           }
         }
       }
-      if (meta) g_unmatched.erase(rel.UTF8String);
+      if (!unmatchedCopy || unmatchedClaimed <= blockingClaim + 1 || [arriving containsObject:rel])
+        g_unmatched.erase(rel.UTF8String);
       if (down && meta && ct > lt + 1) {
         // No backup, no replacement: the local save would be the only copy.
         if (haveLocal && !Backup(cloud, lp, rel, @"replaced here")) {
@@ -331,6 +357,8 @@ void Round(bool down, bool up) {
           Say([NSString stringWithFormat:@"%@ from iCloud (%@)", rel, meta[@"device"]]);
         }
       } else if (up && haveLocal && !waiting && lt > ct + 1 && Settled(lp)) {  // Settled last: only an upload needs it
+        lt = floor(MTime(lp).timeIntervalSince1970);  // settled may have waited on a fresh save
+        if (lt <= ct + 1) continue;
         bool backed = true;
         if (meta) backed = Backup(cloud, cp, rel, @"replaced in iCloud");
         else if ([fm fileExistsAtPath:canonicalCopy])
@@ -357,7 +385,6 @@ void Round(bool down, bool up) {
 }
 
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_haveDir{false};  // the container's lookup has found it
 
 }  // namespace
 
@@ -394,17 +421,16 @@ extern "C" void GtaivCloudSavesStart() {
   dispatch_semaphore_t got = dispatch_semaphore_create(0);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     dir = CloudDir();
-    if (dir) g_haveDir = true;
     dispatch_semaphore_signal(got);
   });
   // Still looking after 10 s: the game starts with its own saves, and they
   // go up once the container is found.
   const bool late = dispatch_semaphore_wait(got, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0;
+  // A fast nil is not the end: the rounds below keep calling CloudDir
+  // (throttled there), so a container that appears later still syncs.
   if (!late && !dir) {
-    Say(@"no iCloud container (iCloud Drive off, or the app without its iCloud entitlement)");
-    return;
-  }
-  if (late) {
+    Say(@"no iCloud container yet (iCloud Drive off, or not signed in): retrying in the background");
+  } else if (late) {
     Say(@"the iCloud container is slow to answer: saves go up once it does");
   } else {
     FetchAll(10);
@@ -414,7 +440,7 @@ extern "C" void GtaivCloudSavesStart() {
   // The iPad app sent to the background may not come back: saves up then.
   [NSNotificationCenter.defaultCenter addObserverForName:@"UIApplicationDidEnterBackgroundNotification" object:nil
                                                    queue:nil usingBlock:^(NSNotification*) {
-                                                     if (g_haveDir) Round(false, true);
+                                                     Round(false, true);  // nil CloudDir returns at once
                                                    }];
 #endif
   // While the game runs: new saves up every 20 s.
@@ -422,12 +448,12 @@ extern "C" void GtaivCloudSavesStart() {
     std::thread([] {
       for (;;) {
         std::this_thread::sleep_for(std::chrono::seconds(20));
-        if (g_haveDir) Round(false, true);
+        Round(false, true);  // nil CloudDir returns at once (throttled retry inside)
       }
     }).detach();
 }
 
 // When the game quits (or the iPad app goes to the background).
 extern "C" void GtaivCloudSavesFlush() {
-  if (On() && g_haveDir) Round(false, true);
+  if (On()) Round(false, true);
 }

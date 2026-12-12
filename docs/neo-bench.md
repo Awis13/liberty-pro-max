@@ -103,7 +103,9 @@ and display information.
   serial. Compare p timestamps with intervals and check missing partners,
   duplicates, drops and pass IDs. Missing trailing completions outside
   the window are counted separately. Unknown event types are skipped.
-* Frame fps is 1000 divided by mean Present interval in ms. For each low
+* Frame fps counts Present timestamps in the half-open measurement window
+  divided by its duration. Check continuity including both boundaries.
+  Intervals count toward the low where they end. For each low
   use the reciprocal of the mean of the slowest floor(N × fraction)
   intervals, with at least five tail observations (500 or 5000 intervals).
   A short run usually gives null for 0.1% low. Slot wait and render-thread

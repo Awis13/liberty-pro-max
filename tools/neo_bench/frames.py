@@ -99,11 +99,20 @@ class Frames:
         return [r for r in self.rows.values()
                 if 'p' in r and start <= r['p'][0] < start + duration]
 
+    def coverage(self, start, duration):
+        # A long interval can straddle a boundary. Check the two bracketing
+        # records and timing continuity, not the sum of whole intervals.
+        ordered = sorted(r['p'] for r in self.rows.values() if 'p' in r)
+        covered = bool(ordered and ordered[0][0] < start and ordered[-1][0] >= start + duration)
+        gaps = sum(abs((b[0] - a[0]) * 1000 - b[1]) > 1
+                   for a, b in zip(ordered, ordered[1:]) if b[0] >= start and a[0] < start + duration)
+        return covered, gaps
+
     def gpu_window(self, start, duration=30):
         rows = self.window(start, duration)
         if not rows or any('g' not in r for r in rows):
             raise ValueError('no complete GPU window')
-        if sum(r['p'][1] for r in rows) < (duration - .25) * 1000:
+        if not self.coverage(start, duration)[0]:
             raise ValueError('incomplete stabilization window')
         return median(r['g'][0] for r in rows)
 
@@ -134,15 +143,12 @@ class Frames:
         blocks = []
         for offset in range(0, duration - 4, 5):
             part = self.window(start + offset, 5)
-            dts = [r['p'][1] for r in part if r['p'][1] > 0]
-            if dts:
-                blocks.append(1000 / mean(dts))
+            blocks.append(len(part) / 5)
         # A jump in serial alone is legal (intermediate readback). Check
         # elapsed p time against its interval instead to spot whole lost rows.
-        ordered = sorted(r['p'] for r in rows)
-        gaps = sum(abs((b[0] - a[0]) * 1000 - b[1]) > 1 for a, b in zip(ordered, ordered[1:]))
-        return dict(start_s=start, duration_s=duration, frames=len(intervals),
-                    interval_sum_s=sum(intervals) / 1000, fps=1000 / mean(intervals),
+        covered_window, gaps = self.coverage(start, duration)
+        return dict(start_s=start, duration_s=duration, frames=len(rows), covered_window=covered_window,
+                    interval_sum_s=sum(intervals) / 1000, fps=len(rows) / duration,
                     low_1=low(intervals, .01), low_01=low(intervals, .001),
                     blocks_fps=blocks, block_ci95_fps=bootstrap(blocks),
                     gpu_median_ms=median(gpu) if gpu else None, gpu_mean_ms=mean(gpu) if gpu else None,

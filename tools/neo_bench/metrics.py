@@ -148,6 +148,8 @@ def analyze(folder, meta, env):
     require(all(p.parent == private for p in libraries)
             and {'librecomp_runtime.dylib', 'librecomp_gfx.dylib'} <= set(meta['loaded_libraries']),
             'dyld did not confirm private libraries')
+    meta['validation_enabled'] = 'Metal API Validation Enabled' in startup + log
+    require(meta['mode'] != 'validate' or meta['validation_enabled'], 'no Metal validation acknowledgement')
     meta['metal_errors'] = sorted(set(line for line in (startup + log).splitlines() if ERROR.search(line)))
     meta['system'] = system_metrics(folder, meta)
     common = meta['common_reports']
@@ -162,7 +164,7 @@ def analyze(folder, meta, env):
         require(not any(stats['missing'].values()) and not stats['unknown_ids']
                 and not (stats['dropped_lines'] or stats['malformed'] or stats['duplicates']
                          or stats['nonzero_display_records'] or stats['present_gaps'])
-                and abs(stats['interval_sum_s'] - meta['duration_s']) <= .25, 'incomplete frame log')
+                and stats['covered_window'], 'incomplete frame log')
     else:
         meta['frames'] = None
         meta['common_ci95'] = bootstrap([r[0] for r in common])

@@ -34,7 +34,7 @@ unrecognized text
         self.assertEqual(info['gpu_median_ms'], 20)
         self.assertEqual(info['slot_mean_ms'], 2)
         self.assertEqual(info['cpu_record_mean_ms'], 3)
-        self.assertEqual(info['fps'], 25)
+        self.assertEqual(info['fps'], 1)
         self.assertEqual(info['passes']['light pass'], {'raw_ms': 6, 'normalized_ms': 12})
         self.assertEqual(data.report(1, 1)['present_gaps'], 0)
         self.assertNotIn('w', info['missing'])
@@ -67,7 +67,7 @@ unrecognized text
         self.assertEqual(r['pass_frames'], 2)
         self.assertEqual(r['passes']['extra']['normalized_ms'], 2)
         self.assertEqual(r['passes']['layer']['normalized_ms'], 7)
-        self.assertEqual(r['fps'], 50)
+        self.assertEqual(r['fps'], 3)
 
     def test_low_minimum(self):
         for fraction, count in ((.01, 500), (.001, 5000)):
@@ -75,13 +75,21 @@ unrecognized text
             self.assertEqual(low([10] * (count - 5) + [50] * 5, fraction), 20)
 
     def test_blocks_and_bootstrap(self):
-        r = Frames([f'p {i} {i} {20 if i < 5 else 40} 1 1 1' for i in range(10)]).report(0, 10)
+        times = [i / 50 for i in range(250)] + [5 + i / 25 for i in range(125)]
+        r = Frames([f'p {i} {t} {20 if t < 5 else 40} 1 1 1' for i, t in enumerate(times)]).report(0, 10)
         self.assertEqual(r['blocks_fps'], [50, 25])
         self.assertEqual(r['block_ci95_fps'], [25, 50])
         self.assertEqual(bootstrap([40, 35, 29], [42, 37, 31]), [2, 2])
         self.assertIsNone(bootstrap([1]))
         with self.assertRaises(ValueError):
             bootstrap([1, 2], [1])
+
+    def test_straddling_hitch_is_not_a_lost_frame(self):
+        f = Frames(['p 1 .5 20 1 1 1', 'p 2 1.1 600 1 1 1',
+                    'p 3 1.9 800 1 1 1', 'p 4 2.1 200 1 1 1'])
+        self.assertEqual(f.coverage(1, 1), (True, 0))
+        self.assertEqual(f.report(1, 1)['fps'], 2)
+        self.assertFalse(f.coverage(1, 2)[0])
 
     def test_stability(self):
         self.assertFalse(stable([10, 10], 3))

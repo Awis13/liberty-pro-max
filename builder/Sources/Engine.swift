@@ -328,6 +328,7 @@ final class Engine: ObservableObject {
       let exe = staged.appendingPathComponent("Contents/MacOS/gtaiv")
       try? fm.removeItem(at: exe)
       try fm.copyItem(at: work.appendingPathComponent("gtaiv"), to: exe)
+      try input.installRuntimeImage(executable, in: staged)
       if let fusionData {
         let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)

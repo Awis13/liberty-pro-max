@@ -14,6 +14,14 @@ struct GameInput: Sendable {
   static let missingExtractorMessage =
     "This copy of the Builder is missing its bundled 7-Zip. Download a fresh copy of the Builder."
 
+  // RunProcess needs the same PE image as the translators after staging is deleted.
+  func installRuntimeImage(_ executable: URL, in app: URL) throws {
+    guard needsPatch else { return }
+    let directory = app.appendingPathComponent("Contents/Resources/Patch8", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: executable, to: directory.appendingPathComponent(Self.executableName))
+  }
+
   static var extractor: String? {
     guard let path = Bundle.main.resourceURL?.appendingPathComponent("7zz").path,
           FileManager.default.isExecutableFile(atPath: path) else { return nil }

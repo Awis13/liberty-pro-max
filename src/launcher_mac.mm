@@ -977,6 +977,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 
 @end
 
+std::string MacGameImage(const std::string& gameDir) {
+  @autoreleasepool {
+    NSString* image = [NSBundle.mainBundle pathForResource:@"GTAIV" ofType:@"exe" inDirectory:@"Patch8"];
+    if (image) return image.fileSystemRepresentation;
+    return gameDir + "/GTAIV.exe";
+  }
+}
+
 // main.cpp: before anything else. Returns if there is no launcher to show
 // (not run from the app bundle, or --no-launcher); otherwise starts the
 // game in a new process image or exits.

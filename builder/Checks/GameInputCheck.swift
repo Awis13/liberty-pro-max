@@ -51,12 +51,23 @@ struct GameInputCheck {
     try require(Data(contentsOf: executable) == completeEdition,
                 "The Complete Edition executable stays intact")
 
+    let app = root.appendingPathComponent("Game.app")
+    let image = app.appendingPathComponent("Contents/Resources/Patch8/GTAIV.exe")
+    try input.installRuntimeImage(extracted, in: app)
+    try fm.removeItem(at: extracted)
+    try require(FileDigest.sha256(image, size: Kit.exeSize) == Kit.exeSHA256,
+                "The app retains the verified runtime image after cleanup")
+    try require(Data(contentsOf: executable) == completeEdition, "Packaging preserves the game folder")
+
     try fm.removeItem(at: executable)
-    try fm.copyItem(at: extracted, to: executable)
+    try fm.copyItem(at: image, to: executable)
     let stock = try GameInput.inspect(executable)
     try require(!stock.needsPatch, "Stock 1.0.8.0 needs no installer")
     let original = try await stock.executable(patch: nil, staging: staged)
     try require(original.path == executable.path, "The stock path is used")
+    let stockApp = root.appendingPathComponent("Stock.app")
+    try stock.installRuntimeImage(original, in: stockApp)
+    try require(!fm.fileExists(atPath: stockApp.path), "Stock installs need no bundled image")
     try await rejectChangedInstaller(patch, input: input, root: root)
     print("PASS: Complete Edition, verified Patch 8, and stock 1.0.8.0")
   }

@@ -131,20 +131,36 @@ for k in range(len(ins) - 1):  # fall-through to code that is not next in line
 
 ret_of = {}
 float_of = {}
+float_probe_failed = set()  # callees whose probe could not run: not known to return no float
+_fn_max = None
+
+
+def fn_max(t):
+    global _fn_max
+    if _fn_max is None:
+        _fn_max = {}
+        for l in open(os.path.join(SYMBOLS, 'functions.tsv')):
+            p = l.rstrip('\n').split('\t')
+            if len(p) > 2 and re.match(r'^[0-9A-Fa-f]{8}$', p[0]):
+                _fn_max[int(p[0], 16)] = int(p[2], 16)
+    return _fn_max.get(t)
 
 
 def callee_float(t):
     """Whether the callee returns a float on the x87 stack (one value left at its ret)."""
     if t not in float_of:
         float_of[t] = False
-        mx = None
-        for l in open(os.path.join(SYMBOLS, 'functions.tsv')):
-            if l.startswith(f'{t:08X}\t'):
-                mx = int(l.split('\t')[2], 16)
-                break
+        mx = fn_max(t)
         if mx is not None and '--ret-fd' not in sys.argv:
             r = subprocess.run([sys.executable, __file__, f'{t:X}', f'{mx + 1:X}', 'N', '--ret-fd'], capture_output=True, text=True)
-            float_of[t] = r.stdout.strip() == '1'
+            if r.returncode != 0:
+                # The probe itself failed (the callee may be outside the
+                # modelled subset): say so instead of reading it as "no
+                # float result" (TOOLS-05). The annotation is not consumed
+                # by the runtime today, so this stays a note, not a failure.
+                float_probe_failed.add(t)
+            else:
+                float_of[t] = r.stdout.strip() == '1'
     return float_of[t]
 
 
@@ -255,8 +271,26 @@ class Walk:
         for d in range(0, n):
             self.fw.add((key[0], key[1] + d))
 
-    def never_written(self, key):
-        return self.fw_all is not None and key not in self.fw_all
+    def never_written(self, key, n=1):
+        # some byte of the access was never stored in this function
+        return self.fw_all is not None and any((key[0], key[1] + d) not in self.fw_all for d in range(n))
+
+    def frame_load(self, key, ty, n):
+        # A frame slot read as ty (n bytes): bytes stored anywhere in this
+        # function come from Fr, the rest from the guest stack the entry had.
+        # A narrower store must not turn the rest of a wider load into
+        # uninitialised Fr bytes (TOOLS-01): merge per byte when partial.
+        if self.fw_all is None or all((key[0], key[1] + d) in self.fw_all for d in range(n)):
+            return f'FrRd<{ty}>(Fr, {self.fidx(key)})'
+        if all((key[0], key[1] + d) not in self.fw_all for d in range(n)):
+            return f'Rd<{ty}>({self.fguest(key)})'
+        parts = []
+        for d in range(n):
+            src = (f'FrRd<uint8_t>(Fr, {self.fidx(key) + d})'
+                   if (key[0], key[1] + d) in self.fw_all
+                   else f'Rd<uint8_t>({self.fguest(key)} + {d}u)')
+            parts.append(src if d == 0 else f'({src} << {8 * d})')
+        return f"uint32_t({' | '.join(parts)})"
 
     def load(self, a, op, sz=4):
         if op in R32:
@@ -273,9 +307,7 @@ class Walk:
         if msz not in TY:
             fail(a, f'{msz}-byte integer access')
         if k == 'frame':
-            if self.never_written(e):
-                return f'uint32_t(Rd<{TY[msz]}>({self.fguest(e)}))'  # never written here: what the stack holds
-            return f'uint32_t(FrRd<{TY[msz]}>(Fr, {self.fidx(e)}))'
+            return f'uint32_t({self.frame_load(e, TY[msz], msz)})'
         return f'uint32_t(Rd<{TY[msz]}>({e}))'
 
     def store(self, a, op, val):
@@ -323,9 +355,14 @@ class Walk:
     def frd(self, k, e, t):
         if k != 'frame':
             return f'Rd<{t}>({e})'
-        if self.never_written(e):
-            return f'Rd<{t}>({self.fguest(e)})'  # never written here: what the stack holds
-        return f'FrRd<{t}>(Fr, {self.fidx(e)})'
+        if t == 'V':
+            return 'V{' + ', '.join(self.frame_load((e[0], e[1] + 4 * d), 'uint32_t', 4) for d in range(4)) + '}'
+        if t == 'double':
+            lo = self.frame_load(e, 'uint32_t', 4)
+            hi = self.frame_load((e[0], e[1] + 4), 'uint32_t', 4)
+            return (f'[&]{{ const uint64_t b = uint64_t({lo}) | (uint64_t({hi}) << 32); '
+                    f'double d; __builtin_memcpy(&d, &b, 8); return d; }}()')
+        return self.frame_load(e, t, 4)
 
     def dload(self, a, op):
         x = xmm(op)
@@ -477,6 +514,12 @@ class Walk:
         elif mn in ('mov', 'movzx', 'movsx'):
             if local and 'esp' in o:
                 fail(a, 'esp moved in local mode')
+            # An ebp frame pointer copied to (or overwritten from) a register
+            # would make one slot live in Fr and in the guest stack at once:
+            # [reg] reads guest memory, [ebp] reads Fr. Not modelled (TOOLS-02).
+            if local and mn == 'mov' and o[0] != o[1] and (o[1] in ('ebp', 'bp') or o[0] in ('ebp', 'bp')) \
+                    and (self.ebp_sd is not None or self.ftag != 'E'):
+                fail(a, 'ebp copied to or from a register in local mode')
             if not local and o[0] == 'esp':
                 self.base, self.sd = ('mov', a), 0
             if not local and o == ['ebp', 'esp']:
@@ -606,7 +649,8 @@ class Walk:
             half = 0 if mn in ('movlps', 'movq') else 2
             if x is not None and xmm(o[1]) is None:
                 k, e, sz = self.mem(a, o[1].replace('qword ptr', 'dword ptr'))
-                ld = (lambda d: f'FrRd<uint32_t>(Fr, {self.fidx(e) + d})') if k == 'frame' else (lambda d: f'Rd<uint32_t>({e} + {d}u)')
+                def ld(d, k=k, e=e):
+                    return self.frame_load((e[0], e[1] + d), 'uint32_t', 4) if k == 'frame' else f'Rd<uint32_t>({e} + {d}u)'
                 if mn == 'movq':
                     E(f'  X{x} = V{{{{{ld(0)}, {ld(4)}, 0, 0}}}};')
                 else:
@@ -698,7 +742,8 @@ class Walk:
                 E(f'  {{ const V s = X{xmm(o[1])}; SetD(X{x}, 0, double(F(s.l[0]))); SetD(X{x}, 1, double(F(s.l[1]))); }}')
             else:
                 k, e, sz = self.mem(a, o[1].replace('qword ptr', 'dword ptr'))
-                ld = (lambda d: f'FrRd<uint32_t>(Fr, {self.fidx(e) + d})') if k == 'frame' else (lambda d: f'Rd<uint32_t>({e} + {d}u)')
+                def ld(d, k=k, e=e):
+                    return self.frame_load((e[0], e[1] + d), 'uint32_t', 4) if k == 'frame' else f'Rd<uint32_t>({e} + {d}u)'
                 E(f'  {{ const uint32_t a0 = {ld(0)}, a1 = {ld(4)}; SetD(X{x}, 0, double(F(a0))); SetD(X{x}, 1, double(F(a1))); }}')
         elif mn == 'cvtpd2ps':
             E(f'  {{ const V s = {self.xload(a, o[1], True)}; X{x} = V{{{{U(float(GetD(s, 0))), U(float(GetD(s, 1))), 0, 0}}}}; }}')
@@ -854,7 +899,9 @@ class Walk:
             self.saved_cw = o[0]
         elif mn == 'fldcw':
             E(f'  ::recomp::x87::SetControlWord(c.fpu, uint16_t({self.load(a, o[0])}));')
-            self.cw_changed = True
+            # Loading back the word fnstcw saved restores the entry's word:
+            # no longer changed (TOOLS-08).
+            self.cw_changed = not (self.saved_cw is not None and o[0] == self.saved_cw)
         elif mn == 'fnstsw':
             if o != ['ax'] or not self.flags or self.flags[0] != 'fcom':
                 fail(a, 'fnstsw other than ax after a compare')
@@ -880,10 +927,12 @@ class Walk:
                     tag = f'A{a:X}'
                     E(f'  [[maybe_unused]] const uint32_t fb{tag} = uint32_t(fbE + {self.sd & 0xFFFFFFFF:#x}u) & {imm(o[1])};')
                     self.ftag, self.sd = tag, 0
+                    self.flags = None  # esp arithmetic sets flags: the old model is stale (TOOLS-04)
                     return
                 self.base, self.sd = f'aligned@{a:X}', 0
             else:
                 self.sd += (1 if mn == 'add' else -1) * int(o[1], 0)
+            self.flags = None  # esp arithmetic sets flags: the old model is stale (TOOLS-04)
             if not local:
                 E(f'  esp = uint32_t(esp {dict(add="+", sub="-", **{"and": "&"})[mn]} {imm(o[1])});')
             return
@@ -1054,6 +1103,8 @@ if local and w.fr:
 print(f'// {name}: GTAIV.exe {start:08X}-{end - 1:08X} by tools/x86n.py, {"frame local" if local else "frame on the guest stack"}'
       + ('; x87 as floats: run only under PC=24, RC=nearest.' if w.x87 else '.'))
 print(f'[[maybe_unused]] constexpr bool {name}_x87 = {"true" if w.x87 else "false"};')
+if float_probe_failed:
+    print(f'// x87 float probe failed for: {",".join(f"{t:08X}" for t in sorted(float_probe_failed))} (counted as no float result)')
 print(f'// x87-result callees: {",".join(f"{t:08X}" for t in sorted(w.x87ret))}')
 print(f'[[maybe_unused]] static const uint32_t {name}_x87ret[] = {{{"".join(f"{t:#x}u, " for t in sorted(w.x87ret))}0}};')
 for t in sorted(w.decl):

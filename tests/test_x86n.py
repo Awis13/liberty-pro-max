@@ -4,7 +4,11 @@ x86n.py runs at import and disassembles GTAIV_EXE with llvm-objdump, so
 it cannot be imported here. Instead a fake objdump (OBJDUMP env) prints a
 canned listing and the lifter runs as a subprocess on it: no game files
 needed. The cases pin the flag modelling around lahf (TOOLS-07) and adc
-after a narrow add (TOOLS-03).
+after a narrow add (TOOLS-03), partial-width frame loads and the SSE
+memory paths that bypassed the guest fallback (TOOLS-01), ebp copying in
+local mode (TOOLS-02), esp arithmetic clearing flags (TOOLS-04), a failed
+callee-float probe (TOOLS-05), restoring a saved control word (TOOLS-08)
+and the jae bound in complete_jumptables.py (TOOLS-14).
 """
 import os
 import stat
@@ -177,6 +181,204 @@ class AdcCarryTest(unittest.TestCase):
         r = run_lift(MERGE_MIXED_WIDTH)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("adc after unknown carry", r.stderr)
+
+
+PARTIAL_BYTE_STORE_LOAD = """\
+  401000: mov byte ptr [esp - 8], 0x1
+  401007: mov eax, dword ptr [esp - 8]
+  40100e: ret
+"""
+
+UNWRITTEN_DWORD_LOAD = """\
+  401000: mov eax, dword ptr [esp - 8]
+  401007: ret
+"""
+
+FULL_DWORD_STORE_LOAD = """\
+  401000: mov dword ptr [esp - 8], ecx
+  401007: mov eax, dword ptr [esp - 8]
+  40100e: ret
+"""
+
+MOVLPS_UNWRITTEN = """\
+  401000: movlps xmm0, qword ptr [esp - 8]
+  401008: ret
+"""
+
+MOVLPS_PARTIAL = """\
+  401000: mov byte ptr [esp - 8], 0x1
+  401007: movlps xmm0, qword ptr [esp - 8]
+  40100f: ret
+"""
+
+CVTPS2PD_UNWRITTEN = """\
+  401000: cvtps2pd xmm0, qword ptr [esp - 8]
+  401008: ret
+"""
+
+MOV_REG_EBP_ALIAS = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: mov eax, ebp
+  401006: ret
+"""
+
+MOV_EBP_FROM_REG = """\
+  401000: push ebp
+  401001: mov ebp, esp
+  401004: mov ebp, eax
+  401006: ret
+"""
+
+MOV_EBP_ENTRY_OK = """\
+  401000: mov eax, ebp
+  401003: mov eax, dword ptr [eax + 8]
+  40100a: ret
+"""
+
+ESP_FLAGS_ADC = """\
+  401000: cmp eax, ecx
+  401002: add esp, 0x10
+  401008: sub esp, 0x10
+  40100e: adc eax, ebx
+  401010: ret
+"""
+
+ESP_FLAGS_JCC = """\
+  401000: cmp eax, ecx
+  401002: add esp, 0x10
+  401008: sub esp, 0x10
+  40100e: je 0x401013
+  401011: nop
+  401013: ret
+"""
+
+CW_RESTORE = """\
+  401000: fnstcw word ptr [esp - 8]
+  401007: fldcw word ptr [esp - 12]
+  40100e: fld dword ptr [0x500000]
+  401015: fadd dword ptr [0x500004]
+  40101c: fldcw word ptr [esp - 8]
+  401023: fadd dword ptr [0x500008]
+  40102a: ret
+"""
+
+CALLEE_PROBE_FAILED = """\
+  401000: call 0x401020
+  401005: ret
+"""
+
+
+class FrameLoadTest(unittest.TestCase):
+    def test_partial_store_merges_guest_bytes(self):
+        # TOOLS-01: the byte store covers byte 0 only; bytes 1-3 must come
+        # from the guest stack, not uninitialised Fr bytes.
+        out = lift(PARTIAL_BYTE_STORE_LOAD)
+        self.assertIn("FrRd<uint8_t>(Fr,", out)
+        self.assertIn("Rd<uint8_t>(uint32_t(fbE + 0xfffffff8u) + 1u)", out)
+        self.assertNotIn("FrRd<uint32_t>", out)
+
+    def test_unwritten_load_reads_guest_stack(self):
+        out = lift(UNWRITTEN_DWORD_LOAD)
+        self.assertIn("Rd<uint32_t>(uint32_t(fbE + 0xfffffff8u))", out)
+        self.assertNotIn("FrRd<uint32_t>", out)
+
+    def test_full_store_loads_from_frame(self):
+        out = lift(FULL_DWORD_STORE_LOAD)
+        self.assertIn("FrRd<uint32_t>(Fr,", out)
+        self.assertNotIn("Rd<uint8_t>", out)
+
+    def test_movlps_unwritten_reads_guest(self):
+        # TOOLS-01: this path bypassed the fallback entirely.
+        out = lift(MOVLPS_UNWRITTEN)
+        self.assertIn("Rd<uint32_t>(uint32_t(fbE + 0xfffffff8u))", out)
+        self.assertNotIn("FrRd<uint32_t>", out)
+
+    def test_movlps_partial_merges(self):
+        out = lift(MOVLPS_PARTIAL)
+        self.assertIn("FrRd<uint8_t>(Fr,", out)
+        self.assertIn("X0.l[1] = Rd<uint32_t>(uint32_t(fbE +", out)
+        self.assertNotIn("FrRd<uint32_t>", out)
+
+    def test_cvtps2pd_unwritten_reads_guest(self):
+        out = lift(CVTPS2PD_UNWRITTEN)
+        self.assertIn("Rd<uint32_t>(uint32_t(fbE + 0xfffffff8u))", out)
+        self.assertNotIn("FrRd", out)
+
+
+class EbpAliasTest(unittest.TestCase):
+    def test_mov_reg_ebp_refused_in_local_frame(self):
+        # TOOLS-02: [eax] would read the guest stack while [ebp] reads Fr.
+        r = run_lift(MOV_REG_EBP_ALIAS)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ebp copied", r.stderr)
+
+    def test_mov_ebp_from_reg_refused_in_local_frame(self):
+        r = run_lift(MOV_EBP_FROM_REG)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ebp copied", r.stderr)
+
+    def test_mov_from_entry_ebp_allowed(self):
+        # No ebp frame of this function's own: ebp is the caller's, and an
+        # [eax] through the copy is a plain guest access.
+        out = lift(MOV_EBP_ENTRY_OK)
+        self.assertIn("eax = ebp;", out)
+        self.assertIn("eax + 0x8u", out)
+
+
+class EspFlagsTest(unittest.TestCase):
+    def test_adc_after_esp_arithmetic_refused(self):
+        # TOOLS-04: add esp overwrites the flags; the cmp carry is stale.
+        r = run_lift(ESP_FLAGS_ADC)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("adc after unknown carry", r.stderr)
+
+    def test_jcc_after_esp_arithmetic_refused(self):
+        r = run_lift(ESP_FLAGS_JCC)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("without known flags", r.stderr)
+
+
+class CwRestoreTest(unittest.TestCase):
+    def test_restoring_saved_word_clears_changed(self):
+        # TOOLS-08: only the fldcw of another word leaves the control word
+        # changed; reloading the saved word must not emit CheckCw again.
+        out = lift(CW_RESTORE)
+        self.assertEqual(out.count("CheckCw"), 1)
+
+
+class CalleeProbeTest(unittest.TestCase):
+    def test_failed_probe_is_noted_not_silent(self):
+        # 0x401020 is in symbols/gtaiv/functions.tsv, but the fake listing
+        # cannot lift it, so the --ret-fd probe fails. The caller still
+        # lifts (the annotation has no consumer today) but says so.
+        out = lift(CALLEE_PROBE_FAILED)
+        self.assertIn("probe failed", out)
+        self.assertIn("00401020", out)
+
+
+class JumpTableBoundTest(unittest.TestCase):
+    @staticmethod
+    def bound(prev, reg="eax"):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "complete_jumptables", ROOT / "tools" / "complete_jumptables.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.bound(prev, reg)
+
+    def test_ja_counts_one_more_than_jae(self):
+        # TOOLS-14: cmp reg, 9; ja -> entries 0..9; jae -> entries 0..8.
+        self.assertEqual(self.bound(["cmpl $0x9, %eax", "ja 0x401000"]), 10)
+        self.assertEqual(self.bound(["cmpl $0x9, %eax", "jae 0x401000"]), 9)
+
+    def test_pushed_bound_jae(self):
+        prev = ["pushl $0x9", "popl %ecx", "cmpl %ecx, %eax", "jae 0x401000"]
+        self.assertEqual(self.bound(prev), 9)
+
+    def test_other_conditions_have_no_bound(self):
+        self.assertIsNone(self.bound(["cmpl $0x9, %eax", "jb 0x401000"]))
+        self.assertIsNone(self.bound(["cmpl $0x9, %eax", "jmp 0x401000"]))
 
 
 if __name__ == "__main__":

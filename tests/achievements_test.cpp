@@ -417,6 +417,16 @@ int main() {
   ResetSessionForTests();
   EXPECT(CurrentUnlocked(0, 65).size() == cached - 1);  // reloaded from disk
   EXPECT(RecordUnlock(7));                              // and recorded again
+  // A blocked store is not cached: moving the bad file aside recovers on
+  // the next unlock, with no reset (as the log message promises).
+  {
+    std::ofstream bad(DefaultPath(), std::ios::trunc);
+    bad << "not a store\n";
+  }
+  ResetSessionForTests();
+  EXPECT(!RecordUnlock(8));
+  std::remove(DefaultPath().c_str());
+  EXPECT(RecordUnlock(7));
   // The load presents long before the city. A toast queued then stays
   // queued, and starts kAfterSceneMs after the first scene.
   EXPECT(!PresentToastAt(false, 1000).visible);
@@ -451,6 +461,7 @@ int main() {
   // lands in the file exactly once (run under ThreadSanitizer to prove
   // the locking; see the item's proof in the commit history).
   {
+    ResetSessionForTests();  // threads race the first load, not just the cache hits
     constexpr uint32_t kThreads = 4, kPerThread = 10;
     std::vector<std::thread> threads;
     for (uint32_t t = 0; t < kThreads; t++)

@@ -445,6 +445,7 @@ std::mutex g_store_mu;
 // fresh load there picks it up; ResetSessionForTests clears the cache.
 Store g_cache;
 bool g_cache_loaded = false;
+uint64_t g_generation = 0;  // bumped by ResetSessionForTests (see CachedStore)
 ToastQueue g_queue;
 struct PendingToast {
   Style style = Style::Classic;
@@ -981,47 +982,36 @@ std::string DefaultPath() {
 
 bool Enabled() { return OptionOn("GTAIV_ACHIEVEMENTS", false); }
 
-std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
-  Store store;
-  bool have = false;
+// The store as loaded/saved by this process (g_cache above): the cache
+// under g_mu on a hit, a disk Load without it on a miss, published unless
+// another caller (or a reset, by generation) beat us to it. A blocked
+// store is never cached: the next call re-reads, so moving the file aside
+// as the log says recovers without a restart.
+Store CachedStore() {
+  uint64_t gen;
   {
     std::lock_guard<std::mutex> lock(g_mu);
-    have = g_cache_loaded;
-    if (have) store = g_cache;
+    if (g_cache_loaded) return g_cache;
+    gen = g_generation;
   }
-  if (!have) {
-    // First use in this process: read the disk without g_mu, then publish
-    // unless an unlock already did (its cache is the newer one).
-    store = Store::Load(DefaultPath());
-    std::lock_guard<std::mutex> lock(g_mu);
-    if (g_cache_loaded) store = g_cache;
-    else {
-      g_cache = store;
-      g_cache_loaded = true;
-    }
-  }
-  return UnlockedSlice(store, start, count);
+  Store store = Store::Load(DefaultPath());
+  if (store.save_blocked) return store;
+  std::lock_guard<std::mutex> lock(g_mu);
+  if (g_cache_loaded) return g_cache;
+  if (gen != g_generation) return CachedStore();  // reset mid-load: start over
+  g_cache = store;
+  g_cache_loaded = true;
+  return store;
+}
+
+std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
+  return UnlockedSlice(CachedStore(), start, count);
 }
 
 bool RecordUnlock(uint32_t id) {
   if (!Enabled() || id == 0) return false;
   std::lock_guard<std::mutex> cycle(g_store_mu);
-  Store store;
-  bool have = false;
-  {
-    std::lock_guard<std::mutex> lock(g_mu);
-    have = g_cache_loaded;
-    if (have) store = g_cache;
-  }
-  if (!have) {
-    store = Store::Load(DefaultPath());
-    std::lock_guard<std::mutex> lock(g_mu);
-    if (g_cache_loaded) store = g_cache;
-    else {
-      g_cache = store;
-      g_cache_loaded = true;
-    }
-  }
+  Store store = CachedStore();
   if (store.save_blocked) {
     LogLine("achievement: unlock %u not recorded: the store at %s is blocked (see above)\n", id,
             store.path.c_str());
@@ -1158,6 +1148,7 @@ void ResetSessionForTests() {
   std::lock_guard<std::mutex> lock(g_mu);
   g_cache = Store{};
   g_cache_loaded = false;
+  g_generation++;
   g_queue.Clear();
   g_waiting.clear();
   g_test_armed = false;

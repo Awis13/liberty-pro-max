@@ -199,7 +199,10 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation):
     write_json(folder / 'launcher.json', options)
     # This is the entire allowlist: a clean helper's ApplyOptions output,
     # explicit infrastructure and the benchmark overrides. No caller env.
-    env = {**options, **base, **SAFE, 'GTAIV_LOG': str(folder / 'game.log'),
+    # On macOS freopen(GTAIV_LOG) can make stderr fully buffered. The
+    # lean run then sees no scene readbacks until exit. Buffer by line
+    # in both modes so the same report boundaries are visible live.
+    env = {**options, **base, **SAFE, 'STDBUF2': 'L', 'GTAIV_LOG': str(folder / 'game.log'),
            'GTAIV_BENCH': '-421.9,1494,18.9,90,13,1', 'GTAIV_FPS_REPORT': '5',
            'GTAIV_CONTINUE': '1', 'GTAIV_SKIP_INTRO': '1', 'DYLD_PRINT_LIBRARIES': '1'}
     args = ['--no-launcher', '--game-dir', str(GAME)]

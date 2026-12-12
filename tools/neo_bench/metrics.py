@@ -74,6 +74,7 @@ def system_metrics(folder, meta):
     samples = [s for s in all_samples if start <= s['unix_s'] < end]
     require(len(samples) >= meta['duration_s'] - 2, 'missing system samples')
     require(all(s['ac'] and not s['low_power'] for s in all_samples), 'power changed')
+    require(all(s['thermal'] != 'critical' for s in all_samples), 'critical thermal state')
     offset = meta['start']['unix_s'] - meta['start']['uptime_s']
     table = meta['machine']['gpu_mhz_by_state']
     counters = read_lines(folder / 'counters.jsonl')

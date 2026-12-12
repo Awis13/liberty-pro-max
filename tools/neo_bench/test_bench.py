@@ -131,12 +131,24 @@ gfx: MetalFX spatial scaler 1690x1056 -> 1920x1200"""
             folder = Path(name)
             env, args = prepare_env('helper', folder, folder / 'home', folder, 'b', True, False)
             self.assertTrue(SAFE.items() <= env.items())
+            self.assertEqual(env['STDBUF2'], 'L')
             self.assertNotIn('DYLD_INSERT_LIBRARIES', env)
             self.assertNotIn('GTAIV_TEST_INPUT', env)
             self.assertEqual(env['GTAIV_LOG'], str(folder / 'game.log'))
             self.assertEqual(args[0], '--no-launcher')
             self.assertEqual(args[-4:], ['-width', '1920', '-height', '1200'])
 
+
+    @patch('isolation.preferences', return_value=b'fixture')
+    @patch('isolation.command', return_value='{"GTAIV_GFX":"metal"}')
+    def test_lean_keeps_live_readbacks(self, *_):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            env, _ = prepare_env('helper', folder, folder / 'home', folder, 'b', False, False)
+            self.assertEqual(env['STDBUF2'], 'L')
+            self.assertEqual(env['GTAIV_FPS_REPORT'], '5')
+            self.assertNotIn('RECOMP_FRAME_LOG', env)
+            self.assertNotIn('GTAIV_PERF', env)
 
     @patch('isolation.check_games')
     def test_last_gate(self, check):

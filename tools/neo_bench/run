@@ -93,7 +93,7 @@ def monitor(game, folder, meta):
             if samples:
                 s = samples[-1]
                 require(now - s['unix_s'] < 4 and s['ac'] and not s['low_power'], 'lost power or sampler')
-                require(s['thermal'] != 'critical', 'critical thermal state')
+                require(all(row['thermal'] != 'critical' for row in samples), 'critical thermal state')
             else:
                 require(time.monotonic() - began < 5, 'no system samples')
             next_check = now + 1

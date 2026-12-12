@@ -61,7 +61,8 @@ comes from the final environment.
   point at the private home. The game receives an explicit environment
   assembled from clean helper output, fixed system paths and overrides.
   GTAIV_SAVE_SYNC is forced to 0 even if the launcher enables it.
-  GTAIV_LOG is private. Intro skipping and continue are forced on.
+  GTAIV_LOG is private. Darwin's STDBUF2=L keeps stderr line buffered after
+  freopen, including in lean mode. Intro skipping and continue are forced on.
   GTAIV_HIDDEN, GTAIV_BACKGROUND and RECOMP_AUDIO_MUTE are 1.
   GTAIV_FULLSCREEN is always window. The runner has no onscreen mode.
 * Another gtaiv blocks startup. If one appears mid-run the runner stops
@@ -128,7 +129,8 @@ and display information.
   frame logging, pass timing, HITCH, PERF and LOAD_LOG. Both modes retain
   GTAIV_FPS_REPORT=5, the scene checks and the system samplers.
 * `system.jsonl` samples thermal state, power source, Low Power Mode,
-  process physical footprint and system swap once per second.
+  process physical footprint and system swap once per second. A critical
+  thermal sample or loss of AC power invalidates the run.
   `counters.jsonl` is optional, following a separate unprivileged IOReport
   probe. GPU MHz on M1 uses GPUPH active-state residencies and the local
   pmgr frequency table. Energy integrates the corresponding system-wide

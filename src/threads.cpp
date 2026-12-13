@@ -14,6 +14,8 @@
 #include <string>
 #include <thread>
 
+#include "hook_util.h"
+#include "runtime/hle/kernel32_state.h"
 #include "runtime/lifted.h"
 #include "runtime/platform.h"
 #include "runtime/runtime.h"
@@ -88,6 +90,32 @@ bool GtaivThreadQos(recomp::gaddr entry, uint64_t param, ThreadQos* out) {
 }
 
 namespace recomp::gen {
+
+// When connecting an audio bus, 0078A1D0 locks the source (ecx), then
+// 0078A100 locks its destination (the pushed argument). The mixer walks
+// the other way: 0078A360 holds the destination while visiting its inputs.
+// Once the source has another output the two walks can deadlock at startup.
+// Take the destination first. Its guest critical section is recursive, so
+// all the game's own locks, checks and updates still run. As in 00456DA0,
+// a section whose first word is zero has not been initialized.
+void f_0078A1D0(Ctx& c);
+
+void hook_0078CE41(Ctx& c) {
+  const uint32_t destination = Rd32(c.esp);
+  const uint32_t cs = destination + 0x45C;
+  struct DestinationLock {
+    uint32_t address;
+    ~DestinationLock() {
+      if (address) hle::LeaveCs(address);
+    }
+  } lock{0};
+  if (destination && Rd32(cs)) {
+    hle::EnterCs(cs);
+    lock.address = cs;
+  }
+  hook::Push(c, 0x0078CE46);
+  f_0078A1D0(c);
+}
 
 // The audio engine thread waits up to 1 s for the mixer to free one of its
 // three buffers (0079BAD5) with Sleep(0) between checks: on Windows a

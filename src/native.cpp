@@ -589,6 +589,7 @@ void f_00C51E30(Ctx& c) {
 void f_004151B0_lifted(Ctx& c);
 void f_004151B0(Ctx& c) {
   namespace ac = gtaiv_anticull;
+  if (ac::MissingCamera(c, native::Rd<uint32_t>)) return;
   if (AnticullOn()) {
     using namespace ::recomp::gen::native;
     const uint32_t vp = c.ecx;

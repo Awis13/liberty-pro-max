@@ -45,6 +45,18 @@ inline constexpr float kNearAll = 20.0f;  // metres from the camera: never culle
 // grcViewport offsets.
 inline constexpr uint32_t kCameraPos = 0x70, kPerspective = 0x2F0, kPlanes = 0x300;
 
+// 00904C60 may run before the active camera exists. It adds 0x10 to
+// that pointer and passes no plane output. With no viewport the first
+// plane read would fault at 0x310. Answer outside and let 00904CCA run
+// the caller's fallback. No other caller or valid view is affected.
+template <class Context, class Read>
+inline bool MissingCamera(Context& c, Read read) {
+  if (c.ecx != 0x10 || read(c.esp) != 0x00904CBD) return false;
+  c.eax = 0;
+  c.esp += 24;  // ret 0x14
+  return true;
+}
+
 // Whether a sphere with centre p is kept (inside) by the near rule for a
 // viewport whose camera is at `cam`, perspective or not.
 inline bool KeptNear(const float cam[3], bool perspective, const float p[3]) {

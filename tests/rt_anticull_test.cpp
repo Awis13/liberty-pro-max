@@ -23,6 +23,25 @@ void Check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
+  {
+    struct Registers { uint32_t ecx, esp, eax; } c{0x1010, 0x2000, 42};
+    unsigned reads = 0;
+    uint32_t caller = 0x00904CBD;
+    auto read = [&](uint32_t addr) {
+      ++reads;
+      Check(addr == 0x2000, "the return address is on top of the stack");
+      return caller;
+    };
+    Check(!ac::MissingCamera(c, read) && !reads && c.esp == 0x2000 && c.eax == 42,
+          "a valid camera takes the original path without inspecting the stack");
+    c.ecx = 0x10;
+    caller = 0x00904D10;
+    Check(!ac::MissingCamera(c, read) && c.esp == 0x2000 && c.eax == 42,
+          "other sphere tests are unchanged");
+    caller = 0x00904CBD;
+    Check(ac::MissingCamera(c, read) && c.esp == 0x2018 && c.eax == 0,
+          "a missing camera at startup returns outside with the arguments popped");
+  }
   const float cam[3] = {-402.5f, 1490.0f, 21.0f};
   auto at = [&](float dx, float dy, float dz) {
     static float p[3];

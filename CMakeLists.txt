@@ -127,7 +127,13 @@ if(TARGET gtaiv_lifted)
     # Its icon is out/icons/AppIcon.icns when that has been made
     # (tools/make_ios_icon.py --mac, from the player's game files).
     set_property(TARGET gtaiv APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
-    set(app "${CMAKE_BINARY_DIR}/Liberty Pro Max.app")
+    set(destination "${CMAKE_BINARY_DIR}/Liberty Pro Max.app")
+    set(app "${destination}")
+    if(RECOMP_PGO AND NOT RECOMP_PGO STREQUAL "generate")
+      set(app "${CMAKE_BINARY_DIR}/staging/Liberty Pro Max.app")
+      add_custom_command(TARGET gtaiv POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${app}" VERBATIM)
+    endif()
     add_custom_command(TARGET gtaiv POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory "${app}/Contents/MacOS" "${app}/Contents/Frameworks"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
@@ -139,6 +145,11 @@ if(TARGET gtaiv_lifted)
       COMMAND sh -c "[ ! -f '${CMAKE_CURRENT_SOURCE_DIR}/out/icons/AppIcon.icns' ] || { mkdir -p '${app}/Contents/Resources' && cp -f '${CMAKE_CURRENT_SOURCE_DIR}/out/icons/AppIcon.icns' '${app}/Contents/Resources/'; }"
       COMMAND codesign --force --sign - "${app}"
       VERBATIM)
+    if(NOT app STREQUAL destination)
+      add_custom_command(TARGET gtaiv POST_BUILD
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tools/publish_mac.py" "${app}" "${destination}"
+        VERBATIM)
+    endif()
   endif()
 endif()
 

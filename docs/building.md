@@ -38,6 +38,28 @@ parallax layers (400×240 at 1× and 2×, 1280×768), the Top Shelf images
 the app. A second argument uses other artwork than `out/icons/icon1024.png`.
 Like everything in `out/`, none of it is in the repository.
 
+## Optional profile-guided Mac build
+
+The build checks the generated hook calls against the manifest. If it
+reports a mismatch, rerun `tools/lift.sh` before rebuilding. Regenerate
+after any manifest edit, including changes that keep the same addresses.
+
+After lifting the game, run `python3 tools/pgo_mac.py` with
+`GTAIV_GAME_DIR` set. This requires a local IV save and the Xcode command
+line tools. The save must belong to the active game profile. Training
+builds a separate app in `out/build/pgo-mac/training`, runs two muted street
+scenes by day and night, then recompiles the game using Clang's execution
+counts. The hidden runs use temporary copies of the saves and graphics settings
+with save sync disabled.
+
+The final app is staged and its signature is verified before it replaces
+`out/build/pgo-mac/Liberty Pro Max.app` in one filesystem operation.
+A failed training run leaves the previous optimized app in place. The regular
+release stays in `out/build/release`. Keep the merged `.profdata` file in
+the new build directory for incremental builds. Rerun the script after
+lifting a different version. Set `CMAKE_BUILD_PARALLEL_LEVEL` to adjust
+the number of build jobs (default 6).
+
 ## How it works
 
 - `symbols/` holds the addresses and names of the game's functions (exported

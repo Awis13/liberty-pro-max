@@ -35,6 +35,12 @@ add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 # recomp_lift from the user's own install; see README.md).
 recomp_add_lifted(gtaiv_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET gtaiv_lifted)
+  # Without the new Present hook, removing the runtime cap would uncap
+  # incremental builds made from older generated code.
+  add_custom_target(gtaiv_check_hooks
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_lift_hooks.py"
+    VERBATIM)
+  add_dependencies(gtaiv_lifted gtaiv_check_hooks)
   add_executable(gtaiv src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
@@ -143,6 +149,9 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_game_args_test tests/game_args_test.cpp src/game_args.cpp)
   target_include_directories(gtaiv_game_args_test PRIVATE src)
   add_test(NAME game_args COMMAND gtaiv_game_args_test)
+  add_executable(gtaiv_frame_pacer_test tests/frame_pacer_test.cpp)
+  target_include_directories(gtaiv_frame_pacer_test PRIVATE src)
+  add_test(NAME frame_pacer COMMAND gtaiv_frame_pacer_test)
   add_executable(gtaiv_first_menu_test tests/first_menu_test.cpp)
   target_include_directories(gtaiv_first_menu_test PRIVATE src)
   add_test(NAME first_menu COMMAND gtaiv_first_menu_test)

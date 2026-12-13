@@ -1,8 +1,9 @@
 // Rendering and streaming odds and ends. Each one is an option (the
 // launcher's Advanced tab sets them), on unless said otherwise:
-//   GTAIV_HIGH_DETAIL_REFLECTIONS (off by default): the reflection is
-//     drawn from what every render phase found visible, not from its own
-//     low detail set (heavy for the GPU);
+//   GTAIV_FRAME_PACING: wait before Present for capped frame rates;
+//   GTAIV_HIGH_DETAIL_REFLECTIONS (off by default): draw the reflection
+//     with the general draw path, including moving entities;
+//   GTAIV_REFLECTION_CULLING (off by default): limit the extra scenery in that path;
 //   GTAIV_SHAKE_BLUR_FIX: no motion blur mask while the camera shakes
 //     (drunk, explosions): the mask flickered over lights and the screen;
 //   GTAIV_EXTRA_STREAMING_MEMORY (off by default): streaming may use up
@@ -12,15 +13,20 @@
 //     shows the game's version on the Game tab, and the IMG files open and
 //     the streaming memory used on the Graphics tab.
 
+#include <SDL3/SDL.h>
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
 
+#include "frame_pacer.h"
 #include "hook_util.h"
 #include "option.h"
+#include "reflection_list.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
@@ -30,26 +36,118 @@ void f_0040EA20_lifted(Ctx& c);
 
 using namespace hook;
 
-
-// CRenderPhaseReflection adds its entities to the draw list with one call
-// (00B6FD70: phase index [edi+938], list flags 131Dh, kind 8, cdecl, all
-// pushed). The phase index picks one of the per-phase visibility lists
-// (24 slots of 54h bytes at 01502B88), so the reflection only draws what
-// its own coarse scan kept. Instead the call is made for the lists of
-// phases 0 to 11, kind 0 (the general path), flags 11Dh (bits 9 and 12
-// clear, which add list 7 and the sub-lists 3 of lists 2 and 4).
 namespace {
-bool HighDetailReflections() {
-  static const bool on = OptionOn("GTAIV_HIGH_DETAIL_REFLECTIONS", false);
-  return on;
+uint64_t g_period_ns = 0;
+}
+
+// Read the launcher's cap before the runtime starts. Only one limiter
+// should run. The runtime normally waits after Present, which spaces out
+// frame starts but lets differences in CPU time shift the submissions.
+void ConfigureFramePacing() {
+  const char* limit = std::getenv("GTAIV_FPS_LIMIT");
+  if (!limit || !OptionOn("GTAIV_FRAME_PACING", true)) return;
+  const double fps = std::atof(limit);
+  if (fps >= 1 && fps <= 1000 && unsetenv("GTAIV_FPS_LIMIT") == 0)
+    g_period_ns = uint64_t(1e9 / fps);
+}
+
+bool FramePacingActive() { return g_period_ns != 0; }
+
+// push eax just before IDirect3DSwapChain9::Present.
+void hook_00407F03(Ctx& c) {
+  thread_local gtaiv::FramePacer pacer;
+  pacer.Wait(g_period_ns, SDL_GetTicksNS, SDL_DelayPrecise);
+  Push(c, c.eax);
+}
+
+// 00C5131F calls 00B6FD70(phase, 0x131D, 8). High detail uses the
+// general draw path (0x11D, 0), including dynamic entities. Drawing every
+// phase in full also submits overlapping scenery and shadow casters.
+namespace {
+namespace reflection = gtaiv_reflection;
+constexpr uint32_t kPhases = 0x01502B88, kPhaseBytes = 0x54, kViews = 12;
+constexpr uint32_t kDrawList = 0x00B6FD70;
+
+// Redirect only this thread's synchronous walk of the reflection phase.
+// No pointer to scratch storage is published in the game's phase table.
+struct Override {
+  uint32_t original, local;
+};
+thread_local Override t_reflection{};
+
+// 00959B10: a phase has eight lists at +0x10, each {ptr, count, capacity}.
+// Only lists 0 and 1 need supplementing. Keep the reflection's own entries
+// first and leave its other lists and distance fade untouched.
+bool BuildList(uint32_t phase, unsigned index, reflection::List& out) {
+  for (uint32_t i = 0; i <= kViews; ++i) {
+    const uint32_t view = i ? i - 1 : phase;
+    if (i && view == phase) continue;
+    const uint32_t list = kPhases + view * kPhaseBytes + 0x10 + index * 8;
+    const uint32_t addr = Rd32(list);
+    const uint16_t n = Rd16(list + 4);
+    for (unsigned j = 0; j < n; ++j) {
+      reflection::Entry entry;
+      std::memcpy(&entry, GPtr(addr + j * 8), sizeof entry);
+      if (i && !reflection::Supplement(view, (Rd32(entry.entity + 0x28) >> 6) & 15, entry.distance))
+        continue;
+      if (!out.Add(entry)) return false;
+    }
+  }
+  return true;
+}
+
+bool DrawReflection(Ctx& c, uint32_t phase) {
+  // Deferred walks can outlive this call. Keep their original lists.
+  if (phase >= kViews || Rd8(0x014FD9B2) || t_reflection.local) return false;
+  constexpr uint32_t kListBytes = sizeof(reflection::List::entries);
+  constexpr uint32_t kScratch = kPhaseBytes + 2 * kListBytes;
+  const uint32_t esp = c.esp;
+  const Thread* thread = CurrentThread();
+  if (!thread || esp < thread->stack_lo + kScratch + 0x10000) return false;
+  const uint32_t local = (esp - kScratch) & ~15u;
+  const uint32_t original = kPhases + phase * kPhaseBytes;
+  std::memcpy(GPtr(local), GPtr(original), kPhaseBytes);
+  for (unsigned i = 0; i < 2; ++i) {
+    reflection::List list;
+    if (!BuildList(phase, i, list)) return false;
+    const uint32_t data = local + kPhaseBytes + i * kListBytes;
+    const uint32_t slot = local + 0x10 + i * 8;
+    std::memcpy(GPtr(data), list.entries, list.count * sizeof(reflection::Entry));
+    Wr32(slot, data);
+    Wr16(slot + 4, list.count);
+    Wr16(slot + 6, list.kCapacity);
+  }
+  struct Restore {
+    Ctx& c;
+    uint32_t esp;
+    ~Restore() {
+      t_reflection = {};
+      c.esp = esp;
+    }
+  } restore{c, esp};
+  c.esp = local;
+  t_reflection = {original, local};
+  CallGuest(c, kDrawList, {phase, 0x11D, 0});
+  return true;
 }
 }  // namespace
-void hook_00C5131F(Ctx& c) {  // call 00B6FD70
-  if (!HighDetailReflections()) {
-    CallGuest(c, 0x00B6FD70, {});
+
+// add esi, 01502B88 after imul esi, phase, 54h. The following cmp
+// replaces its flags. All other passes use the game's phase table.
+void hook_00959B55(Ctx& c) {
+  c.esi += kPhases;
+  if (t_reflection.local && c.esi == t_reflection.original) c.esi = t_reflection.local;
+}
+
+void hook_00C5131F(Ctx& c) {
+  static const bool high = OptionOn("GTAIV_HIGH_DETAIL_REFLECTIONS", false);
+  if (!high) {
+    CallGuest(c, kDrawList, {});
     return;
   }
-  for (uint32_t phase = 0; phase < 12; ++phase) CallGuest(c, 0x00B6FD70, {phase, 0x11D, 0});
+  static const bool cull = OptionOn("GTAIV_REFLECTION_CULLING", false);
+  if (cull && DrawReflection(c, Rd32(c.esp))) return;
+  for (uint32_t phase = 0; phase < kViews; ++phase) CallGuest(c, kDrawList, {phase, 0x11D, 0});
 }
 
 // CDeferredLightingHelper::BeginMotionBlurMask (00A95B00) before the

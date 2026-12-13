@@ -756,8 +756,10 @@ hook 00959C3E 00959C40   # emissive lists: depth write off (push 1 -> 0)
 hook 00A700CA 00A700D1   # model lights: dynamic shadows for all (option, off)
 hook 008FB168 008FB170   # car bottom shadow: no 80 m fade (option, on)
 hook 008FB380 008FB387   # car bottom shadow: none / none in cutscenes (options, off)
+hook 00407F03 00407F04   # pace capped frames before swap chain Present (src/render_misc.cpp)
 # Reflections, motion blur, streaming, menu info (src/render_misc.cpp).
-hook 00C5131F 00C51324   # reflection draw list: every phase's list (high detail reflections)
+hook 00C5131F 00C51324   # high detail reflections: build the reflection's draw list
+hook 00959B55 00959B5B   # use the local list only during the reflection pass
 hook 0096ABCF 0096ABD4   # motion blur mask not set up while the camera shakes
 replace 0040EA20 grcResourceCache_GetAvailableFreeMemory   # extra streaming memory: share by address space used
 hook 00488EE6 00488EEA   # pause menu info line: version / IMG files and streaming memory

@@ -158,6 +158,7 @@ struct Fix {
   bool hidden = false;  // needs the extended shaders (GTAIV_FF_SHADERS, not finished): not shown
 };
 const Fix kFixes[] = {
+    {@"FramePacing", "GTAIV_FRAME_PACING", @"Pace frame submissions when a frame limit is set"},
     {@"FixLadders", "GTAIV_LADDER_FIX", @"Ladders: no stalls before climbing at high frame rates"},
     {@"FixDrawDistance", "GTAIV_DRAW_DISTANCE_FIX", @"Draw distance settings apply from the start (costs fps)", false},
     {@"FixRadio", "GTAIV_RADIO_FIX", @"Radio keeps playing after cutscenes"},
@@ -215,6 +216,7 @@ const Fix kFixes[] = {
     {@"SniperMovement", "GTAIV_SNIPER_MOVEMENT", @"Walk while zoomed in with a sniper rifle"},
     {@"RainLighting", "GTAIV_RAIN_LIGHTING", @"Rain lit as on consoles (visible at night)"},
     {@"HeliSearchlights", "GTAIV_HELI_SEARCHLIGHTS", @"Police helicopter searchlights do not flicker"},
+    {@"ShadowReuse", "GTAIV_SHADOW_REUSE", @"Reuse distant sun shadows for one frame at high FPS", false},
     {@"NightShadowResolution", "GTAIV_NIGHT_SHADOW_RESOLUTION", @"The Night Shadows setting changes how sharp night shadows are"},
     {@"NightShadowStable", "GTAIV_NIGHT_SHADOW_STABLE", @"Street lamps keep the shadows of people and cars when the camera turns or cars drive by"},
     {@"CenteredCarCamera", "GTAIV_CENTERED_CAR_CAMERA", @"Car camera centred behind the car", false},
@@ -236,6 +238,7 @@ const Fix kFixes[] = {
     {@"NoStaticCarShadows", "GTAIV_NO_STATIC_CAR_SHADOWS", @"No shadow patch under cars", false},
     {@"NoCutsceneStaticCarShadows", "GTAIV_NO_CUTSCENE_STATIC_CAR_SHADOWS", @"No shadow patch under cars in cutscenes", false},
     {@"HighDetailReflections", "GTAIV_HIGH_DETAIL_REFLECTIONS", @"High detail reflections (heavy for the GPU)", false},
+    {@"ReflectionCulling", "GTAIV_REFLECTION_CULLING", @"Reduce distant scenery in high detail reflections", false},
     {@"ShakeBlurFix", "GTAIV_SHAKE_BLUR_FIX", @"No motion blur flicker while the camera shakes (drunk)"},
     {@"ExtraStreamingMemory", "GTAIV_EXTRA_STREAMING_MEMORY", @"More memory for loading the city", false},
     {@"MenuExtraInfo", "GTAIV_MENU_EXTRA_INFO", @"Pause menu shows the game's version, the archives open and memory use", false},

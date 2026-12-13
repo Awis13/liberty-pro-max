@@ -54,6 +54,32 @@ pad by cable and by Bluetooth on the Mac, and through the system's controller
 support on the iPad and iPhone. On Apple TV, it can be enabled in Extras
 for supported controllers. Not yet: gyro aiming.
 
+**Pace frame submissions when a frame limit is set** waits just before
+submitting a finished frame. If rendering takes longer than the interval,
+the next interval starts from that late frame. With the switch off, the
+runtime waits after submission as before. With no frame limit set, this
+switch does nothing. Vertical sync still follows the display.
+
+**Reuse distant sun shadows for one frame at high FPS** is off by default.
+When enabled it keeps the closest shadows up to date every frame.
+It alternates updates to the
+farther shadow maps while the projection stays within half a shadow
+texel and the depth change stays within 2 cm. A moving object's distant
+shadow can trail by one frame. After a gap above 20 ms, a target change
+or a device reset, all maps refresh. This option has no effect with
+ray-traced shadows or the extended FusionFix shaders.
+
+**High detail reflections** adds vehicles, pedestrians and nearby scenery
+to the game's environment reflections. The full set of views is drawn by
+default. With **Reduce distant scenery in high detail reflections**
+enabled, the game draws the reflection camera's
+scenery, adds detail within 20 metres of the main camera and includes
+vehicles and pedestrians from the other views. The picture can show less
+background detail in glass and polished surfaces. Turn this second switch
+off to draw all twelve views as before. It has no effect when High detail
+reflections is off. Both switches are in Advanced on Mac and Fixes on the
+other devices.
+
 **Ray tracing** (the Mac, experimental, off by default): the launcher's
 Advanced tab has a row for it on Macs whose GPU traces rays in hardware (M3
 and newer); elsewhere it is not shown. **Shadows** traces the sun's and the
@@ -100,7 +126,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-109 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+112 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -108,6 +134,7 @@ The game was made for 30 fps; these keep it right at any frame rate.
 
 | Option | Default |
 |---|---|
+| Pace frame submissions when a frame limit is set | on |
 | Ladders: no stalls before climbing at high frame rates | on |
 | No speed-up above 300 fps | on |
 | Vehicle and ragdoll physics steady at high frame rates | on |
@@ -183,6 +210,7 @@ Its mission and model fixes need its update folder in the game folder. Its shade
 | Reversing lights at the back of the car | on |
 | Rain lit as on consoles (visible at night) | on |
 | Police helicopter searchlights do not flicker | on |
+| Reuse distant sun shadows for one frame at high FPS | off |
 | The Night Shadows setting changes how sharp night shadows are | on |
 | Street lamps keep the shadows of people and cars when the camera turns or cars drive by | on |
 | Brake lights stay on while your car stands | off |
@@ -194,6 +222,7 @@ Its mission and model fixes need its update folder in the game folder. Its shade
 | No shadow patch under cars | off |
 | No shadow patch under cars in cutscenes | off |
 | High detail reflections (heavy for the GPU) | off |
+| Reduce distant scenery in high detail reflections | off |
 | Red and amber glass from broken tail lights and indicators | on |
 | Tracer on every shot | off |
 | TBoGT: tracers drawn in the right place | on |

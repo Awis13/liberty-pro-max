@@ -23,9 +23,13 @@
 
 namespace recomp::gen {
 
+bool FramePacingActive();  // render_misc.cpp
+
 namespace native {
 
 bool Enabled(uint32_t va) {
+  // Only the lifted path has the pacing hook immediately before Present.
+  if (va == 0x00407CD0 && FramePacingActive()) return false;
   static const std::set<uint32_t> off = [] {
     std::set<uint32_t> s;
     const char* e = std::getenv("GTAIV_NATIVE_OFF");

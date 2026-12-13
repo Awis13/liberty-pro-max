@@ -78,6 +78,7 @@ void GtaivTouchStart();  // touch_ios.mm
 #endif
 
 namespace recomp::gen {
+void ConfigureFramePacing();  // render_misc.cpp
 // update_folder.cpp: FusionFix's files from the game's update folder.
 std::string UpdateFolderRedirect(const std::string& guest_path);
 // language.cpp: with Chinese on, the Japanese font and title screen read
@@ -291,6 +292,7 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  recomp::gen::ConfigureFramePacing();
   recomp::GameConfig game;
   game.id = "gtaiv";
   game.guest_dir = "C:\\Program Files\\Rockstar Games\\Grand Theft Auto IV";

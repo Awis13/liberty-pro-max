@@ -79,6 +79,22 @@ void TestDefaults() {
   EXPECT([defaults[@"PhoneCheats"] isEqual:@NO]);
   EXPECT([defaults[@"PlayerFullDamage"] isEqual:@NO]);
   EXPECT([defaults[@"EpisodeRadioOwn"] isEqual:@YES]);
+  EXPECT([defaults[@"HighDetailReflections"] isEqual:@NO]);
+  EXPECT([defaults[@"ShadowReuse"] isEqual:@NO]);
+  EXPECT([defaults[@"FramePacing"] isEqual:@YES]);
+  EXPECT([defaults[@"ReflectionCulling"] isEqual:@NO]);
+  [d setVolatileDomain:@{@"HighDetailReflections":@YES} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_HIGH_DETAIL_REFLECTIONS") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_REFLECTION_CULLING") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_SHADOW_REUSE") ?: "") == "0");
+  [d setVolatileDomain:@{@"ReflectionCulling":@YES, @"ShadowReuse":@YES, @"FramePacing":@NO}
+               forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_REFLECTION_CULLING") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_SHADOW_REUSE") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_FRAME_PACING") ?: "") == "0");
+  [d removeVolatileDomainForName:NSArgumentDomain];
   EXPECT([defaults[kModsKey] isEqual:@YES]);
   EXPECT([defaults[kSystemLanguageKey] isEqual:@YES]);  // the game in the system's language
   for (NSString* k in DefaultsTurnedOff()) {

@@ -157,6 +157,28 @@ uint16_t SystemLangId(std::string* code) {
 #endif
   return id;
 }
+
+#if defined(__APPLE__) && !defined(GTAIV_IOS)
+// The GTAIV.exe 1.0.8.0 the Builder translated, kept in the app's
+// Resources when it came from Patch 8 (a Complete Edition folder holds
+// the newer GTAIV.exe, whose code this build does not have); empty when
+// the app has none.
+std::string BundledExe() {
+  std::string exe;
+  if (CFBundleRef bundle = CFBundleGetMainBundle()) {
+    if (CFURLRef resources = CFBundleCopyResourcesDirectoryURL(bundle)) {
+      UInt8 path[4096];
+      if (CFURLGetFileSystemRepresentation(resources, true, path, sizeof path)) {
+        exe = std::string(reinterpret_cast<const char*>(path)) + "/GTAIV.exe";
+      }
+      CFRelease(resources);
+    }
+  }
+  struct stat st;
+  if (exe.empty() || stat(exe.c_str(), &st) != 0) exe.clear();
+  return exe;
+}
+#endif
 }  // namespace
 
 #if !GTAIV_IOS
@@ -290,6 +312,14 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "gtaiv: %s not found\n", exe.c_str());
     return 2;
   }
+#if defined(__APPLE__) && !defined(GTAIV_IOS)
+  // A build from a Complete Edition: the game's data from its folder, its
+  // code from the GTAIV.exe 1.0.8.0 in the app.
+  if (std::string bundled = BundledExe(); !bundled.empty()) {
+    std::fprintf(stderr, "gtaiv: GTAIV.exe 1.0.8.0 from the app (%s)\n", bundled.c_str());
+    exe = bundled;
+  }
+#endif
 
   recomp::GameConfig game;
   game.id = "gtaiv";

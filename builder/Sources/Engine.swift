@@ -321,6 +321,10 @@ final class Engine: ObservableObject {
     // and without the quarantine a downloaded Builder passes on to its files.
     step = "Putting the app together"
     let staged = work.appendingPathComponent(Kit.appName)
+    // From a Complete Edition the game folder keeps its own GTAIV.exe, whose
+    // code this build does not have: the 1.0.8.0 one goes in the app, where
+    // the game takes it from (main.cpp).
+    let bundledExe = input.needsPatch ? executable : nil
     try await Task.detached {
       let fm = FileManager.default
       try? fm.removeItem(at: staged)
@@ -328,10 +332,14 @@ final class Engine: ObservableObject {
       let exe = staged.appendingPathComponent("Contents/MacOS/gtaiv")
       try? fm.removeItem(at: exe)
       try fm.copyItem(at: work.appendingPathComponent("gtaiv"), to: exe)
+      let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
       if let fusionData {
-        let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.moveItem(at: fusionData, to: resources.appendingPathComponent("fusionfix", isDirectory: true))
+      }
+      if let bundledExe {
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        try fm.copyItem(at: bundledExe, to: resources.appendingPathComponent("GTAIV.exe"))
       }
     }.value
     // AppleDouble "._" files (a Builder zip opened with an unzipper other than

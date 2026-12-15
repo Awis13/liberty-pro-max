@@ -11,6 +11,7 @@ import cv2 as cv
 import numpy as np
 
 from isolation import SHOT_COUNTS, require
+from scene_probes import SCENES, probe, road_residual
 from metrics import read_scene, verify_shots
 
 
@@ -124,7 +125,7 @@ def body_region(kind, frame, grid):
     # Calibrated to the two test cameras, independent of the velocity field.
     z = frame['z']
     x, y = grid[..., 0]/z.shape[1], grid[..., 1]/z.shape[0]
-    if kind == 'animation':
+    if kind in ('animation', 'joints'):
         # Reject the sloping ground, estimated from neighbouring columns.
         floor = np.median(z[:, np.r_[425:480, 780:835]], axis=1)
         near = (x > .36) & (x < .62) & (y > .4) & (y < .95) & (z > .0093) & (z > floor[:, None]+.00035)
@@ -314,7 +315,7 @@ def checks(kind, meta, rows):
     if kind == 'reference':
         tests['C points to A, distinguishable from B'] = (rows[2]['wrong_anchor_p95_px'] is not None
                                                          and rows[2]['wrong_anchor_p95_px'] > .5)
-    if kind in ('follow', 'animation', 'reference'):
+    if kind in ('follow', 'animation', 'reference', 'joints'):
         tests['at least 1000 unmasked actor samples per pair'] = all(r['samples'] >= 1000 for r in pairs)
         if all(r['samples'] for r in pairs):
             tests['actor reprojection improves on camera alone'] = (
@@ -377,7 +378,7 @@ def examine(folder, meta):
         if kind == 'hud':
             row['hud'] = hud_metrics(folder, i, frame['rgb'], off)
         region = np.ones((h, w), bool)
-        if kind in ('reference', 'follow', 'animation'):
+        if kind in ('reference', 'follow', 'animation', 'joints'):
             region = erode(body_region(kind, frame, grid))
             row.update(actor_metrics(frame, cam, region, kind == 'animation'))
         if kind == 'occlusion':
@@ -388,6 +389,8 @@ def examine(folder, meta):
                 stats, region = revealed_pixels(frame, prev, grid, meta['lanes'][0][i-1][0])
                 row.update(stats)
         if old is not None and not frame['reset']:
+            if kind == 'night':
+                row['road'] = road_residual(frame, old, grid)
             # Newly revealed pixels have no valid correspondence in the old view.
             stats, error, ok = reprojection(frame, old, grid, cam, valid, region, tracks=kind != 'occlusion')
             row.update(stats)
@@ -402,7 +405,7 @@ def examine(folder, meta):
     return rows, [(i, views[key, i]) for key, i in sorted(views, reverse=True)]
 
 
-def render(report, views, reference):
+def render(report, views, reference, extra):
     page = ['''<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Neo Bench · Image diagnostics</title><style>
 :root{color-scheme:light dark}body{max-width:1080px;margin:auto;padding:2%;font:16px/1.5 system-ui}
@@ -415,6 +418,9 @@ td,th{padding:.2em;border-bottom:1px solid #8885}pre{white-space:pre-wrap}div{ov
             '<p>Diagnostic checks on rendered inputs. No generated frames. Pixel units refer to the render grid.</p>']
     page.extend(f'<p>{"✓" if ok else "⚠"} {name}</p>' for name, ok in report['checks'].items())
     page.extend(f'<p>ⓘ {html.escape(note)}</p>' for note in report['notes'])
+    if extra or 'probe' in report:
+        page += ['<section>', extra, '</section><details open><summary>Scene measurements</summary><pre>',
+                 html.escape(json.dumps(report['probe'], indent=2)), '</pre></details>']
     if reference:
         page += ['<h2>Held-out frame B</h2><p>The status above rates the input checks only. '
                  'Image differences have no pass threshold. FLIP crop coordinates are in output pixels.</p><pre>', html.escape(json.dumps(report['comparison'], indent=2)),
@@ -444,7 +450,7 @@ def analyze(folder, candidate=None):
     meta = json.loads((folder/'summary.json').read_text())
     kind = meta.get('shots')
     require(meta['status'] == 'ok' and meta['isolation']['unchanged'] and
-            kind in ('static', 'camera', 'animation', 'follow', 'hud', 'occlusion', 'reference'),
+            kind in ('static', 'camera', 'animation', 'follow', 'hud', 'occlusion', 'reference', *SCENES),
             'expected a successful isolated quality capture')
     require(not candidate or kind == 'reference', 'a candidate requires the reference sequence')
     env = dict(line.split('=', 1) for line in (folder/'env.txt').read_text().splitlines() if '=' in line)
@@ -464,8 +470,13 @@ def analyze(folder, candidate=None):
         count = sum(r.get('background_matches', 0) for r in rows)
         notes.append(f'{count} slow samples match background depth in at least two other frames. '
                      'They remain in the raw lane counts.')
+    extra = ''
+    if kind in SCENES:
+        details, extra = probe(folder, meta, rows, results, notes, lambda i: read(folder, meta, i), panel)
     report = dict(run=folder.name, scene=kind, notes=notes, status='pass' if all(results.values()) else 'review',
                   checks=results, frames=rows, worst_frames=[i for i, _ in views])
+    if kind in SCENES:
+        report['probe'] = details
     reference = ''
     if kind == 'reference':
         scores, manifest, images = triplet(folder, meta, candidate)
@@ -476,7 +487,7 @@ def analyze(folder, candidate=None):
         (folder/'endpoints.json').write_text(json.dumps(manifest, indent=2)+'\n')
     name = 'candidate' if candidate else 'quality'
     (folder/f'{name}.json').write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
-    (folder/f'{name}.html').write_text(render(report, views, reference))
+    (folder/f'{name}.html').write_text(render(report, views, reference, extra))
     print(report['status'], folder/f'{name}.html', flush=True)
     for check, ok in results.items():
         if not ok:

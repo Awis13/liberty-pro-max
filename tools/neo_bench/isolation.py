@@ -22,7 +22,8 @@ DOMAIN = 'io.github.awis13.liberty-pro-max'
 BENCH = 'io.github.wroblewski476.neo.bench'
 NAME = 'Liberty Neo Bench'
 SHOT_COUNTS = dict(drive=3, sprint=3, crossing=15, static=19, follow=9, occlusion=15,
-                   camera=16, animation=9, hud=12, reference=3)
+                   camera=16, animation=9, hud=12, reference=3, night=10, joints=10,
+                   glass=12, lod=24, interface=10)
 SAFE = {'GTAIV_HIDDEN': '1', 'GTAIV_BACKGROUND': '1', 'GTAIV_FULLSCREEN': 'window',
         'RECOMP_AUDIO_MUTE': '1', 'GTAIV_SAVE_SYNC': '0'}
 BASE = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'LC_ALL': 'C'}
@@ -232,9 +233,15 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
                    GTAIV_FPS_REPORT='0', GTAIV_MOTION_BLUR='0', GTAIV_DEPTH_OF_FIELD='0')
         if shots == 'reference':
             env.update(GTAIV_SHOT_REFERENCE='1', GTAIV_FPS_LIMIT='60')
-        if shots in ('crossing', 'occlusion', 'static', 'hud', 'camera'):
+        if shots in ('crossing', 'occlusion', 'static', 'hud', 'camera', 'glass', 'interface'):
             env.update(GTAIV_BENCH='-421.9,1492.8,18.9,0,13,1')
-        if shots in ('sprint', 'animation'):
+        if shots == 'night':
+            env.update(GTAIV_BENCH='-421.9,1494,18.9,90,23,4')
+        if shots == 'interface':
+            env.update(GTAIV_INPUT_LIVE=str(folder / 'pad.txt'))
+        if shots in ('lod', 'glass'):
+            env.update(GTAIV_SHOT_OWNERS='1')
+        if shots in ('sprint', 'animation', 'joints'):
             env.update(GTAIV_BENCH='557.1,293.4,8.9,157,14,0', GTAIV_TEST_PAD='1', GTAIV_ALWAYS_RUN='1',
                        GTAIV_INPUT_LIVE=str(folder / 'pad.txt'))
     (folder / 'env.txt').write_text(''.join(f'{k}={env[k]}\n' for k in sorted(env)))

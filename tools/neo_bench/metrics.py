@@ -197,7 +197,7 @@ def verify_shots(folder, meta, env):
     if kind in ('crossing', 'occlusion'):
         verify_crossing(log, meta, len(shots))
         meta['wheel_angles'] = wheel_angles(log, meta['handles'][0], len(shots))
-    elif kind not in ('static', 'camera', 'hud'):
+    elif kind not in ('static', 'camera', 'hud', 'glass', 'lod', 'interface'):
         samples = re.findall(r'gtaiv: bench: motion (drive|sprint) (\d) at ([-.\d]+),([-.\d]+),([-.\d]+) '
                              r'speed ([.\d]+) handle ([0-9A-F]{8})', log)
         require(len(samples) == len(shots), 'missing scene readback or screenshot')
@@ -206,7 +206,7 @@ def verify_shots(folder, meta, env):
                 'invalid or changing actor handle')
         meta['positions'] = positions = []
         for i, (scene, index, x, y, z, speed, _) in enumerate(samples):
-            expected = 'drive' if kind in ('drive', 'follow', 'reference') else 'sprint'
+            expected = 'drive' if kind in ('drive', 'follow', 'reference', 'night') else 'sprint'
             require(scene == expected and int(index) == i and float(speed) > (7 if scene == 'drive' else 3),
                     'player motion not confirmed')
             positions.append([float(x), float(y), float(z)])

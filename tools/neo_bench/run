@@ -83,6 +83,7 @@ def monitor(game, folder, meta):
     began = time.monotonic()
     shots = meta.get('shots')
     sent = False
+    ui_step, ui_next = 0, 0
     scene = start = None
     windows = meta['stabilization_ms'] = []
     duration = meta['duration_s']
@@ -107,12 +108,28 @@ def monitor(game, folder, meta):
         require('bench: no native' not in text, 'missing scene native')
         if shots:
             require(time.monotonic() - began < 75, 'motion shot timeout')
-            if shots in ('sprint', 'animation') and not sent and 'bench: motion ready' in text:
+            if shots in ('sprint', 'animation', 'joints') and not sent and 'bench: motion ready' in text:
                 (folder / 'pad.txt').write_text('stick leftx 1 8\nstick rightx -0.26 8\npad a 8\n')
                 sent = True
             require('crossing lost actor' not in text, 'crossing lost actor')
+            require('bench: lost vehicle' not in text, 'test vehicle disappeared')
             if text.count('gfx: motion shot ') >= SHOT_COUNTS[shots]:
-                return
+                if shots != 'interface':
+                    return
+                # These irregular screenshots have no simulation-time contract.
+                # A menu may keep presenting even when the game clock stops.
+                actions = [('key Up 0.25', 2), ('shot phone.bmp', .5), ('key Backspace 0.25', 1.5),
+                           ('shot closed.bmp', .5), ('key Escape 0.25', 2), ('shot map.bmp', .5),
+                           ('key Escape 0.25', 2), ('shot resumed.bmp', .5)]
+                if ui_step == len(actions):
+                    if ' resumed.bmp' in text:
+                        return
+                elif now >= ui_next:
+                    action, delay = actions[ui_step]
+                    with (folder / 'pad.txt').open('a') as pad:
+                        pad.write(action + '\n')
+                    ui_next = now + delay
+                    ui_step += 1
             continue
         if scene is None:
             require(time.monotonic() - began < 300, 'S1 placement timeout')

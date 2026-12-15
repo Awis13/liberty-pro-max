@@ -91,6 +91,13 @@ enum : uint32_t {
   DISPLAY_HUD = 0x52632919,
   DISPLAY_RADAR = 0x17920FA7,
   SET_CHAR_VISIBLE = 0x04CF0105,
+  GET_PED_BONE_POSITION = 0x43475BB3,
+  GET_CURRENT_WEATHER = 0x27E421EA,
+  IS_VEH_WINDOW_INTACT = 0x1D0B131A,
+  REMOVE_CAR_WINDOW = 0x038A7526,
+  FREEZE_CAR_POSITION = 0x295C4C52,
+  PRINT_STRING_WITH_LITERAL_STRING_NOW = 0x0CA539D6,
+  CLEAR_PRINTS = 0x1D8C324A,
   GET_CAR_CHAR_IS_USING = 0x1B067237,
 };
 
@@ -120,6 +127,7 @@ struct Scene {
   bool log = false;
   bool drive = false, sprint = false, crossing = false;
   bool still = false, camera = false, hud = false, reference = false;
+  bool night = false, joints = false, glass = false, lod = false, interface_test = false;
   int count = 3;
   float x = 0, y = 0, z = 0, heading = 0;
   int hour = -1, weather = -1;
@@ -139,8 +147,13 @@ const Scene& Config() {
       auto is = [&](const char* name) { return !std::strcmp(motion, name); };
       s.crossing = is("crossing") || is("occlusion");
       s.reference = is("reference");
-      s.drive = is("drive") || is("follow") || s.reference;
-      s.sprint = is("sprint") || is("animation");
+      s.night = is("night");
+      s.joints = is("joints");
+      s.glass = is("glass");
+      s.lod = is("lod");
+      s.interface_test = is("interface");
+      s.drive = s.night || is("drive") || is("follow") || s.reference;
+      s.sprint = s.joints || is("sprint") || is("animation");
       s.still = is("static");
       s.camera = is("camera");
       s.hud = is("hud");
@@ -148,6 +161,7 @@ const Scene& Config() {
       if (s.still) s.count = 19;  // 18 jitter phases and the first one again
       if (s.camera) s.count = 16;
       if (s.hud) s.count = 12;
+      if (s.night || s.joints) s.count = 10;
     }
     return s;
   }();
@@ -177,6 +191,84 @@ void CameraSequence(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_
     Native(c, base, DISPLAY_RADAR, {uint32_t(shot != 3)});
   }
   Shot(shot++);
+}
+
+// Calibrate a known subtitle before the runner uses scripted input to
+// open the phone and pause map. The menu can suspend simulation ticks.
+void InterfaceSequence(Ctx& c, uint32_t base, uint32_t frames) {
+  if (frames < 230) return;
+  const unsigned i = frames - 230;
+  if (i < 10) {
+    if (i == 2) {
+      constexpr char label[] = "STRING", text[] = "NEO BENCH 123";
+      static_assert(sizeof label + sizeof text <= kSize - kOut);
+      const uint32_t out = base + kOut;
+      std::memcpy(GPtr(out), label, sizeof label);
+      std::memcpy(GPtr(out + sizeof label), text, sizeof text);
+      Native(c, base, PRINT_STRING_WITH_LITERAL_STRING_NOW, {out, out + uint32_t(sizeof label), 5000, 1});
+    }
+    if (i == 6) Native(c, base, CLEAR_PRINTS, {});
+    Shot(i);
+  } else {
+    static int paused = -1;
+    const int active = Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xff;
+    if (active != paused) WarnF("gtaiv: bench: paused %d\n", active);
+    paused = active;
+  }
+}
+
+// Reuse a single vehicle. The fixed camera observes a change to the
+// side windows, or the same model receding along the road in small steps.
+void VehicleSequence(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t frames) {
+  static uint32_t car = 0, start = 0;
+  if (frames < 245 || (car && frames >= start + (s.glass ? 12 : 24))) return;
+  const uint32_t out = base + kOut;
+  auto place = [&](float distance) {
+    Native(c, base, SET_CAR_COORDINATES, {car, Bits(s.x - distance), Bits(s.glass ? 1497.17f : s.y), Bits(18.65f)});
+    Native(c, base, SET_CAR_HEADING, {car, Bits(90.f)});
+    Native(c, base, SET_CAR_ON_GROUND_PROPERLY, {car});
+  };
+  if (!car) {
+    car = Native(c, base, GET_CLOSEST_CAR, {Bits(s.x), Bits(s.y), Bits(s.z), Bits(80.f), 0, 70});
+    if (!car) return;
+    Native(c, base, SET_CHAR_VISIBLE, {ped, 0});
+    place(s.glass ? 0.f : 4.f);
+    Native(c, base, FREEZE_CAR_POSITION, {car, 1});
+    start = frames + 35;
+    return;
+  }
+  if (frames < start) return;
+  if (!(Native(c, base, DOES_VEHICLE_EXIST, {car}) & 0xff)) return WarnF("gtaiv: bench: lost vehicle\n");
+  const unsigned i = frames - start;
+  if (s.lod && i >= 2 && i < 22) place(4.f + 3.5f * (i - 1));
+  if (s.glass && i == 4)
+    for (unsigned j = 0; j < 4; ++j) Native(c, base, REMOVE_CAR_WINDOW, {car, j});
+  unsigned windows = 0;
+  if (s.glass)
+    for (unsigned j = 0; j < 4; ++j)
+      if (Native(c, base, IS_VEH_WINDOW_INTACT, {car, j}) & 0xff) windows |= 1u << j;
+  const uint32_t pool = Rd32(0x01252CD0);
+  if (!pool || (car >> 8) >= Rd32(pool + 8)) return WarnF("gtaiv: bench: lost vehicle\n");
+  const uint32_t vehicle = Rd32(pool) + (car >> 8) * Rd32(pool + 12);
+  Native(c, base, GET_CAR_MODEL, {car, out});
+  const uint32_t model = Rd32(out);
+  Native(c, base, GET_CAR_COORDINATES, {car, out, out + 4, out + 8});
+  WarnF("gtaiv: bench: vehicle %u %08X %08X %08X %.4f %.4f %.4f windows %u\n",
+        i, car, vehicle, model, Float(Rd32(out)), Float(Rd32(out + 4)), Float(Rd32(out + 8)), windows);
+  Shot(i);
+}
+
+void JointSample(Ctx& c, uint32_t base, uint32_t ped, int shot) {
+  // PedBone tags (Sanny Builder, GTA IV). No offsets from joint centres.
+  constexpr unsigned bones[] = {417, 418, 419, 420, 421, 423, 424, 425, 1200, 1202, 1203,
+                                1204, 1205, 1216, 1217, 1218, 1219, 1223, 1224, 1225, 1232};
+  const uint32_t out = base + kOut;
+  for (auto bone : bones) {
+    std::memset(GPtr(out), 0, 16);
+    Native(c, base, GET_PED_BONE_POSITION, {ped, bone, 0, 0, 0, out});
+    WarnF("gtaiv: bench: joint %d %u %.6f %.6f %.6f\n", shot, bone, Float(Rd32(out)),
+          Float(Rd32(out + 4)), Float(Rd32(out + 8)));
+  }
 }
 
 // IV-SDK CVehicle and CVehicleWheel. Record physics separately from the
@@ -321,6 +413,13 @@ void MotionScene(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t f
   Native(c, base, GET_CHAR_COORDINATES, {ped, out, out + 4, out + 8});
   WarnF("gtaiv: bench: motion %s %d at %.3f,%.3f,%.3f speed %.3f handle %08X\n", in_car ? "drive" : "sprint",
         shots, Float(Rd32(out)), Float(Rd32(out + 4)), Float(Rd32(out + 8)), speed, actor);
+  if (s.joints) JointSample(c, base, ped, shots);
+  if (s.night) {
+    Native(c, base, GET_TIME_OF_DAY, {out, out + 4});
+    const uint32_t hour = Rd32(out);
+    Native(c, base, GET_CURRENT_WEATHER, {out});
+    WarnF("gtaiv: bench: weather %d hour %u type %u rain %.5f\n", shots, hour, Rd32(out), Float(Rd32(0x01311D48)));
+  }
   Shot(shots++);
 }
 
@@ -433,6 +532,10 @@ void f_008A1860(Ctx& c) {
         Wr32(0x00F2E09C, Bits(1.f / 60.f));
         Wr32(0x00F2E0A0, Bits(1.f / 60.f));
       }
+    } else if (s.glass || s.lod) {
+      VehicleSequence(c, base, ped, s, frames);
+    } else if (s.interface_test) {
+      InterfaceSequence(c, base, frames);
     } else if (s.still || s.camera || s.hud) {
       CameraSequence(c, base, ped, s, frames);
     } else if (s.crossing) {

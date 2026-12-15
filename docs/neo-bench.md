@@ -272,6 +272,48 @@ a separate CPU projection and requires p95 EPE below 0.5 pixel in both
 depth modes. A passing capture does not establish output quality or
 display pacing.
 
+### Additional scene probes
+
+These use the same capture and analysis commands. Keep the computer on
+AC and allow the runner to enforce cooling and player-data isolation.
+The capture status covers the readback. Inspect the checks and notes in
+the offline report to see which scene conditions were actually observed.
+
+| Scene | Samples | Evidence |
+| --- | ---: | --- |
+| `interface` | 10 + 4 | The game draws and clears a known subtitle. Scripted keys then request the phone, its dismissal, the pause map and the return to gameplay. These last four screenshots may span a simulation pause. |
+| `joints` | 10 | Project 21 named skeletal points with the recorded view projections and compare backward travel to local surface motion and a camera-only estimate. |
+| `night` | 10 | Check time, weather and rain strength while driving. Report RGB residuals on two areas beside the car where unmasked motion leads to consistent depth in the previous view. |
+| `glass` | 12 | Compare a stationary car before and after removing the side windows. Require a change in both the native window state and the image. Report changed pixels at similar depth with no reactive mask. |
+| `lod` | 24 | Move one frozen vehicle away from the camera in 3.5 m steps. Check for replacement geometry, history rejection and recovery. |
+
+For the interface probe, the ten subtitle frames are consecutive. The
+additional images are named `phone.bmp`, `closed.bmp`, `map.bmp` and
+`resumed.bmp`. A successful screenshot request does not prove that the UI
+opened. Check both the final colour and the scene before UI, as well as
+the map thumbnail. No score spans the pause. A resumed screenshot taken
+after settling cannot establish the exact reset on the first frame back.
+
+The skeleton test samples a 7×7 neighbourhood, requiring at least 15
+unmasked pixels within 0.24 m of projected joint depth in both frames.
+The reported difference is in render pixels. A centre inside a limb can
+move differently from its surface. Partial visibility, skinning, pose
+timing and local rotation can all affect this comparison. The controlled
+GPU test remains the source of exact endpoint error.
+
+`GTAIV_SHOT_OWNERS=1` adds per-owner mesh counts for the vehicle probes
+only. The analyzer joins GPU scene serials and live vehicle identities.
+A drop of more than 25% in captured triangles with new mesh keys is a
+candidate LOD change. This signal can also reflect culling. Incomplete
+or overlarge groups are omitted. Missing coverage, absent changes and
+unconfirmed UI actions must not be interpreted as clean renderer results.
+The glass probe covers side windows only. Rain, glare and reflections
+can change colour without changing the geometric motion field.
+
+The probes use public [native signatures](https://github.com/Zolika1351/iv-sdk/blob/main/include/Scripting/BaseScripting.h),
+[weather fields](https://github.com/Zolika1351/iv-sdk/blob/main/include/CWeather.h)
+and the [GTA IV bone identifiers](https://github.com/sannybuilder/library/blob/master/gta_iv/enums.json).
+
 ## Isolation and checks
 
 * Every launch starts from the release `gtaiv`, **all** current

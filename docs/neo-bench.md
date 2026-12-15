@@ -72,9 +72,9 @@ comes from the final environment.
 
 ## Temporal motion experiments
 
-The experiment uses the matching local `neo/temporal-motion` branches in
-the port and `vendor/x86recomp`. The engine commit in `X86RECOMP` is local.
-A fresh checkout needs that commit before following the manual build.
+Follow the [manual build](building.md) to fetch the engine ref and check
+out the exact revision specified in `X86RECOMP`. This includes the draw
+owner API and temporal capture support used by the port.
 After building the port and its pinned engine, run
 `tools/neo_bench/run validate --temporal full` to check the temporal path.
 These modes replace configuration b's upscaler and scale with

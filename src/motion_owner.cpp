@@ -5,17 +5,10 @@
 // owners (GTAIV_OBJECT_MOTION=1 or GTAIV_MFX_REACTIVE=1 with MetalFX);
 // GTAIV_MOTION_OWNERS=0 turns them off there (for comparisons).
 //
-// The main thread adds an entity to the draw list in one virtual call
-// (vtable +8Ch, thiscall, the entity in ecx): CPhysical's 00903B70, which
-// vehicles (008F2630), objects (008EAEA0) and cutscene objects (00A26100)
-// call for their main command, and CPed's 00940C60. The commands come from
-// a bump allocator (0085E390): two 2 MB buffers whose bases are the dwords
-// at 011D6120, [011D6134] the one being written, at offset [011D613C]
-// (back to 0 when full). So the commands made inside such a call are one
-// span of a buffer, noted here with the entity as each is allocated. The
-// render thread runs every command through one loop (0085E250, in
-// src/native.cpp; 0085E2D9 in the lifted one), its Execute (vtable +4,
-// thiscall) inside the owner of the span the command lies in.
+// One submission can emit multiple commands. Record the owner while
+// allocating those commands on the main thread, then restore it for the
+// duration of each Execute call on the render thread. Invalidate stale
+// entries when either command buffer is reused.
 //
 // A live pool slot identifies an entity by address, generation, pool and
 // model. Vehicles, peds and cutscene objects are tracked even without

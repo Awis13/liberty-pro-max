@@ -77,19 +77,26 @@ jitter** for eligible depth-writing draws. With either switch on, the port
 names the entity behind each draw ([`motion_owner.cpp`](../src/motion_owner.cpp)):
 it notes which draw-list commands each vehicle, pedestrian or cutscene object
 adds and makes the render thread run those commands under that owner
-(`gfx::SetDrawOwner`). A draw then pairs only with its own entity's draws of
-the previous frame, so two cars of one model passing each other, or a crowd
-in one outfit, no longer swap or exceed the group limit. Their draws are also
-captured when their shaders carry no material tag (props, hair). Set
-`GTAIV_MOTION_OWNERS=0`, or pass `--no-owners` to the runner, to compare
-against matching by place alone. Material tags in
+(`gfx::SetDrawOwner`). A named draw can pair only with the same owner's
+draws in the preceding frame. IDs include the pool, slot address, generation
+and model, so replacing an entity in its slot breaks the old history. Pool
+layout and globals follow the public IV-SDK [CPool](https://github.com/Zolika1351/iv-sdk/blob/main/include/CPool.h)
+and [CPools](https://github.com/Zolika1351/iv-sdk/blob/main/include/CPools.h)
+for 1.0.8.0. An unverified slot receives a temporary ID for that submission
+and cannot reuse previous motion. Vehicles, pedestrians and cutscene objects
+can also be captured without a material tag. Set `GTAIV_MOTION_OWNERS=0`,
+or pass `--no-owners` to the runner, to disable owner matching and that
+additional capture. Material tags in
 [`motion_tokens.h`](../src/motion_tokens.h) include vehicles and pedestrians
 drawn before lighting. The engine also considers skinned draws. It matches
 meshes across consecutive frames by buffer identity, versions and topology.
-For up to eight identical instances of one owner (or of draws without one), the renderer minimizes total squared
-travel, with a six-unit limit per pair. It rejects close alternatives,
-unequal counts and partial groups at the capture limit. A cut, skipped
-frame, streaming change or ambiguous match leaves camera motion in place.
+For up to eight identical instances of one owner (or of draws without one),
+the renderer minimizes total squared travel, with a six-unit limit per pair.
+It rejects unequal counts and partial groups at the capture limit. Near ties
+are rejected unless one named owner's submission order is within the cost
+tolerance. That shortcut assumes stable order for indistinguishable parts.
+A cut, skipped frame, streaming change or ambiguous match leaves camera
+motion in place.
 The optional mask starts with changes in depth since deferred lighting.
 It marks unmatched captures and invalid previous positions, even at
 unchanged depth. Valid depth-tested replay writes previous minus current UV.

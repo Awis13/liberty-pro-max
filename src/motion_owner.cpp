@@ -17,16 +17,14 @@
 // src/native.cpp; 0085E2D9 in the lifted one), its Execute (vtable +4,
 // thiscall) inside the owner of the span the command lies in.
 //
-// The owner is the entity's address with its model index ([+2E]):
-// vehicles and peds live in pools, so an address is reused only by a later
-// entity, and one of the same model taking a freed slot within a frame
-// costs that entity one frame of history. Vehicles, peds and cutscene
-// objects are tracked (their draws captured whatever their shaders); other
-// objects own their draws without being tracked.
+// A live pool slot identifies an entity by address, generation, pool and
+// model. Vehicles, peds and cutscene objects are tracked even without
+// shader tags. Other objects own their draws without forcing capture.
 
 #include "motion_owner.h"
 
 #include <algorithm>
+#include <iterator>
 #include <mutex>
 #include <vector>
 
@@ -56,9 +54,6 @@ struct Table {
 std::mutex g_mu;
 Table g_tables[2];
 
-// The entity whose commands the main thread is making (Scope).
-thread_local gfx::DrawOwner t_entity;
-
 bool On() {
   static const bool off = [] {
     const char* e = Env("MOTION_OWNERS");
@@ -67,33 +62,50 @@ bool On() {
   return !off && gfx::WantsDrawOwners();
 }
 
-bool Tracked(uint32_t vtable) {
-  switch (vtable) {
-    case 0x00D91524:  // CVehicle
-    case 0x00DB06AC:  // CAutomobile
-    case 0x00DCD9F4:  // CBike
-    case 0x00DCEFE4:  // CBoat
-    case 0x00D9D454:  // CHeli
-    case 0x00D9FC6C:  // CPlane
-    case 0x00DAFAAC:  // CTrain
-    case 0x00DAC904:  // CCutsceneObject
-      return true;
-    default:
-      return false;
+// IV-SDK CPools, 1.0.8.0 (image base 0x400000). The pool flag has the
+// generation used by a script handle (vehicles_misc.cpp) and a free bit.
+constexpr uint32_t kVehiclePool = 0x01252CD0, kPedPool = 0x018CB03C, kObjectPool = 0x01252B48;
+
+gfx::DrawOwner Identify(uint32_t entity, bool tracked) {
+  constexpr uint32_t pools[] = {kVehiclePool, kPedPool, kObjectPool};
+  for (uint64_t kind = 0; kind < std::size(pools); ++kind) {
+    const uint32_t pool = Rd32(pools[kind]);
+    if (!pool) continue;
+    const uint32_t base = Rd32(pool), stride = Rd32(pool + 12);
+    if (!base || !stride || entity < base || (entity - base) % stride) continue;
+    const uint32_t slot = (entity - base) / stride;
+    const uint32_t flags = Rd32(pool + 4);
+    if (!flags || slot >= Rd32(pool + 8)) continue;
+    const uint8_t generation = Rd8(flags + slot);
+    if (generation & 0x80) break;
+    const uint64_t id = (kind << 56) | (uint64_t(generation) << 48) |
+                        (uint64_t(Rd16(entity + 0x2E)) << 32) | entity;
+    return {id, tracked || pools[kind] != kObjectPool};
   }
+  // An unverified slot must not inherit history. Zero would allow matching
+  // by place, so give this submission a distinct ID outside the pool range.
+  static uint64_t transient = 1ull << 63;  // draw-list producer only
+  return {transient++, tracked};
 }
 
-// An entity's AddToDrawList: its commands are its own (nested calls for
-// the same entity, or another, restore the outer one after).
+// A cutscene object can call the physical wrapper for its main command.
+// Nested calls on that same entity retain both its identity and tracking.
+struct Submission {
+  uint32_t entity = 0;
+  gfx::DrawOwner owner{};
+};
+thread_local Submission current;
 struct Scope {
-  gfx::DrawOwner was;
-  bool on;
-  Scope(uint32_t entity, bool tracked) : was(t_entity), on(entity && On()) {
-    if (on) t_entity = {(uint64_t(Rd16(entity + 0x2E)) << 32) | entity, tracked};
+  Submission was = current;
+  Scope(uint32_t entity, bool tracked) {
+    if (!On() || !entity)
+      current = {};
+    else if (current.entity == entity)
+      current.owner.tracked |= tracked;
+    else
+      current = {entity, Identify(entity, tracked)};
   }
-  ~Scope() {
-    if (on) t_entity = was;
-  }
+  ~Scope() { current = was; }
 };
 
 gfx::DrawOwner Find(uint32_t command) {
@@ -122,12 +134,13 @@ void Allocated(uint32_t command) {
   if (index > 1) return;
   const uint32_t base = Rd32(kBuffers + 4 * index);
   Table& t = g_tables[index];
-  // Offsets only grow within a frame: one going back is the next frame
-  // in this buffer (or the buffer wrapping around, over its own commands).
-  const bool fresh = t.base != base || command < t.last;
+  // Positive-size commands advance strictly. After a single allocation
+  // the next cycle can start at the very same address, even if unowned.
+  const bool fresh = t.base != base || command <= t.last;
   t.last = command;
   const uint32_t end = base + Rd32(kWriteOffset);
-  const bool owned = t_entity.id && end > command;
+  const gfx::DrawOwner owner = current.owner;
+  const bool owned = owner.id && end > command;
   if (!fresh && !owned) return;
   std::lock_guard<std::mutex> l(g_mu);
   if (fresh) {
@@ -135,11 +148,11 @@ void Allocated(uint32_t command) {
     t.base = base;
   }
   if (!owned) return;
-  if (!t.spans.empty() && t.spans.back().end == command && t.spans.back().owner.id == t_entity.id &&
-      t.spans.back().owner.tracked == t_entity.tracked)
+  if (!t.spans.empty() && t.spans.back().end == command && t.spans.back().owner.id == owner.id &&
+      t.spans.back().owner.tracked == owner.tracked)
     t.spans.back().end = end;
   else
-    t.spans.push_back({command, end, t_entity});
+    t.spans.push_back({command, end, owner});
 }
 
 void Execute(Ctx& c, uint32_t target, uint32_t site) {
@@ -156,7 +169,7 @@ void Execute(Ctx& c, uint32_t target, uint32_t site) {
 // without CPhysical's).
 void f_00903B70_lifted(Ctx& c);
 void f_00903B70(Ctx& c) {
-  motion_owner::Scope s(c.ecx, c.ecx && motion_owner::Tracked(Rd32(c.ecx)));
+  motion_owner::Scope s(c.ecx, false);
   f_00903B70_lifted(c);
 }
 void f_00940C60_lifted(Ctx& c);

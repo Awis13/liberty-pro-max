@@ -590,9 +590,10 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
 
   // Advanced: the port's improvements, each on its own.
-  self.shadows = [self popup:@[ @"As in the game", @"High (twice the resolution)" ]
-                    selected:std::clamp<NSInteger>([d integerForKey:kShadowsKey], 0, 1)];
-  NSTextField* shadowNote = [NSTextField labelWithString:@"Sharper shadow edges; about 3 ms of GPU time a frame."];
+  self.shadows = [self popup:@[ @"As in the game", @"High (twice the resolution)",
+                                @"Balanced (1536)", @"Performance (1024)" ]
+                    selected:ShadowIndex(d)];
+  NSTextField* shadowNote = [NSTextField labelWithString:@"Balanced and Performance soften sun shadows to save GPU time."];
   self.reflections = [self popup:@[ @"As in the game", @"High (twice the resolution)" ]
                         selected:std::clamp<NSInteger>([d integerForKey:kReflectionsKey], 0, 1)];
   NSTextField* reflNote = [NSTextField labelWithString:@"Sharper reflections on water and cars."];

@@ -7,16 +7,9 @@ import cv2 as cv
 import numpy as np
 
 from isolation import require
-from metrics import read_scene
+from metrics import JOINTS, read_scene
 
 SCENES = ('night', 'joints', 'interface', 'glass', 'lod')
-JOINTS = {
-    417: 'pelvis', 418: 'left thigh', 419: 'left calf', 420: 'left foot', 421: 'left toe',
-    423: 'right thigh', 424: 'right calf', 425: 'right foot', 1200: 'right toe',
-    1202: 'spine', 1203: 'upper spine', 1204: 'neck', 1205: 'head',
-    1216: 'left clavicle', 1217: 'left upper arm', 1218: 'left forearm', 1219: 'left hand',
-    1223: 'right clavicle', 1224: 'right upper arm', 1225: 'right forearm', 1232: 'right hand',
-}
 
 
 def vehicle_samples(log, inputs):
@@ -47,21 +40,6 @@ def project_joint(point, vp, size):
     require(np.isfinite(p).all() and p[3] > 0, 'unprojectable joint')
     xy = ((p[:2]/p[3])*[.5, -.5]+.5)*size
     return xy, p[3]
-
-
-def joint_samples(log, positions):
-    entries = re.findall(r'bench: joint (\d+) (\d+) ([-.\d]+) ([-.\d]+) ([-.\d]+)', log)
-    require(len(entries) == len(positions)*len(JOINTS), 'incomplete skeleton')
-    result = [{} for _ in positions]
-    for index, tag, *xyz in entries:
-        i, bone = int(index), int(tag)
-        require(i < len(result) and bone in JOINTS and bone not in result[i], 'unknown or duplicate joint')
-        point = list(map(float, xyz))
-        require(math.dist(point, positions[i]) < 2, 'joint outside actor')
-        result[i][bone] = point
-    for pose in result:
-        require(math.dist(pose[417], pose[1205]) > .25, 'degenerate player skeleton')
-    return result
 
 
 def joint_checks(samples, frames, inputs, rows):
@@ -186,10 +164,22 @@ def interface_checks(folder, log, rows, read, panel, tests, details):
         details['pause_states'] == [0, 1, 0] and
         details['map']['changed_fraction'] > .5 and details['resumed']['scene_present'] and
         float(np.mean(cv.absdiff(images['resumed'][0][rect], closed[0][rect]).max(axis=2) > 30)) < .4)
+    visuals.append(panel(menu, 'Pause map · final'))
     if tests['pause menu changes the view and gameplay resumes']:
         tests['no temporal scene published for menu-only view'] = not (
             details['map']['scene_present'] or details['map']['motion_present'])
-    visuals += [panel(menu, 'Pause map · final'), panel(images['resumed'][0], 'Resumed gameplay')]
+        # The world may still be rendered behind an opaque pause screen.
+        # Check separation independently from the decision to use that frame.
+        scene = images['map'][1]
+        if scene is not None and closed[1] is not None:
+            background_delta = cv.absdiff(scene[rect], closed[1][rect]).max(axis=2)
+            details['map']['background_changed_fraction'] = float(np.mean(background_delta > 30))
+            details['map'].update(overlay_metrics(menu, scene, closed[1], rect))
+            tests['map remains separate from the underlying scene'] = (
+                details['map']['background_changed_fraction'] < .1 and
+                abs(details['map'].get('scene_projection', 1)) < .05)
+            visuals.append(panel(scene, 'Pause map · underlying scene'))
+    visuals.append(panel(images['resumed'][0], 'Resumed gameplay'))
     return visuals
 
 
@@ -279,6 +269,9 @@ def probe(folder, meta, rows, tests, notes, read, panel):
     details, visuals = {}, []
     if kind == 'interface':
         visuals = interface_checks(folder, log, rows, read, panel, tests, details)
+        if tests.get('no temporal scene published for menu-only view') is False:
+            notes.append('Temporal inputs remain available while paused. A future interpolator must also '
+                         'check the pause state and discard pairs spanning this transition.')
         notes.append('Phone and menu shots are separated in time. No adjacent-frame scores across pauses.')
     if kind == 'night':
         weather_checks(log, rows, tests)
@@ -303,7 +296,7 @@ def probe(folder, meta, rows, tests, notes, read, panel):
                     visuals.append(panel(read(j)['image'], f'Geometry transition · {j}'))
             notes.append('A triangle-count step and new mesh keys indicate a likely LOD transition, not an engine LOD ID.')
     if kind == 'joints':
-        poses = joint_samples(log, meta['positions'])
+        poses = meta['joint_positions']
         frames = (read(i) for i in range(len(rows)))
         details = joint_checks(poses, frames, meta['scene_inputs'], rows)
         tests['every joint has at least two comparable pairs'] = all(

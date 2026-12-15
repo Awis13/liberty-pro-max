@@ -173,6 +173,30 @@ def check_motion(stats, samples, objects, mask):
                 'no visible geometry in mask replay')
 
 
+JOINTS = {
+    417: 'pelvis', 418: 'left thigh', 419: 'left calf', 420: 'left foot', 421: 'left toe',
+    423: 'right thigh', 424: 'right calf', 425: 'right foot', 1200: 'right toe',
+    1202: 'spine', 1203: 'upper spine', 1204: 'neck', 1205: 'head',
+    1216: 'left clavicle', 1217: 'left upper arm', 1218: 'left forearm', 1219: 'left hand',
+    1223: 'right clavicle', 1224: 'right upper arm', 1225: 'right forearm', 1232: 'right hand',
+}
+
+
+def joint_samples(log, positions):
+    entries = re.findall(r'bench: joint (\d+) (\d+) ([-.\d]+) ([-.\d]+) ([-.\d]+)', log)
+    require(len(entries) == len(positions)*len(JOINTS), 'incomplete skeleton')
+    result = [{} for _ in positions]
+    for index, tag, *xyz in entries:
+        i, bone = int(index), int(tag)
+        require(i < len(result) and bone in JOINTS and bone not in result[i], 'unknown or duplicate joint')
+        point = list(map(float, xyz))
+        require(math.dist(point, positions[i]) < 2, 'joint outside actor')
+        result[i][bone] = point
+    for pose in result:
+        require(math.dist(pose[417], pose[1205]) > .25, 'degenerate player skeleton')
+    return result
+
+
 def verify_shots(folder, meta, env):
     log = (folder / 'game.log').read_text(errors='replace')
     startup = (folder / 'startup.log').read_text(errors='replace')
@@ -211,6 +235,8 @@ def verify_shots(folder, meta, env):
                     'player motion not confirmed')
             positions.append([float(x), float(y), float(z)])
         require(all(math.dist(a, b) > .01 for a, b in zip(positions, positions[1:])), 'stationary player')
+    if kind == 'joints':
+        meta['joint_positions'] = joint_samples(log, meta['positions'])
     meta['presents'] = [int(n) for n, _ in shots]
     meta['resets'] = []
     if env.get('GTAIV_SHOT_SCENE') == '1':

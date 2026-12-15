@@ -8,7 +8,8 @@ except ModuleNotFoundError:
     have_images = False
 else:
     have_images = True
-    from scene_probes import (JOINTS, glass_checks, joint_checks, joint_samples, lod_checks,
+    from metrics import JOINTS, joint_samples
+    from scene_probes import (glass_checks, joint_checks, lod_checks,
                               overlay_metrics, road_residual, vehicle_samples, weather_checks)
 
 

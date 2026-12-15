@@ -266,8 +266,16 @@ void JointSample(Ctx& c, uint32_t base, uint32_t ped, int shot) {
   for (auto bone : bones) {
     std::memset(GPtr(out), 0, 16);
     Native(c, base, GET_PED_BONE_POSITION, {ped, bone, 0, 0, 0, out});
-    WarnF("gtaiv: bench: joint %d %u %.6f %.6f %.6f\n", shot, bone, Float(Rd32(out)),
-          Float(Rd32(out + 4)), Float(Rd32(out + 8)));
+    // A native with one Vector3 output uses the context's aligned
+    // scratch vector. Only accept it for the output we supplied.
+    const uint32_t count = Rd32(base + 0x0C);
+    if (count && (count != 1 || Rd32(base + 0x10) != out)) {
+      WarnF("gtaiv: bench: invalid vector result for joint %u\n", bone);
+      return;
+    }
+    const uint32_t xyz = count ? base + 0x20 : out;
+    WarnF("gtaiv: bench: joint %d %u %.6f %.6f %.6f\n", shot, bone, Float(Rd32(xyz)),
+          Float(Rd32(xyz + 4)), Float(Rd32(xyz + 8)));
   }
 }
 

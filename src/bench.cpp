@@ -7,7 +7,7 @@
 //   GTAIV_BENCH=x,y,z,heading[,hour,weather]: the scene;
 //   GTAIV_BENCH=log: only the player's position and heading every 2 s
 //   (logged after placing too).
-//   GTAIV_BENCH_MOTION=drive or sprint with a placement: three motion
+//   GTAIV_BENCH_MOTION=drive, sprint or crossing with a placement: motion
 //   screenshots for tools/neo_bench, once the player is moving.
 //
 // And, unless GTAIV_PLAY_LOG=0, every 5 s of play a line in the game's log
@@ -24,6 +24,8 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "runtime/hle/present.h"
 #include "runtime/lifted.h"
@@ -73,6 +75,13 @@ enum : uint32_t {
   SET_CAR_FORWARD_SPEED = 0x65BB0060,
   SET_CHAR_COMPONENT_VARIATION = 0x71A52973,
   GET_CHAR_SPEED = 0x3E156AFC,
+  GET_CAR_SPEED = 0x16DD2D00,
+  GET_CAR_COORDINATES = 0x2D432EAB,
+  GET_CAR_MODEL = 0x5FF84497,
+  IS_THIS_MODEL_A_CAR = 0x6EA92FD5,
+  IS_CAR_DEAD = 0x2AAB340A,
+  DOES_VEHICLE_EXIST = 0x67A42263,
+  SET_CHAR_VISIBLE = 0x04CF0105,
   GET_CAR_CHAR_IS_USING = 0x1B067237,
 };
 
@@ -100,7 +109,7 @@ uint32_t Native(Ctx& c, uint32_t base, uint32_t hash, std::initializer_list<uint
 
 struct Scene {
   bool log = false;
-  bool drive = false, sprint = false;
+  bool drive = false, sprint = false, crossing = false;
   float x = 0, y = 0, z = 0, heading = 0;
   int hour = -1, weather = -1;
 };
@@ -116,12 +125,108 @@ const Scene& Config() {
     }
     std::sscanf(e, "%f,%f,%f,%f,%d,%d", &s.x, &s.y, &s.z, &s.heading, &s.hour, &s.weather);
     if (const char* motion = std::getenv("GTAIV_BENCH_MOTION")) {
+      s.crossing = !std::strcmp(motion, "crossing");
       s.drive = !std::strcmp(motion, "drive");
       s.sprint = !std::strcmp(motion, "sprint");
     }
     return s;
   }();
   return s;
+}
+
+// IV-SDK CVehicle and CVehicleWheel. Record physics separately from the
+// GPU field so a sliding or locked wheel is distinguishable from a bad
+// motion vector. Called only after checking both live script handles.
+void WheelSample(uint32_t car, unsigned shot) {
+  const uint32_t pool = Rd32(0x01252CD0);
+  if (!pool || (car >> 8) >= Rd32(pool + 8)) return;
+  const uint32_t vehicle = Rd32(pool) + (car >> 8) * Rd32(pool + 12);
+  const uint32_t wheels = Rd32(vehicle + 0xFD0);
+  if (!wheels || Rd32(vehicle + 0xFD4) != 4) return;
+  for (int j = 0; j < 4; ++j) {
+    const uint32_t w = wheels + j * 0x170;
+    WarnF("gtaiv: bench: wheel %u car %08X index %d pos %.3f,%.3f,%.3f radius %.4f angle %.6f speed %.4f\n",
+          shot, car, j, Float(Rd32(w + 0x60)), Float(Rd32(w + 0x64)), Float(Rd32(w + 0x68)),
+          Float(Rd32(w + 8)), Float(Rd32(w + 0x7C)), Float(Rd32(w + 0x80)));
+  }
+}
+
+// Fixed side view at the S1 street. Reuse two live, streamed instances
+// of one car model. The two lanes have opposite world X velocities.
+void Crossing(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t frames) {
+  static uint32_t cars[2]{}, model = 0;
+  static unsigned shot = 0;
+  if (shot >= 15 || frames < 270) return;
+  const uint32_t out = base + kOut;
+  auto live = [&](uint32_t car) {
+    return (Native(c, base, DOES_VEHICLE_EXIST, {car}) & 0xff) &&
+           !(Native(c, base, IS_CAR_DEAD, {car}) & 0xff);
+  };
+  auto carModel = [&](uint32_t car) {
+    Native(c, base, GET_CAR_MODEL, {car, out});
+    return Rd32(out);
+  };
+  if (!model) {
+    if (frames % 15) return;
+    // The slot and flag form the same script handle as in vehicles_misc.cpp.
+    const uint32_t pool = Rd32(0x01252CD0);
+    if (!pool) return;
+    const uint32_t flags = Rd32(pool + 4), count = Rd32(pool + 8);
+    if (!flags || count > 4096) return;
+    std::vector<std::pair<uint32_t, uint32_t>> candidates;
+    for (uint32_t i = 0; i < count && !model; ++i) {
+      const uint8_t flag = Rd8(flags + i);
+      const uint32_t car = i << 8 | flag;
+      if ((flag & 0x80) || !car || !live(car)) continue;
+      Native(c, base, GET_CAR_SPEED, {car, out});
+      if (!(Float(Rd32(out)) > 1.f)) continue;
+      const uint32_t hash = carModel(car);
+      if (!hash || !(Native(c, base, IS_THIS_MODEL_A_CAR, {hash}) & 0xff)) continue;
+      for (auto [other, h] : candidates) {
+        if (hash == h) {
+          cars[0] = other;
+          cars[1] = car;
+          model = hash;
+          break;
+        }
+      }
+      candidates.emplace_back(car, hash);
+    }
+    if (!model) return;
+    Native(c, base, SET_CHAR_VISIBLE, {ped, 0});
+    for (int i = 0; i < 2; ++i) {
+      const uint32_t car = cars[i];
+      Native(c, base, SET_CAR_COORDINATES,
+             {car, Bits(s.x + (i ? 6.f : -6.f)), Bits(i ? 1500.8f : 1497.17f), Bits(18.65f)});
+      Native(c, base, SET_CAR_HEADING, {car, Bits(i ? 90.f : 270.f)});
+      Native(c, base, SET_CAR_ON_GROUND_PROPERLY, {car});
+      Native(c, base, SET_CAR_FORWARD_SPEED, {car, Bits(8.f)});
+    }
+    WarnF("gtaiv: bench: crossing ready %08X %08X %08X\n", model, cars[0], cars[1]);
+    return;
+  }
+  float xyz[2][3];
+  for (int i = 0; i < 2; ++i) {
+    const uint32_t car = cars[i];
+    if (!live(car) || carModel(car) != model) {
+      WarnF("gtaiv: bench: crossing lost actor\n");
+      shot = 15;
+      return;
+    }
+    Native(c, base, GET_CAR_COORDINATES, {car, out, out + 4, out + 8});
+    for (int j = 0; j < 3; j++) xyz[i][j] = Float(Rd32(out + 4 * j));
+    // Let the foreground car roll under physics. Keep the second car in
+    // its lane against AI steering and check both trajectories afterwards.
+    if (i) Native(c, base, SET_CAR_HEADING, {car, Bits(90.f)});
+    Native(c, base, GET_CAR_SPEED, {car, out});
+    if (Float(Rd32(out)) < 6.f) Native(c, base, SET_CAR_FORWARD_SPEED, {car, Bits(8.f)});
+  }
+  if (!shot && xyz[1][0] - xyz[0][0] > 5.2f) return;
+  for (int i = 0; i < 2; ++i)
+    WarnF("gtaiv: bench: crossing %u lane %d model %08X handle %08X at %.4f,%.4f,%.4f\n",
+          shot, i, model, cars[i], xyz[i][0], xyz[i][1], xyz[i][2]);
+  for (uint32_t car : cars) WheelSample(car, shot);
+  hle::RequestShot("motion-" + std::to_string(shot++) + ".bmp");
 }
 
 // Short, isolated image checks. Wait for streaming and for a moving
@@ -277,6 +382,8 @@ void f_008A1860(Ctx& c) {
       Native(c, base, SET_CAM_BEHIND_PED, {ped});
       WarnF("gtaiv: bench: player placed at %.2f,%.2f,%.2f heading %.1f\n", s.x, s.y, s.z,
             s.heading);
+    } else if (s.crossing) {
+      Crossing(c, base, ped, s, frames);
     } else if (s.drive || s.sprint) {
       MotionScene(c, base, ped, s, frames);
     } else if (frames % 240 == 0) {

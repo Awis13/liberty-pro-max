@@ -142,6 +142,28 @@ plus the motion vector. Occlusion, postprocessing, UI and lighting can
 change the colour even for correct vectors. A stable gameplay handle
 alone does not identify a particular mesh in the render queue.
 
+### Side view of two cars
+
+`tools/neo_bench/run shots --scene crossing` records 15 consecutive
+presents (about 235 MiB) with the same settings. In the isolated test
+only, the player is hidden and two already moving cars of the same model
+are placed in opposing lanes. The far car has its heading constrained.
+The runner checks both handles and the model throughout, a change in
+longitudinal order, separate lanes and significant rotation of the two
+camera-facing wheels of the near car. Traffic can invalidate a run.
+
+The summary records world coordinates in `lanes` and foreground wheel
+angles in radians in `wheel_angles`, indexed by wheel then shot. Use
+wrapped differences between successive angles. See the IV-SDK
+[vehicle layout](https://github.com/Zolika1351/iv-sdk/blob/main/include/CVehicle.h)
+and [native identifiers](https://github.com/Zolika1351/iv-sdk/blob/main/include/Scripting/NativeHashes.h).
+For image checks, multiply the UV vectors by the input width and height.
+A near car moving right has negative horizontal backward motion on its
+body. Expect the opposite on visible parts of the far car. Compare local
+rotation at each rim to the foreground wheel angles. Camera perspective,
+steering and occlusion limit a 2D fit. The runner validates the recording,
+leaving pixel correspondence and angular error for offline analysis.
+
 Native references for the scenes include
 [vehicle lookup](https://happinessmp.net/natives/GET_CLOSEST_CAR/),
 [vehicle placement](https://happinessmp.net/natives/SET_CAR_COORDINATES/),

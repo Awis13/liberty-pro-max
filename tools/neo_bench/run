@@ -110,7 +110,8 @@ def monitor(game, folder, meta):
             if shots == 'sprint' and not sent and 'bench: motion ready' in text:
                 (folder / 'pad.txt').write_text('stick leftx 1 8\nstick rightx -0.26 8\npad a 8\n')
                 sent = True
-            if text.count('gfx: motion shot ') >= 3:
+            require('crossing lost actor' not in text, 'crossing lost actor')
+            if text.count('gfx: motion shot ') >= (15 if shots == 'crossing' else 3):
                 return
             continue
         if scene is None:
@@ -210,7 +211,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', nargs='?', default='cold',
                         choices=('cold', 'warm', 'validate', 'user', 'prime', 'shots'))
-    parser.add_argument('--scene', choices=('drive', 'sprint'), help='shots only, no benchmark')
+    parser.add_argument('--scene', choices=('drive', 'sprint', 'crossing'), help='shots only, no benchmark')
     parser.add_argument('--lean', action='store_true', help='cold only, retain just FPS reports')
     parser.add_argument('--temporal', choices=('baseline', 'mask', 'objects', 'both', 'full'),
                         help='test temporal scaling at 67%% (full adds scale-aware sampling to both)')
@@ -218,7 +219,7 @@ def main():
                         help='object motion without draw owners (GTAIV_MOTION_OWNERS=0), for comparisons')
     args = parser.parse_args()
     if bool(args.scene) != (args.mode == 'shots') or (args.scene and args.temporal):
-        parser.error('use shots --scene {drive,sprint} without --temporal')
+        parser.error('use shots --scene {drive,sprint,crossing} without --temporal')
     if args.scene:
         args.temporal = 'full'
     if args.temporal and args.mode == 'user':
@@ -263,7 +264,7 @@ def main():
             write_json(folder / 'summary.json', meta)
             if not args.scene:
                 (folder / 'summary.md').write_text(markdown(meta))
-        print("OK, three consecutive motion shots" if args.scene else f"OK, common reports {meta['common_fps']:.2f} fps")
+        print("OK, consecutive motion shots" if args.scene else f"OK, common reports {meta['common_fps']:.2f} fps")
     finally:
         os.close(lock)
 

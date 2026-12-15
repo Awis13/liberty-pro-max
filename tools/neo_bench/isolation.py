@@ -224,10 +224,12 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
     if validation:
         env.update(MTL_DEBUG_LAYER='1', MTL_DEBUG_LAYER_ERROR_MODE='nslog')
     if shots:
-        require(shots in ('sprint', 'drive') and not diagnostic and validation and temporal == 'full',
+        require(shots in ('sprint', 'drive', 'crossing') and not diagnostic and validation and temporal == 'full',
                 'invalid screenshot configuration')
         env.update(GTAIV_BENCH_MOTION=shots, GTAIV_SHOT_MOTION='1', GTAIV_FPS_LIMIT='30',
                    GTAIV_FPS_REPORT='0', GTAIV_MOTION_BLUR='0', GTAIV_DEPTH_OF_FIELD='0')
+        if shots == 'crossing':
+            env.update(GTAIV_BENCH='-421.9,1492.8,18.9,0,13,1')
         if shots == 'sprint':
             env.update(GTAIV_BENCH='557.1,293.4,8.9,157,14,0', GTAIV_TEST_PAD='1', GTAIV_ALWAYS_RUN='1',
                        GTAIV_INPUT_LIVE=str(folder / 'pad.txt'))

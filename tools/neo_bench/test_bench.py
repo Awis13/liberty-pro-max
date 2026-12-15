@@ -10,7 +10,7 @@ from unittest.mock import patch
 from frames import Frames, bootstrap, low, stable
 from isolation import BENCH, DOMAIN, NAME, SAFE, check_games, guard, prepare_env, verify_snapshot
 from metrics import (PLACED, check_motion, check_sampling, effective, gpu_clock, motion_samples,
-                     scene_checks, system_metrics, verify_shots)
+                     scene_checks, system_metrics, verify_crossing, verify_shots, wheel_angles)
 
 
 class FrameTests(unittest.TestCase):
@@ -138,6 +138,35 @@ unrecognized text
 
 
 class HostTests(unittest.TestCase):
+    def test_crossing(self):
+        track = ''.join(
+            f'gtaiv: bench: crossing {i} lane {lane} model AAAAAAAA handle 0000000{lane+1} '
+            f'at {x},{lane*3},1.0\n'
+            for i in range(15) for lane, x in enumerate((i-7, 7-i)))
+        meta = {}
+        verify_crossing(track, meta, 15)
+        self.assertEqual(meta['handles'], ['00000001', '00000002'])
+        self.assertEqual(meta['lanes'][0][7], [0, 0, 1])
+        for bad in (track.replace('00000002', '00000001'), track.replace('AAAAAAAA', 'BBBBBBBB', 1),
+                    track.replace('00000002', '00000003', 1), track.replace('lane 0', 'lane 1', 1),
+                    track.replace('at 7,3,', 'at 4,3,'), track.replace(',3,1.0', ',1,1.0'),
+                    track.split('\n', 1)[1]):
+            with self.assertRaises(RuntimeError):
+                verify_crossing(bad, {}, 15)
+        with self.assertRaises(RuntimeError):
+            verify_crossing('\n'.join(track.splitlines()[:8]), {}, 4)
+
+    def test_wheel_reference(self):
+        log = ''.join(f'gtaiv: bench: wheel {i} car 00000002 index {j} pos 0,0,0 radius 0.3 '
+                      f'angle {angle} speed -20.0\n'
+                      for i, angle in enumerate([1.0, 0.0, -1.0]) for j in range(4))
+        self.assertEqual(wheel_angles(log, '00000002', 3)[2], [1, 0, -1])
+        for bad in (log.replace('index 3', 'index 2', 1), log.replace('00000002', '00000003', 1),
+                    log.replace('angle 1.0', 'angle 3.14').replace('angle 0.0', 'angle -3.14')
+                    .replace('angle -1.0', 'angle 3.14')):
+            with self.assertRaises(RuntimeError):
+                wheel_angles(bad, '00000002', 3)
+
     def test_motion_shots(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)

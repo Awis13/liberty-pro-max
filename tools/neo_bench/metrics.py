@@ -182,20 +182,27 @@ def verify_shots(folder, meta, env):
     eff = meta['effective'] = effective(log, env)
     require(eff['upscaler'] == 'MetalFX (temporal)' and eff['output'] == [1920, 1200], 'wrong scaler')
     check_sampling(log, eff['scale'], True)
-    samples = re.findall(r'gtaiv: bench: motion (drive|sprint) (\d) at ([-.\d]+),([-.\d]+),([-.\d]+) '
-                         r'speed ([.\d]+) handle ([0-9A-F]{8})', log)
-    shots = re.findall(r'gfx: motion shot (\d+) (motion-\d\.bmp)', log)
-    require(len(samples) == len(shots) == 3, 'missing scene readback or screenshot')
-    handle = meta['actor_handle'] = samples[0][-1]
-    require(handle not in ('00000000', 'FFFFFFFF') and all(s[-1] == handle for s in samples),
-            'invalid or changing actor handle')
-    meta['positions'] = positions = []
+    shots = re.findall(r'gfx: motion shot (\d+) (motion-\d+\.bmp)', log)
+    if meta['shots'] == 'crossing':
+        require(len(shots) == 15, 'incomplete crossing sequence')
+        verify_crossing(log, meta, len(shots))
+        meta['wheel_angles'] = wheel_angles(log, meta['handles'][0], len(shots))
+    else:
+        samples = re.findall(r'gtaiv: bench: motion (drive|sprint) (\d) at ([-.\d]+),([-.\d]+),([-.\d]+) '
+                             r'speed ([.\d]+) handle ([0-9A-F]{8})', log)
+        require(len(samples) == len(shots) == 3, 'missing scene readback or screenshot')
+        handle = meta['actor_handle'] = samples[0][-1]
+        require(handle not in ('00000000', 'FFFFFFFF') and all(s[-1] == handle for s in samples),
+                'invalid or changing actor handle')
+        meta['positions'] = positions = []
+        for i, (scene, index, x, y, z, speed, _) in enumerate(samples):
+            require(scene == meta['shots'] and int(index) == i and float(speed) > (7 if scene == 'drive' else 3),
+                    'player motion not confirmed')
+            positions.append([float(x), float(y), float(z)])
+        require(all(math.dist(a, b) > .01 for a, b in zip(positions, positions[1:])), 'stationary player')
     meta['presents'] = [int(n) for n, _ in shots]
-    for i, ((frame, name), (scene, index, x, y, z, speed, _)) in enumerate(zip(shots, samples)):
+    for i, (frame, name) in enumerate(shots):
         require(int(frame) == int(shots[0][0]) + i and name == f'motion-{i}.bmp', 'nonconsecutive shots')
-        require(scene == meta['shots'] and int(index) == i and float(speed) > (7 if scene == 'drive' else 3),
-                'player motion not confirmed')
-        positions.append([float(x), float(y), float(z)])
         with (folder / name).open('rb') as f:
             bmp = f.read(26)
         require(bmp[:2] == b'BM' and list(struct.unpack_from('<ii', bmp, 18)) == eff['output'], 'bad screenshot')
@@ -204,7 +211,43 @@ def verify_shots(folder, meta, env):
             w, h, mask, reset = struct.unpack('<4I', f.read(16))
         require([w, h] == eff['render'] and mask == 1 and not reset and path.stat().st_size == 80 + w * h * 9,
                 'missing mask, camera cut or invalid motion readback')
-    require(all(math.dist(a, b) > .01 for a, b in zip(positions, positions[1:])), 'stationary player')
+
+
+def verify_crossing(log, meta, count):
+    rows = re.findall(r'gtaiv: bench: crossing (\d+) lane ([01]) model ([0-9A-F]{8}) handle ([0-9A-F]{8}) '
+                      r'at ([-.\d]+),([-.\d]+),([-.\d]+)', log)
+    require(len(rows) == count * 2, 'missing crossing telemetry')
+    model, handles = rows[0][2], [rows[0][3], rows[1][3]]
+    require(handles[0] != handles[1] and not {'00000000', 'FFFFFFFF'}.intersection([model, *handles]),
+            'invalid cars')
+    lanes = [[], []]
+    for n, (index, lane, m, handle, x, y, z) in enumerate(rows):
+        i = n % 2
+        require(int(index) == n // 2 and int(lane) == i and handle == handles[i] and m == model,
+                'crossing identity changed')
+        lanes[i].append([float(x), float(y), float(z)])
+    for lane, sign in zip(lanes, [1, -1]):
+        require(all((b[0] - a[0]) * sign > .01 for a, b in zip(lane, lane[1:])), 'wrong direction')
+    near, far = lanes
+    require(near[0][0] < far[0][0] and near[-1][0] > far[-1][0] and
+            all(b[1] - a[1] > 2 for a, b in zip(near, far)), 'cars did not pass in separate lanes')
+    meta.update(car_model=model, handles=handles, lanes=lanes)
+
+
+def wheel_angles(log, handle, count):
+    # The far car has its heading constrained. Only the near car provides
+    # a reference for the rotation of the two wheels facing the camera.
+    rows = re.findall(r'gtaiv: bench: wheel (\d+) car ' + re.escape(handle) +
+                      r' index ([0-3]) pos [^\n]+? angle ([-.\d]+) speed ', log)
+    require(len(rows) == count * 4, 'incomplete foreground wheel data')
+    angles = [[] for _ in range(4)]
+    for n, (shot, wheel, angle) in enumerate(rows):
+        require(int(shot) == n // 4 and int(wheel) == n % 4, 'wheel sample order changed')
+        angles[n % 4].append(float(angle))
+    for track in angles[2:]:
+        require(sum(abs(math.remainder(b - a, math.tau)) for a, b in zip(track, track[1:])) > 1,
+                'no significant foreground rotation')
+    return angles
 
 
 def analyze(folder, meta, env):

@@ -201,6 +201,8 @@ def verify_shots(folder, meta, env):
             positions.append([float(x), float(y), float(z)])
         require(all(math.dist(a, b) > .01 for a, b in zip(positions, positions[1:])), 'stationary player')
     meta['presents'] = [int(n) for n, _ in shots]
+    if env.get('GTAIV_SHOT_SCENE') == '1':
+        meta['scene_inputs'] = []
     for i, (frame, name) in enumerate(shots):
         require(int(frame) == int(shots[0][0]) + i and name == f'motion-{i}.bmp', 'nonconsecutive shots')
         with (folder / name).open('rb') as f:
@@ -211,6 +213,74 @@ def verify_shots(folder, meta, env):
             w, h, mask, reset = struct.unpack('<4I', f.read(16))
         require([w, h] == eff['render'] and mask == 1 and not reset and path.stat().st_size == 80 + w * h * 9,
                 'missing mask, camera cut or invalid motion readback')
+        if env.get('GTAIV_SHOT_SCENE') == '1':
+            inputs = meta['scene_inputs']
+            scene = read_scene(folder / (name + '.motion.scene'), eff['output'])
+            require(not inputs or scene['serial'] > inputs[-1]['serial'], 'stale scene copy')
+            inputs.append(scene)
+            if meta['shots'] == 'crossing' and scene['reversed'] and (w, h) == (1286, 804):
+                scene['body_motion'] = crossing_motion(path, meta['lanes'], i)
+
+
+def read_scene(path, output):
+    header = struct.Struct('<4IQ20f')
+    with path.open('rb') as f:
+        data = f.read(header.size)
+    require(len(data) == header.size, 'short scene header')
+    version, w, h, reverse, serial, x, y, near, far, *matrix = header.unpack(data)
+    require(version == 1 and [w, h] == output and reverse in (0, 1) and serial > 0
+            and path.stat().st_size == header.size + w * h * 4, 'invalid scene dimensions or format')
+    require(all(math.isfinite(v) for v in [x, y, near, far, *matrix]) and max(abs(x), abs(y)) <= .5
+            and 0 < near < far and any(matrix), 'invalid scene camera')
+    return dict(serial=serial, reversed=bool(reverse), jitter=[x, y], near=near, far=far, world_to_clip=matrix)
+
+
+def crossing_motion(path, lanes, index):
+    # Fixed side camera at 1286x804. Select regions by lane and reverse
+    # depth before inspecting motion. Traffic or a different body shape
+    # can enter these windows, so report samples rather than certifying
+    # every pixel in them as a particular vehicle.
+    data = path.read_bytes()
+    w, h = 1286, 804
+    depth = memoryview(data)[80 + 4*w*h:80 + 8*w*h].cast('f')
+    mask = memoryview(data)[80 + 8*w*h:]
+    vector = struct.Struct('<ee')
+    reports = []
+    windows = [(107, 160, 225, 350, .00455, .00645), (78, 136, 186, 265, .00364, .0044)]
+    for lane, (scale, radius, top, bottom, lo, hi) in enumerate(windows):
+        cx = w / 2 + (lanes[lane][index][0] + 421.9) * scale
+        left, right = max(0, math.floor(cx-radius)+1), min(w, math.ceil(cx+radius))
+        rows = []
+        for y in range(top, bottom):
+            # Two-pixel erosion on all four sides excludes silhouettes.
+            row = {x for x in range(left, right) if lo < depth[y*w+x] < hi}
+            rows.append({x for x in row if x-2 in row and x-1 in row and x+1 in row and x+2 in row})
+        counts = dict(samples=0, opposite=0, masked=0, stationary_unmasked=0, largest_patch=0)
+        still = set()
+        for j in range(2, len(rows)-2):
+            for x in set.intersection(*rows[j-2:j+3]):
+                pixel = (j+top)*w+x
+                dx, dy = vector.unpack_from(data, 80 + 4*pixel)
+                require(math.isfinite(dx) and math.isfinite(dy), 'invalid vehicle motion')
+                counts['samples'] += 1
+                counts['opposite'] += dx*w * (1 if lane == 0 else -1) > 1
+                counts['masked'] += mask[pixel] != 0
+                if not mask[pixel] and math.hypot(dx*w, dy*h) < 1:
+                    still.add(pixel)
+        counts['stationary_unmasked'] = len(still)
+        while still:
+            stack = [still.pop()]
+            size = 0
+            while stack:
+                pixel = stack.pop()
+                size += 1
+                for delta in (-w-1, -w, -w+1, -1, 1, w-1, w, w+1):
+                    if pixel + delta in still:
+                        still.remove(pixel + delta)
+                        stack.append(pixel + delta)
+            counts['largest_patch'] = max(counts['largest_patch'], size)
+        reports.append(counts)
+    return reports
 
 
 def verify_crossing(log, meta, count):
@@ -288,6 +358,10 @@ def analyze(folder, meta, env):
         start = meta['window_unix_s'] - frames.epoch
         stats = frames.report(start, meta['duration_s'])
         meta['frames'] = stats
+        display = stats['display']
+        if display is not None:
+            require(not display['missing'] and display['results'] == {'hidden': stats['frames']},
+                    'missing or unexpected display feedback in hidden run')
         if meta.get('temporal'):
             check_motion(stats, meta['motion_samples'], env['GTAIV_OBJECT_MOTION'] == '1', mask)
         require(not any(stats['missing'].values()) and not stats['unknown_ids']

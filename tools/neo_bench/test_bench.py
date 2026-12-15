@@ -10,10 +10,25 @@ from unittest.mock import patch
 from frames import Frames, bootstrap, low, stable
 from isolation import BENCH, DOMAIN, NAME, SAFE, check_games, guard, prepare_env, verify_snapshot
 from metrics import (PLACED, check_motion, check_sampling, effective, gpu_clock, motion_samples,
-                     scene_checks, system_metrics, verify_crossing, verify_shots, wheel_angles)
+                     crossing_motion, scene_checks, system_metrics, verify_crossing, verify_shots, wheel_angles)
 
 
 class FrameTests(unittest.TestCase):
+    def test_display_callbacks(self):
+        frames = Frames(['p 1 0 16 1 1 1', 'p 2 .016 16 1 1 1', 'p 3 .032 16 1 1 1',
+                         'd 3 2.032 2.052 shown', 'd 2 2.016 0 unavailable', 'd 1 2 2.012 shown'])
+        info = frames.report(0, 1)['display']
+        self.assertEqual(info['results'], {'shown': 2, 'unavailable': 1})
+        self.assertAlmostEqual(info['interval_p99_ms'], 40)
+        self.assertAlmostEqual(info['present_to_display_p95_ms'], 20)
+        hidden = Frames(['p 1 0 20 1 1 1', 'p 2 .02 20 1 1 1', 's 0', 'd 1 1 0 hidden'])
+        info = hidden.report(0, 1)['display']
+        self.assertIsNone(info['interval_p99_ms'])
+        self.assertIsNone(info['present_to_display_p95_ms'])
+        self.assertEqual(info['missing'], 1)
+        self.assertIsNone(Frames(['p 1 0 16 1 1 1', 's 0']).report(0, 1)['display'])
+        self.assertEqual(Frames(['d 3 2 1 shown', 'd 2 1 0 shown', 'd 1 0 nan hidden']).malformed, 3)
+
     def test_motion_records(self):
         data = Frames(['p 0 0 20 1 1 1', 'm 0 9 99 0 9 3 6 1 0 8 9',
                        'm 1 5 50 3 2 2 0 0 1 2.5 0.1', 'p 1 1 20 1 1 1',
@@ -167,6 +182,25 @@ class HostTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 wheel_angles(bad, '00000002', 3)
 
+    def test_crossing_motion(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'frame.motion'
+            w, h = 1286, 804
+            data = bytearray(80 + 9*w*h)
+            for y in range(280, 290):
+                for x in range(620, 630):
+                    pixel = y*w+x
+                    struct.pack_into('<f', data, 80 + 4*w*h + 4*pixel, .0057)
+                    dx = 0 if 623 <= x < 626 else (-20 if x < 627 else 20)
+                    struct.pack_into('<ee', data, 80 + 4*pixel, dx/w, 0)
+                    if y == 284:
+                        data[80 + 8*w*h + pixel] = 255
+            path.write_bytes(data)
+            near, far = crossing_motion(path, [[[-421.9]], [[-421.9]]], 0)
+            self.assertEqual(near, dict(samples=36, opposite=6, masked=6,
+                                        stationary_unmasked=15, largest_patch=9))
+            self.assertEqual(far['samples'], 0)
+
     def test_motion_shots(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
@@ -191,6 +225,18 @@ gfx: MetalFX reactive mask active with lighting depth
             log = folder / 'game.log'
             log.write_text(scene)
             verify_shots(folder, dict(shots='drive'), env)
+            diagnostic = dict(env, GTAIV_SHOT_SCENE='1')
+            for i in range(3):
+                with (folder / f'motion-{i}.bmp.motion.scene').open('wb') as f:
+                    f.write(struct.pack('<4IQ20f', 1, 1920, 1200, 1, 2 * i + 1, .2, -.3,
+                                        .05, 1000, *([1., 0., 0., 0.] * 4)))
+                    f.truncate(104 + 1920 * 1200 * 4)
+            verify_shots(folder, dict(shots='drive'), diagnostic)
+            with (folder / 'motion-2.bmp.motion.scene').open('r+b') as f:
+                f.seek(16)
+                f.write(struct.pack('<Q', 3))
+            with self.assertRaises(RuntimeError):
+                verify_shots(folder, dict(shots='drive'), diagnostic)
             for bad in (scene.replace('shot 23', 'shot 25'), scene.replace('0412', '0413', 1),
                         scene.replace('at 1,', 'at 0,'), scene.replace('12.0 handle', '0 handle')):
                 log.write_text(bad)

@@ -73,6 +73,16 @@ class Frames:
             try:
                 if kind in ('s', 'sg'):  # no serial, never zip these with p
                     self.nonzero_s += number(fields[1]) != 0
+                elif kind == 'd':
+                    _, serial, start, shown, result = fields
+                    start, shown = number(start), number(shown)
+                    if result not in ('shown', 'dropped', 'hidden', 'size', 'unavailable') or (
+                            (result == 'shown') != (shown > 0) or (shown and shown < start)):
+                        raise ValueError('invalid display result')
+                    row = self.rows[int(serial)]
+                    if kind in row:
+                        self.duplicates += 1
+                    row[kind] = (start, shown, result)
                 elif kind == 'n':
                     self.names[int(fields[1])] = line.split(maxsplit=2)[2].strip()
                 elif kind in ('p', 'c', 'g', 'q', 'r', 'm'):
@@ -131,6 +141,20 @@ class Frames:
             raise ValueError('incomplete stabilization window')
         return median(r['g'][0] for r in rows)
 
+    def display(self, rows):
+        # GPU completion and presentation callbacks may arrive out of order.
+        # Older logs contain only s records, which cannot identify a Present.
+        if not self.counts['d']:
+            return None
+        samples = [r['d'] for r in rows if 'd' in r]
+        times = sorted(t for _, t, _ in samples if t)
+        gaps = [1000 * (b - a) for a, b in zip(times, times[1:])]
+        latency = [1000 * (t - p) for p, t, _ in samples if t]
+        return dict(results=dict(Counter(reason for _, _, reason in samples)),
+                    missing=len(rows) - len(samples), shown=len(times),
+                    interval_p99_ms=quantile(gaps, .99), longest_ms=max(gaps, default=None),
+                    present_to_display_p95_ms=quantile(latency, .95))
+
     def report(self, start, duration):
         rows = self.window(start, duration)
         intervals = [r['p'][1] for r in rows if r['p'][1] > 0]
@@ -173,7 +197,7 @@ class Frames:
             if owned:
                 totals['owned'] = sum(owned)
         return dict(start_s=start, duration_s=duration, frames=len(rows), covered_window=covered_window,
-                    motion=totals,
+                    motion=totals, display=self.display(rows),
                     interval_sum_s=sum(intervals) / 1000, fps=len(rows) / duration,
                     low_1=low(intervals, .01), low_01=low(intervals, .001),
                     blocks_fps=blocks, block_ci95_fps=bootstrap(blocks),

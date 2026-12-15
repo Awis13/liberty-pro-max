@@ -226,7 +226,7 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
     if shots:
         require(shots in ('sprint', 'drive', 'crossing') and not diagnostic and validation and temporal == 'full',
                 'invalid screenshot configuration')
-        env.update(GTAIV_BENCH_MOTION=shots, GTAIV_SHOT_MOTION='1', GTAIV_FPS_LIMIT='30',
+        env.update(GTAIV_BENCH_MOTION=shots, GTAIV_SHOT_MOTION='1', GTAIV_SHOT_SCENE='1', GTAIV_FPS_LIMIT='30',
                    GTAIV_FPS_REPORT='0', GTAIV_MOTION_BLUR='0', GTAIV_DEPTH_OF_FIELD='0')
         if shots == 'crossing':
             env.update(GTAIV_BENCH='-421.9,1492.8,18.9,0,13,1')

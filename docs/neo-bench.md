@@ -5,6 +5,14 @@ build. A Present in this mode skips presentation to a display. The Metal
 backend emits `s 0`. Do not infer refresh cadence, displayed fps, Game Mode,
 latency, fullscreen performance or frame generation from this test.
 
+New Metal logs also include a display callback record (`d`) keyed by the
+source Present serial. The reader keeps the older `s` records separate.
+`frames.display` reports hidden, unavailable, empty-window, dropped and
+shown counts, missing callbacks, the p99 and longest display intervals
+and p95 time from Present to display. In hidden runs all results must
+be hidden and the interval and latency fields stay null. The timing
+starts at Present, after the game has already sampled input.
+
 ## Run
 
 Use the [manual release build](building.md) with the lifted sources already
@@ -73,8 +81,12 @@ The sampling switch adjusts the Halton cycle to the nearest integer to
 LOD bias of mipmapped material textures. It leaves render targets alone.
 
 The renderer captures the clip positions **after vertex animation and before
-jitter** for eligible depth-writing draws. With either switch on, the port
-names the entity behind each draw ([`motion_owner.cpp`](../src/motion_owner.cpp)):
+jitter** for eligible depth-writing draws. With object capture active
+the original vertex shader, capture variant and replay all use safe
+floating-point math. Their depth values must agree exactly. Relaxing the
+equality test can let a hidden object override a closer surface. The two
+math modes have separate shader and pipeline cache keys. With either
+switch on, the port names the entity behind each draw ([`motion_owner.cpp`](../src/motion_owner.cpp)):
 it notes which draw-list commands each vehicle, pedestrian or cutscene object
 adds and makes the render thread run those commands under that owner
 (`gfx::SetDrawOwner`). A named draw can pair only with the same owner's
@@ -142,10 +154,23 @@ plus the motion vector. Occlusion, postprocessing, UI and lighting can
 change the colour even for correct vectors. A stable gameplay handle
 alone does not identify a particular mesh in the render queue.
 
+The runner also sets `GTAIV_SHOT_SCENE=1` with `GTAIV_SHOT_MOTION=1`.
+This optional diagnostic copies the resolved back buffer after sharpening
+and fog, before subsequent HUD draws. Each `.bmp.motion.scene` contains
+a little-endian `<4IQ20f` header and tightly packed BGRA8 pixels in
+output resolution. The fields are version (1), width, height, reversed
+depth, device serial, jitter X/Y in input pixels, near and far planes
+(both zero if unknown), then 16 floats of the original world-to-clip
+matrix in row order. The runner requires a valid projection and increasing
+serials. Readbacks can consume extra device serials between presents.
+Compare the scene to the final BMP to locate overlays. The split relies
+on detecting the game's full-screen composite and cannot separate UI
+already drawn earlier.
+
 ### Side view of two cars
 
 `tools/neo_bench/run shots --scene crossing` records 15 consecutive
-presents (about 235 MiB) with the same settings. In the isolated test
+presents (about 365 MiB) with the same settings. In the isolated test
 only, the player is hidden and two already moving cars of the same model
 are placed in opposing lanes. The far car has its heading constrained.
 The runner checks both handles and the model throughout, a change in
@@ -161,8 +186,16 @@ For image checks, multiply the UV vectors by the input width and height.
 A near car moving right has negative horizontal backward motion on its
 body. Expect the opposite on visible parts of the far car. Compare local
 rotation at each rim to the foreground wheel angles. Camera perspective,
-steering and occlusion limit a 2D fit. The runner validates the recording,
-leaving pixel correspondence and angular error for offline analysis.
+steering and occlusion limit a 2D fit. For this camera, reversed depth and the 1286×804 input,
+`scene_inputs[i].body_motion` reports samples for the near and far car
+in that order. Lane positions and depth select two regions eroded by
+two pixels. The report counts opposite horizontal vectors above one
+input pixel, masked pixels and unmasked motion shorter than one pixel.
+`largest_patch` is the area of the largest eight-connected group of
+those low-motion samples in the frame. Empty regions give zero samples.
+These are diagnostic regions. Other traffic, disocclusion and model shape
+can affect the result. Inspect the scene before attributing a patch to
+a particular surface.
 
 Native references for the scenes include
 [vehicle lookup](https://happinessmp.net/natives/GET_CLOSEST_CAR/),

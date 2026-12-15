@@ -37,6 +37,11 @@ class FrameTests(unittest.TestCase):
         bad = ['m 2 3 20 2 0 0 4 0 1 1.5 0.3', 'm 2 2 20 2 0 1 4 0 1 1.5 0.3',
                'm 2 2 20 2 0 0 4 0 2 1.5 0.3', 'm 2 2 20 2 0 0 4 0 1 1.5 nan', 'm 2']
         self.assertEqual(Frames(bad).malformed, len(bad))
+        owned = Frames(['p 0 0 20 1 1 1', 'm 0 9 99 6 3 1 0 0 1 2 0.1 4', 'p 1 1 20 1 1 1',
+                        'm 1 5 50 5 0 0 0 0 1 2 0.1 5'])
+        self.assertEqual(owned.report(0, 2)['motion']['owned'], 9)
+        self.assertEqual(Frames(['m 0 2 20 2 0 0 0 0 1 1 0.1 3', 'm 0 2 20 2 0 0 0 0 1 1 0.1 -1',
+                                 'm 0 2 20 2 0 0 0 0 1 1 0.1 1 1']).malformed, 3)
 
     def test_sampling_per_scale(self):
         text = 'gfx: MetalFX sampling: 24 phases, material LOD bias -0.786'
@@ -234,6 +239,11 @@ gfx: MetalFX spatial scaler 1690x1056 -> 1920x1200"""
                 self.assertEqual(env['RECOMP_UPSCALER'], 'metalfx')
                 self.assertEqual(env['GTAIV_MFX_REACTIVE'] + env['GTAIV_OBJECT_MOTION'] + env['GTAIV_MFX_SAMPLING'],
                                  flags)
+                self.assertNotIn('GTAIV_MOTION_OWNERS', env)
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            env, _ = prepare_env('helper', folder, folder / 'home', folder, 'b', True, True, 'full', owners=False)
+            self.assertEqual(env['GTAIV_MOTION_OWNERS'], '0')
 
     @patch('isolation.check_games')
     def test_last_gate(self, check):

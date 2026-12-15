@@ -15,6 +15,7 @@
 #include <set>
 #include <utility>
 
+#include "motion_owner.h"
 #include "native.h"
 #include "rt_anticull.h"
 #include "runtime/gfx/device.h"
@@ -315,7 +316,13 @@ bool Enabled(uint32_t va) {
 #include "native/0083EC00.inc"
 #include "native/0085D030.inc"
 #include "native/0085D140.inc"
+// (The command loop: each command's Execute inside its draw owner,
+// src/motion_owner.cpp.)
+#pragma push_macro("CALL_INDIRECT")
+#undef CALL_INDIRECT
+#define CALL_INDIRECT(t, site) ::recomp::gen::motion_owner::Execute(c, t, site)
 #include "native/0085E250.inc"
+#pragma pop_macro("CALL_INDIRECT")
 #include "native/0085E660.inc"
 #include "native/0085E6C0.inc"
 #include "native/0085E790.inc"
@@ -741,7 +748,17 @@ NATIVE(008C9040)
 NATIVE(0066C230)
 NATIVE(0058D520)
 NATIVE(00954F90)
-NATIVE(0085E390)
+// The draw list's allocator, its commands noted for their draw owners
+// (src/motion_owner.cpp).
+void f_0085E390_lifted(Ctx& c);
+void f_0085E390(Ctx& c) {
+  static const bool on = native::On() && native::Enabled(0x0085E390);
+  if (native::Use(c, on, Native_0085E390_x87))
+    Native_0085E390(c);
+  else
+    f_0085E390_lifted(c);
+  motion_owner::Allocated(c.eax);
+}
 NATIVE(0058E910)
 NATIVE(00902A30)
 NATIVE(008C7700)

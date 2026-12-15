@@ -73,11 +73,20 @@ The sampling switch adjusts the Halton cycle to the nearest integer to
 LOD bias of mipmapped material textures. It leaves render targets alone.
 
 The renderer captures the clip positions **after vertex animation and before
-jitter** for eligible depth-writing draws. Material tags in
+jitter** for eligible depth-writing draws. With either switch on, the port
+names the entity behind each draw ([`motion_owner.cpp`](../src/motion_owner.cpp)):
+it notes which draw-list commands each vehicle, pedestrian or cutscene object
+adds and makes the render thread run those commands under that owner
+(`gfx::SetDrawOwner`). A draw then pairs only with its own entity's draws of
+the previous frame, so two cars of one model passing each other, or a crowd
+in one outfit, no longer swap or exceed the group limit. Their draws are also
+captured when their shaders carry no material tag (props, hair). Set
+`GTAIV_MOTION_OWNERS=0`, or pass `--no-owners` to the runner, to compare
+against matching by place alone. Material tags in
 [`motion_tokens.h`](../src/motion_tokens.h) include vehicles and pedestrians
 drawn before lighting. The engine also considers skinned draws. It matches
 meshes across consecutive frames by buffer identity, versions and topology.
-For up to eight identical instances, the renderer minimizes total squared
+For up to eight identical instances of one owner (or of draws without one), the renderer minimizes total squared
 travel, with a six-unit limit per pair. It rejects close alternatives,
 unequal counts and partial groups at the capture limit. A cut, skipped
 frame, streaming change or ambiguous match leaves camera motion in place.
@@ -99,7 +108,8 @@ overlap. These figures measure coverage. They cannot establish unique pixel
 or object counts, motion magnitude or the amount of ghosting. Traffic varies by run.
 The `m` records in the frame log account for captures, vertices, matches,
 unmatched draws (including ambiguous groups), budget drops, allocation
-failures, availability of lighting depth and CPU recording time.
+failures, availability of lighting depth, CPU recording time and, from
+engines with draw owners, the captures that had an owner (`owned`).
 `frames.motion` contains totals and mean CPU times over the measured
 window. The timed `metalfx motion` pass excludes vertex capture in scene
 draws. Object runs require both vehicle and character visibility samples.

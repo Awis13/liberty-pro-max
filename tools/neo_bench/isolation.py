@@ -188,7 +188,8 @@ def bundle(folder, work):
     return exe
 
 
-def prepare_env(host, folder, home, work, config, diagnostic, validation, temporal=None, shots=None):
+def prepare_env(host, folder, home, work, config, diagnostic, validation, temporal=None, shots=None,
+                owners=True):
     data = work / 'data'
     tmp = work / 'tmp'
     tmp.mkdir()
@@ -215,6 +216,8 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
                    GTAIV_MFX_REACTIVE='1' if temporal in ('mask', 'both', 'full') else '0',
                    GTAIV_OBJECT_MOTION='1' if temporal in ('objects', 'both', 'full') else '0',
                    GTAIV_MFX_SAMPLING='1' if temporal == 'full' else '0')
+        if not owners:
+            env.update(GTAIV_MOTION_OWNERS='0')
     if diagnostic:
         env.update(RECOMP_FRAME_LOG=str(folder / 'frames.log'), GTAIV_HITCH='50',
                    GTAIV_PERF='1', GTAIV_LOAD_LOG='1')

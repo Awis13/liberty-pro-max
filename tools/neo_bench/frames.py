@@ -84,11 +84,16 @@ class Frames:
                             value[int(key)] += number(ms)
                     elif kind == 'm':
                         counts = [int(x) for x in fields[2:10]]
-                        if (len(fields) != 12 or min(counts) < 0 or counts[2] + counts[3] != counts[0]
-                                or counts[4] > counts[3] or counts[7] > 1):
+                        # (A 13th field, the owned draws, from engines with draw owners.)
+                        owned = int(fields[12]) if len(fields) == 13 else None
+                        if (len(fields) not in (12, 13) or min(counts) < 0 or counts[2] + counts[3] != counts[0]
+                                or counts[4] > counts[3] or counts[7] > 1
+                                or (owned is not None and not 0 <= owned <= counts[0])):
                             raise ValueError('invalid motion counts')
                         value = dict(zip(MOTION_COUNTS, counts), capture_ms=number(fields[10]),
                                      match_ms=number(fields[11]))
+                        if owned is not None:
+                            value['owned'] = owned
                     else:
                         value = [number(x) for x in fields[2:]]
                         if len(value) != {'p': 5, 'c': 5, 'g': 3, 'r': 5}[kind]:
@@ -164,6 +169,9 @@ class Frames:
             totals.update(frames=len(motion), overflow_frames=sum(m['dropped'] > 0 for m in motion),
                           capture_mean_ms=mean(m['capture_ms'] for m in motion),
                           match_mean_ms=mean(m['match_ms'] for m in motion))
+            owned = [m['owned'] for m in motion if 'owned' in m]
+            if owned:
+                totals['owned'] = sum(owned)
         return dict(start_s=start, duration_s=duration, frames=len(rows), covered_window=covered_window,
                     motion=totals,
                     interval_sum_s=sum(intervals) / 1000, fps=len(rows) / duration,

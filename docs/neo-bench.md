@@ -212,6 +212,66 @@ The scene still reaches MetalFX after the game's post-processing. The
 motion pass can supply a future interpolation pass, but these switches
 do not create intermediate frames.
 
+### Image diagnostics before interpolation
+
+Use the same isolated runner for each capture. Only the offline step
+needs extra packages. The following commands run from the project root.
+
+```sh
+python3 -m venv out/quality
+out/quality/bin/python -m pip install -r tools/neo_bench/requirements-quality.txt
+out/quality/bin/python -m unittest discover -s tools/neo_bench
+tools/neo_bench/run shots --scene static
+out/quality/bin/python tools/neo_bench/quality.py /path/to/printed/run/directory
+```
+
+The analyzer accepts several directories. It rechecks logs, simulation
+steps, presents, serials, headers and finite input data before writing
+`quality.json` and a self-contained `quality.html` in each directory.
+A review result returns exit code 1. Keep the captures and illustrated
+reports local. At 1920×1200 the complete set needs about 2 GiB.
+
+| Scene | Presents | What the check covers |
+| --- | ---: | --- |
+| `static` | 19 | A stationary view, 18 jitter phases and wrap. Motion p95 below 0.1 input pixel and temporal luma variation. |
+| `camera` | 16 | +12° FOV and return, abrupt turn, a single coincident reset, then usable history. Exclude the cut itself from pair scores. |
+| `follow` | 9 | Compare rear body reprojection with the camera-only field while driving. |
+| `animation` | 9 | Sprint with moving camera. Estimate head, upper body and leg bands on the largest nearby silhouette after removing the ground. These are image regions without joint IDs. |
+| `occlusion` | 15 | Opposing lanes as in crossing. Check revealed depth and look for foreground motion on distant scenery. Compare near-lane slow samples with background depth at the same location in other frames. Keep all raw warnings. |
+| `hud` | 12 | Toggle radar and HUD on, off and back on. Check final pixels against the pre-overlay scene, including a correlation check against an off frame. Phone, subtitles and menus need their own scenes. |
+| `reference` | 3 | Fixed 1/60 s simulation interval, moving vehicle, independent midpoint history. |
+
+Only the reference capture sets `GTAIV_SHOT_REFERENCE=1` and a 60 fps
+cap. Simulation time comes from the game clock. Other captures may have
+uneven time steps because of readback stalls. Two temporal scalers see
+the same warmup through A. Only the second sees B. The first resumes
+at C with the previous camera and object buffers from A. B and C use
+the same next jitter phase. The analyzer compares the camera transform
+against both candidate anchors. The renderer test also changes topology
+at B to catch accidental reuse. This isolates the renderer histories
+under test. The game itself advances through all three frames.
+
+The reference report compares holding A against the real B as a control.
+`endpoints.json` lists A, C and the C → A motion/depth file. For a future
+external midpoint image, run `quality.py DIRECTORY --candidate IMAGE.png`
+with an 8-bit RGB image at output resolution without UI. This writes
+`candidate.json` and `candidate.html` separately. The comparison reports
+RGB PSNR, luma SSIM and LDR FLIP with pixels per degree. Identical images
+have null PSNR and an explicit flag. No interpolation runs in this suite.
+
+All thresholds are local diagnostics at 1286×804 with reversed depth.
+Motion is in input pixels. The camera check reconstructs the mapping
+from the two recorded view projections. RGB MAE uses the same unmasked,
+in-bounds samples for both motion fields on downsampled pre-HUD images.
+The three highest local errors use a 48×48 window with at least 10%
+valid pixels. Revealed surfaces may have no previous correspondence.
+Feature-track EPE uses forward/backward Lucas–Kanade consistency and is
+only an estimate. A large value can also indicate a tracking failure.
+The controlled `temporal_motion` GPU test compares deformed triangles to
+a separate CPU projection and requires p95 EPE below 0.5 pixel in both
+depth modes. A passing capture does not establish output quality or
+display pacing.
+
 ## Isolation and checks
 
 * Every launch starts from the release `gtaiv`, **all** current

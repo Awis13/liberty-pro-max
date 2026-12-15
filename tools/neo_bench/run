@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from frames import Frames, stable
-from isolation import (BASE, HERE, REPO, RESULTS, bundle, check_games, command, copy_data,
+from isolation import (BASE, HERE, REPO, RESULTS, SHOT_COUNTS, bundle, check_games, command, copy_data,
                        guard, prepare_env, require, snapshot, verify_snapshot, write_json)
 from metrics import (FPS, PLACED, analyze, cache_state, machine, markdown, read_lines, scene_checks,
                      verify_shots)
@@ -107,11 +107,11 @@ def monitor(game, folder, meta):
         require('bench: no native' not in text, 'missing scene native')
         if shots:
             require(time.monotonic() - began < 75, 'motion shot timeout')
-            if shots == 'sprint' and not sent and 'bench: motion ready' in text:
+            if shots in ('sprint', 'animation') and not sent and 'bench: motion ready' in text:
                 (folder / 'pad.txt').write_text('stick leftx 1 8\nstick rightx -0.26 8\npad a 8\n')
                 sent = True
             require('crossing lost actor' not in text, 'crossing lost actor')
-            if text.count('gfx: motion shot ') >= (15 if shots == 'crossing' else 3):
+            if text.count('gfx: motion shot ') >= SHOT_COUNTS[shots]:
                 return
             continue
         if scene is None:
@@ -211,7 +211,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', nargs='?', default='cold',
                         choices=('cold', 'warm', 'validate', 'user', 'prime', 'shots'))
-    parser.add_argument('--scene', choices=('drive', 'sprint', 'crossing'), help='shots only, no benchmark')
+    parser.add_argument('--scene', choices=tuple(SHOT_COUNTS), help='shots only, no benchmark')
     parser.add_argument('--lean', action='store_true', help='cold only, retain just FPS reports')
     parser.add_argument('--temporal', choices=('baseline', 'mask', 'objects', 'both', 'full'),
                         help='test temporal scaling at 67%% (full adds scale-aware sampling to both)')
@@ -219,7 +219,7 @@ def main():
                         help='object motion without draw owners (GTAIV_MOTION_OWNERS=0), for comparisons')
     args = parser.parse_args()
     if bool(args.scene) != (args.mode == 'shots') or (args.scene and args.temporal):
-        parser.error('use shots --scene {drive,sprint,crossing} without --temporal')
+        parser.error('use shots --scene NAME without --temporal')
     if args.scene:
         args.temporal = 'full'
     if args.temporal and args.mode == 'user':

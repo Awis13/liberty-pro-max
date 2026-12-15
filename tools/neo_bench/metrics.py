@@ -10,7 +10,7 @@ import struct
 import subprocess as sp
 
 from frames import Frames, bootstrap
-from isolation import BENCH, REPO, command, require
+from isolation import BENCH, REPO, SHOT_COUNTS, command, require
 
 FPS = re.compile(r'fps: ([\d.]+) at t=([\d.]+) s .*?GPU ([\d.]+) ms a frame')
 PLACED = 'gtaiv: bench: player placed at -421.90,1494.00,18.90 heading 90.0'
@@ -183,24 +183,36 @@ def verify_shots(folder, meta, env):
     require(eff['upscaler'] == 'MetalFX (temporal)' and eff['output'] == [1920, 1200], 'wrong scaler')
     check_sampling(log, eff['scale'], True)
     shots = re.findall(r'gfx: motion shot (\d+) (motion-\d+\.bmp)', log)
-    if meta['shots'] == 'crossing':
-        require(len(shots) == 15, 'incomplete crossing sequence')
+    kind = meta['shots']
+    require(len(shots) == SHOT_COUNTS[kind], 'incomplete shot sequence')
+    if kind not in ('crossing', 'drive', 'sprint'):
+        ticks = re.findall(r'bench: sample (\d+) tick (\d+) step ([.\d]+)', log)
+        require(len(ticks) == len(shots), 'missing simulation samples')
+        meta['simulation'] = simulation = []
+        for i, (n, tick, step) in enumerate(ticks):
+            dt = float(step)
+            require(int(n) == i and int(tick) == int(ticks[0][1])+i and 0 < dt < 1,
+                    'simulation discontinuity')
+            simulation.append(dict(tick=int(tick), step_s=dt, time_s=simulation[-1]['time_s']+dt if i else 0))
+    if kind in ('crossing', 'occlusion'):
         verify_crossing(log, meta, len(shots))
         meta['wheel_angles'] = wheel_angles(log, meta['handles'][0], len(shots))
-    else:
+    elif kind not in ('static', 'camera', 'hud'):
         samples = re.findall(r'gtaiv: bench: motion (drive|sprint) (\d) at ([-.\d]+),([-.\d]+),([-.\d]+) '
                              r'speed ([.\d]+) handle ([0-9A-F]{8})', log)
-        require(len(samples) == len(shots) == 3, 'missing scene readback or screenshot')
+        require(len(samples) == len(shots), 'missing scene readback or screenshot')
         handle = meta['actor_handle'] = samples[0][-1]
         require(handle not in ('00000000', 'FFFFFFFF') and all(s[-1] == handle for s in samples),
                 'invalid or changing actor handle')
         meta['positions'] = positions = []
         for i, (scene, index, x, y, z, speed, _) in enumerate(samples):
-            require(scene == meta['shots'] and int(index) == i and float(speed) > (7 if scene == 'drive' else 3),
+            expected = 'drive' if kind in ('drive', 'follow', 'reference') else 'sprint'
+            require(scene == expected and int(index) == i and float(speed) > (7 if scene == 'drive' else 3),
                     'player motion not confirmed')
             positions.append([float(x), float(y), float(z)])
         require(all(math.dist(a, b) > .01 for a, b in zip(positions, positions[1:])), 'stationary player')
     meta['presents'] = [int(n) for n, _ in shots]
+    meta['resets'] = []
     if env.get('GTAIV_SHOT_SCENE') == '1':
         meta['scene_inputs'] = []
     for i, (frame, name) in enumerate(shots):
@@ -211,15 +223,37 @@ def verify_shots(folder, meta, env):
         path = folder / (name + '.motion')
         with path.open('rb') as f:
             w, h, mask, reset = struct.unpack('<4I', f.read(16))
-        require([w, h] == eff['render'] and mask == 1 and not reset and path.stat().st_size == 80 + w * h * 9,
+        require([w, h] == eff['render'] and mask == 1 and reset in (0, 1)
+                and (kind == 'camera' or not reset) and path.stat().st_size == 80 + w * h * 9,
                 'missing mask, camera cut or invalid motion readback')
+        if reset:
+            meta['resets'].append(i)
         if env.get('GTAIV_SHOT_SCENE') == '1':
             inputs = meta['scene_inputs']
             scene = read_scene(folder / (name + '.motion.scene'), eff['output'])
             require(not inputs or scene['serial'] > inputs[-1]['serial'], 'stale scene copy')
             inputs.append(scene)
-            if meta['shots'] == 'crossing' and scene['reversed'] and (w, h) == (1286, 804):
+            if kind in ('crossing', 'occlusion') and scene['reversed'] and (w, h) == (1286, 804):
                 scene['body_motion'] = crossing_motion(path, meta['lanes'], i)
+
+    if kind == 'reference':
+        verify_reference(meta, log)
+
+
+def verify_reference(meta, log):
+    inputs = meta['scene_inputs']
+    serials = [x['serial'] for x in inputs]
+    records = re.findall(r'gfx: reference ([ABC]) (\d+)(?: from (\d+))?', log)
+    require(len(serials) == 3 and serials[0] < serials[1] < serials[2] and not meta['resets'],
+            'invalid reference sequence')
+    a, b, c = map(str, serials)
+    require(records == [('A', a, ''), ('B', b, a), ('C', c, a)], 'reference history mismatch')
+    simulation = meta['simulation']
+    require(len(simulation) == 3 and all(
+        abs(t['step_s'] - 1/60) < 1e-6 and abs(t['time_s'] - i/60) < 1e-6
+        and t['tick'] == simulation[0]['tick']+i for i, t in enumerate(simulation)), 'wrong simulation step')
+    require(inputs[0]['jitter'] != inputs[1]['jitter'] == inputs[2]['jitter'], 'reference changed jitter')
+    meta['reference'] = dict(endpoints=[0, 2], held_out=1, motion_from=2, motion_to=0)
 
 
 def read_scene(path, output):

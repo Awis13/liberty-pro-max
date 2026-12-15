@@ -7,8 +7,8 @@
 //   GTAIV_BENCH=x,y,z,heading[,hour,weather]: the scene;
 //   GTAIV_BENCH=log: only the player's position and heading every 2 s
 //   (logged after placing too).
-//   GTAIV_BENCH_MOTION=drive, sprint or crossing with a placement: motion
-//   screenshots for tools/neo_bench, once the player is moving.
+//   GTAIV_BENCH_MOTION with a placement: the isolated Neo Bench shot
+//   sequences (docs/neo-bench.md). No gameplay changes when unset.
 //
 // And, unless GTAIV_PLAY_LOG=0, every 5 s of play a line in the game's log
 // with where the player is, on foot or in a car, the time of day and the
@@ -18,6 +18,7 @@
 // CTheScripts::FindNativeAddress and NativeInvoke), from the main loop,
 // right after it has waited for the render thread (008A1860).
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -43,6 +44,12 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu);  // touch_ios.
 namespace recomp::gen {
 
 void MainLoopWaitRender(Ctx& c);  // perf.cpp: 008A1860's lifted body, timed
+
+namespace {
+std::atomic<int> bench_fov{0};
+}
+
+int BenchFovOffset() { return bench_fov.load(std::memory_order_relaxed); }
 
 namespace {
 
@@ -81,6 +88,8 @@ enum : uint32_t {
   IS_THIS_MODEL_A_CAR = 0x6EA92FD5,
   IS_CAR_DEAD = 0x2AAB340A,
   DOES_VEHICLE_EXIST = 0x67A42263,
+  DISPLAY_HUD = 0x52632919,
+  DISPLAY_RADAR = 0x17920FA7,
   SET_CHAR_VISIBLE = 0x04CF0105,
   GET_CAR_CHAR_IS_USING = 0x1B067237,
 };
@@ -110,6 +119,8 @@ uint32_t Native(Ctx& c, uint32_t base, uint32_t hash, std::initializer_list<uint
 struct Scene {
   bool log = false;
   bool drive = false, sprint = false, crossing = false;
+  bool still = false, camera = false, hud = false, reference = false;
+  int count = 3;
   float x = 0, y = 0, z = 0, heading = 0;
   int hour = -1, weather = -1;
 };
@@ -125,13 +136,47 @@ const Scene& Config() {
     }
     std::sscanf(e, "%f,%f,%f,%f,%d,%d", &s.x, &s.y, &s.z, &s.heading, &s.hour, &s.weather);
     if (const char* motion = std::getenv("GTAIV_BENCH_MOTION")) {
-      s.crossing = !std::strcmp(motion, "crossing");
-      s.drive = !std::strcmp(motion, "drive");
-      s.sprint = !std::strcmp(motion, "sprint");
+      auto is = [&](const char* name) { return !std::strcmp(motion, name); };
+      s.crossing = is("crossing") || is("occlusion");
+      s.reference = is("reference");
+      s.drive = is("drive") || is("follow") || s.reference;
+      s.sprint = is("sprint") || is("animation");
+      s.still = is("static");
+      s.camera = is("camera");
+      s.hud = is("hud");
+      if (is("follow") || is("animation")) s.count = 9;
+      if (s.still) s.count = 19;  // 18 jitter phases and the first one again
+      if (s.camera) s.count = 16;
+      if (s.hud) s.count = 12;
     }
     return s;
   }();
   return s;
+}
+
+// The engine's device serial includes readback work. Record the game's
+// simulation frame and step separately, at the same point as actor data.
+void Shot(int index) {
+  WarnF("gtaiv: bench: sample %d tick %u step %.9f\n", index, Rd32(0x010FCC30), Float(Rd32(0x010FCB74)));
+  hle::RequestShot("motion-" + std::to_string(index) + ".bmp");
+}
+
+void CameraSequence(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t frames) {
+  static int shot = 0;
+  if (frames == 175) Native(c, base, SET_CHAR_VISIBLE, {ped, 0});
+  if (frames < 230 || shot >= s.count) return;
+  if (s.camera) {
+    if (shot == 3 || shot == 7) bench_fov.store(shot == 3 ? 12 : 0, std::memory_order_relaxed);
+    if (shot == 10) {
+      Native(c, base, SET_CHAR_HEADING, {ped, Bits(s.heading + 140.f)});
+      Native(c, base, SET_CAM_BEHIND_PED, {ped});
+    }
+  }
+  if (s.hud && (shot == 0 || shot == 3 || shot == 8)) {
+    Native(c, base, DISPLAY_HUD, {uint32_t(shot != 3)});
+    Native(c, base, DISPLAY_RADAR, {uint32_t(shot != 3)});
+  }
+  Shot(shot++);
 }
 
 // IV-SDK CVehicle and CVehicleWheel. Record physics separately from the
@@ -226,15 +271,15 @@ void Crossing(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t fram
     WarnF("gtaiv: bench: crossing %u lane %d model %08X handle %08X at %.4f,%.4f,%.4f\n",
           shot, i, model, cars[i], xyz[i][0], xyz[i][1], xyz[i][2]);
   for (uint32_t car : cars) WheelSample(car, shot);
-  hle::RequestShot("motion-" + std::to_string(shot++) + ".bmp");
+  Shot(shot++);
 }
 
 // Short, isolated image checks. Wait for streaming and for a moving
-// player, then request one screenshot on each of three render waits.
+// player, then request consecutive screenshots at render waits.
 void MotionScene(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t frames) {
   static bool started = false;
   static int moving = 0, shots = 0;
-  if (shots == 3) return;
+  if (shots == s.count) return;
   if (frames < (s.drive ? 240u : 170u)) return;
   const uint32_t out = base + kOut;
   if (!started) {
@@ -276,7 +321,7 @@ void MotionScene(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t f
   Native(c, base, GET_CHAR_COORDINATES, {ped, out, out + 4, out + 8});
   WarnF("gtaiv: bench: motion %s %d at %.3f,%.3f,%.3f speed %.3f handle %08X\n", in_car ? "drive" : "sprint",
         shots, Float(Rd32(out)), Float(Rd32(out + 4)), Float(Rd32(out + 8)), speed, actor);
-  hle::RequestShot("motion-" + std::to_string(shots++) + ".bmp");
+  Shot(shots++);
 }
 
 // The play log (GTAIV_PLAY_LOG, on unless 0).
@@ -382,6 +427,14 @@ void f_008A1860(Ctx& c) {
       Native(c, base, SET_CAM_BEHIND_PED, {ped});
       WarnF("gtaiv: bench: player placed at %.2f,%.2f,%.2f heading %.1f\n", s.x, s.y, s.z,
             s.heading);
+      if (s.reference) {
+        // Clamp the timer's floor and ceiling only in the isolated
+        // triplet. Synchronous readbacks must not shift the midpoint.
+        Wr32(0x00F2E09C, Bits(1.f / 60.f));
+        Wr32(0x00F2E0A0, Bits(1.f / 60.f));
+      }
+    } else if (s.still || s.camera || s.hud) {
+      CameraSequence(c, base, ped, s, frames);
     } else if (s.crossing) {
       Crossing(c, base, ped, s, frames);
     } else if (s.drive || s.sprint) {

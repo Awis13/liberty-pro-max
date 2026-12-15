@@ -192,7 +192,7 @@ def bundle(folder, work):
 
 
 def prepare_env(host, folder, home, work, config, diagnostic, validation, temporal=None, shots=None,
-                owners=True):
+                owners=True, cascade_tile=None, skip_cleared_depth=False, drive=None):
     data = work / 'data'
     tmp = work / 'tmp'
     tmp.mkdir()
@@ -211,6 +211,9 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
            'GTAIV_CONTINUE': '1', 'GTAIV_SKIP_INTRO': '1', 'DYLD_PRINT_LIBRARIES': '1'}
     args = ['--no-launcher', '--game-dir', str(GAME)]
     if config == 'b':
+        # Keep a saved performance preset out of the control arm.
+        env.pop('GTAIV_CASCADE_TILE_LIMIT', None)
+        env.pop('GTAIV_SKIP_CLEARED_DEPTH_COPY', None)
         env.update(RECOMP_UPSCALER='metalfx-spatial', RECOMP_RENDER_SCALE='0.88',
                    GTAIV_FPS_LIMIT='60', GTAIV_VSYNC='0')
         args.extend(['--', '-width', '1920', '-height', '1200'])
@@ -221,6 +224,18 @@ def prepare_env(host, folder, home, work, config, diagnostic, validation, tempor
                    GTAIV_MFX_SAMPLING='1' if temporal == 'full' else '0')
         if not owners:
             env.update(GTAIV_MOTION_OWNERS='0')
+    if drive:
+        require(drive in ('day', 'night') and config == 'b' and diagnostic and not validation and not shots,
+                'invalid driving configuration')
+        env['GTAIV_BENCH_MOTION'] = 'coast'
+        if drive == 'night':
+            env['GTAIV_BENCH'] = '-421.9,1494,18.9,90,23,4'
+    if cascade_tile is not None:
+        require(config == 'b' and cascade_tile in (1024, 1536), 'invalid cascade tile limit')
+        env['GTAIV_CASCADE_TILE_LIMIT'] = str(cascade_tile)
+    if skip_cleared_depth:
+        require(config == 'b', 'cannot override user configuration')
+        env['GTAIV_SKIP_CLEARED_DEPTH_COPY'] = '1'
     if diagnostic:
         env.update(RECOMP_FRAME_LOG=str(folder / 'frames.log'), GTAIV_HITCH='50',
                    GTAIV_PERF='1', GTAIV_LOAD_LOG='1')

@@ -135,6 +135,27 @@ def scene_checks(log):
     return len(checks)
 
 
+def drive_checks(log, meta):
+    start = meta['window_unix_s']
+    end = start + meta['duration_s']
+    rows = []
+    for line in log.partition(PLACED)[2].splitlines():
+        if 'gtaiv: bench: coast ' in line:
+            t, car, x, y, speed, hour, weather, rain = line.split('gtaiv: bench: coast ')[1].split()
+            if start <= float(t) < end:
+                rows.append((float(t), int(car, 16), float(x), float(y), float(speed), int(hour),
+                             int(weather), float(rain)))
+    require(rows and rows[0][0] - start < .5 and end - rows[-1][0] < .5
+            and all(0 < b[0] - a[0] < .5 for a, b in zip(rows, rows[1:])), 'incomplete drive readback')
+    night = meta['drive'] == 'night'
+    require(rows[0][1] and all(r[1] == rows[0][1] and r[5:7] == ((23, 4) if night else (13, 1))
+                              and (not night or r[7] > 0) for r in rows), 'car or weather mismatch')
+    distance = math.dist(rows[0][2:4], rows[-1][2:4])
+    speed = min(r[4] for r in rows)
+    require(distance > 20 and speed > 2, 'car stopped or did not travel far enough')
+    return dict(samples=len(rows), displacement_m=distance, min_speed_m_s=speed, min_rain=min(r[7] for r in rows))
+
+
 def motion_samples(log):
     # Visibility queries count samples passing the depth test, including
     # overlapping draws. These are neither pixel counts nor object counts.
@@ -380,9 +401,20 @@ def wheel_angles(log, handle, count):
     return angles
 
 
+def check_cascades(log, tile):
+    sizes = re.findall(r'gtaiv: cascade atlas (\d+)x(\d+), target (\d+)', log)
+    if tile is None:
+        require(not sizes, 'unexpected cascade override')
+        return
+    require(sizes and all(int(w) == 4 * tile and int(h) == tile and int(target) in (tile, 2 * tile)
+                          for w, h, target in sizes), 'cascade override absent or wrong size')
+
+
 def analyze(folder, meta, env):
     log = (folder / 'game.log').read_text(errors='replace')
     startup = (folder / 'startup.log').read_text(errors='replace')
+    if meta['config'] == 'b':
+        check_cascades(log, meta.get('cascade_tile'))
     meta['effective'] = effective(log, env)
     if meta.get('temporal'):
         eff = meta['effective']
@@ -397,7 +429,7 @@ def analyze(folder, meta, env):
         eff = meta['effective']
         require(eff['output'] == [1920, 1200] and eff['render'] == [1690, 1056]
                 and eff['upscaler'] == 'SMAA and MetalFX (spatial)', 'wrong configuration b')
-    meta['scene_readbacks'] = scene_checks(log)
+    meta['scene_readbacks'] = drive_checks(log, meta) if meta.get('drive') else scene_checks(log)
     loaded = [line for line in (startup + log).splitlines() if 'dyld[' in line and 'librecomp_' in line]
     libraries = [Path(os.path.normpath(line[line.index('/'):])) for line in loaded]
     meta['loaded_libraries'] = sorted({p.name for p in libraries})
@@ -409,9 +441,10 @@ def analyze(folder, meta, env):
     require(meta['mode'] != 'validate' or meta['validation_enabled'], 'no Metal validation acknowledgement')
     meta['metal_errors'] = sorted(set(line for line in (startup + log).splitlines() if ERROR.search(line)))
     meta['system'] = system_metrics(folder, meta)
-    common = meta['common_reports']
-    meta['common_fps'] = mean(r[0] for r in common)
-    meta['common_gpu_ms'] = mean(r[2] for r in common)
+    if not meta.get('drive'):
+        common = meta['common_reports']
+        meta['common_fps'] = mean(r[0] for r in common)
+        meta['common_gpu_ms'] = mean(r[2] for r in common)
     if 'RECOMP_FRAME_LOG' in env:
         with (folder / 'frames.log').open() as f:
             frames = Frames(f)
@@ -452,10 +485,17 @@ def markdown(meta):
              f"95% block CI {stats.get('block_ci95_fps')}, "
              f"1% low {fmt(stats.get('low_1'))}, 0.1% low {fmt(stats.get('low_01'))}",
              f"\nMedian GPU {fmt(stats.get('gpu_median_ms'))} ms, "
+             f"p95 GPU {fmt(stats.get('gpu_p95_ms'))} ms, "
+             f"p99 render interval {fmt(stats.get('interval_p99_ms'))} ms, "
              f"mean CPU record {fmt(stats.get('cpu_record_mean_ms'))} ms, "
              f"mean slot wait {fmt(stats.get('slot_mean_ms'))} ms",
              f"\nMissing records in window: {stats.get('missing')}",
              f"\nMetal errors: {len(meta['metal_errors']) if 'metal_errors' in meta else 'n/a'}"]
+    if meta.get('drive'):
+        lines.append(f"\nDrive {meta['drive']} {meta.get('scene_readbacks')}")
+    if meta.get('cascade_tile') or meta.get('skip_cleared_depth'):
+        lines.append(f"\nCascade tile limit {meta.get('cascade_tile') or 'off'}, "
+                     f"skip cleared depth copy {meta.get('skip_cleared_depth')}")
     if meta.get('temporal'):
         lines.extend(['', f"Temporal mode `{meta['temporal']}`",
                       f"Sampled depth-test passes after placement `{meta.get('motion_samples')}`"])

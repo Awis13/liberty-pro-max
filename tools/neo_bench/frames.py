@@ -202,6 +202,7 @@ class Frames:
                     low_1=low(intervals, .01), low_01=low(intervals, .001),
                     blocks_fps=blocks, block_ci95_fps=bootstrap(blocks),
                     gpu_median_ms=median(gpu) if gpu else None, gpu_mean_ms=mean(gpu) if gpu else None,
+                    gpu_p95_ms=quantile(gpu, .95), interval_p99_ms=quantile(intervals, .99),
                     cpu_record_mean_ms=mean(cpu) if cpu else None,
                     slot_mean_ms=mean(waits) if waits else None, slot_p99_ms=quantile(waits, .99),
                     passes=passes or None, pass_frames=covered, unknown_ids=sorted(unknown),

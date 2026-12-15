@@ -52,7 +52,7 @@ def cooldown(host, state, folder, meta):
     # A warm run adds sustained load of its own. Start with the same
     # cooling interval so residual heat cannot skip the warm-up.
     minimum = COLD_S if meta['mode'] in ('cold', 'warm') else 45
-    since = previous_end or (time.time() if cold else 0)
+    since = previous_end or (time.time() if meta['mode'] in ('cold', 'warm', 'pilot') else 0)
     deadline = time.monotonic() + 900
     while True:
         check_games()
@@ -137,6 +137,14 @@ def monitor(game, folder, meta):
                 scene = meta['scene_unix_s'] = now
                 print('S1 placed, waiting for readback', flush=True)
             continue
+        if meta['drive']:
+            require(now < scene + 45, 'car did not start')
+            if start is None and 'gtaiv: bench: coast ' in text:
+                start = meta['window_unix_s'] = now
+                print(f'Measuring {duration} s of driving', flush=True)
+            if start and now >= start + duration + 1:
+                return
+            continue
         if now < scene + SETTLE_S:
             continue
         require(now < scene + (480 if meta['mode'] == 'warm' else 100), 'no stable S1 window or FPS reports')
@@ -206,7 +214,8 @@ def run(folder, state, meta):
             meta['saves'] = copy_data(work / 'data')
             env, args = prepare_env(host, folder, home, work, meta['config'], meta['diagnostic'],
                                     meta['mode'] in ('validate', 'shots'), meta['temporal'], meta['shots'],
-                                    meta.get('owners', True))
+                                    meta.get('owners', True), meta['cascade_tile'], meta['skip_cleared_depth'],
+                                    meta['drive'])
             meta['argv'] = [str(exe), *args]
             meta['cache_before'] = cache_state(home)
             cooldown(host, state, folder, meta)
@@ -227,14 +236,21 @@ def run(folder, state, meta):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', nargs='?', default='cold',
-                        choices=('cold', 'warm', 'validate', 'user', 'prime', 'shots'))
+                        choices=('cold', 'pilot', 'warm', 'validate', 'user', 'prime', 'shots'))
     parser.add_argument('--scene', choices=tuple(SHOT_COUNTS), help='shots only, no benchmark')
     parser.add_argument('--lean', action='store_true', help='cold only, retain just FPS reports')
     parser.add_argument('--temporal', choices=('baseline', 'mask', 'objects', 'both', 'full'),
                         help='test temporal scaling at 67%% (full adds scale-aware sampling to both)')
     parser.add_argument('--no-owners', action='store_true',
                         help='object motion without draw owners (GTAIV_MOTION_OWNERS=0), for comparisons')
+    parser.add_argument('--cascade-tile', type=int, choices=(1024, 1536), help='cap sun shadow size per cascade')
+    parser.add_argument('--skip-cleared-depth', action='store_true', help='skip proxy copies before full depth clears')
+    parser.add_argument('--drive', choices=('day', 'night'), help='pilot only, time a five-second coast')
     args = parser.parse_args()
+    if args.drive and args.mode != 'pilot':
+        parser.error('--drive requires pilot')
+    if args.mode == 'user' and (args.cascade_tile or args.skip_cleared_depth):
+        parser.error('performance overrides would change the user configuration')
     if bool(args.scene) != (args.mode == 'shots') or (args.scene and args.temporal):
         parser.error('use shots --scene NAME without --temporal')
     if args.scene:
@@ -261,17 +277,26 @@ def main():
             label += '-temporal-' + args.temporal
         if args.no_owners:
             label += '-no-owners'
+        if args.drive:
+            label += '-drive-' + args.drive
+        if args.cascade_tile:
+            label += f'-tile{args.cascade_tile}'
+        if args.skip_cleared_depth:
+            label += '-skip-depth'
         folder = RESULTS / f'{now:%F-%H%M%S}-{args.scene or "s1"}-{label}'
         folder.mkdir()
         print(folder, flush=True)
         meta = dict(status='rejected', mode=args.mode, temporal=args.temporal, shots=args.scene,
-                    owners=not args.no_owners,
+                    owners=not args.no_owners, cascade_tile=args.cascade_tile,
+                    skip_cleared_depth=args.skip_cleared_depth, drive=args.drive,
                     diagnostic=not args.lean and not args.scene,
                     config='a' if args.mode == 'user' else 'b', requested=now.isoformat(),
                     duration_s=10 if args.mode in ('prime', 'validate') else 30,
                     stable_threshold_pct=STABLE_PCT, cold_min_s=COLD_S, settle_s=SETTLE_S)
         if args.scene:
             meta['duration_s'] = None
+        if args.drive:
+            meta.update(duration_s=5, settle_s=None)
         try:
             run(folder, state, meta)
         except (Exception, KeyboardInterrupt) as err:
@@ -281,7 +306,10 @@ def main():
             write_json(folder / 'summary.json', meta)
             if not args.scene:
                 (folder / 'summary.md').write_text(markdown(meta))
-        print("OK, consecutive motion shots" if args.scene else f"OK, common reports {meta['common_fps']:.2f} fps")
+        if args.drive:
+            print(f"OK, drive {meta['frames']['fps']:.2f} fps")
+        else:
+            print("OK, consecutive motion shots" if args.scene else f"OK, common reports {meta['common_fps']:.2f} fps")
     finally:
         os.close(lock)
 

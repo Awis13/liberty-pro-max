@@ -9,11 +9,20 @@ from unittest.mock import patch
 
 from frames import Frames, bootstrap, low, stable
 from isolation import BENCH, DOMAIN, NAME, SAFE, check_games, guard, prepare_env, verify_snapshot
-from metrics import (PLACED, check_motion, check_sampling, effective, gpu_clock, motion_samples,
-                     crossing_motion, scene_checks, system_metrics, verify_crossing, verify_shots, wheel_angles)
+from metrics import (PLACED, check_cascades, check_motion, check_sampling, effective, gpu_clock, motion_samples,
+                     crossing_motion, drive_checks, scene_checks, system_metrics, verify_crossing, verify_shots, wheel_angles)
 
 
 class FrameTests(unittest.TestCase):
+    def test_cascade_override(self):
+        log = 'gtaiv: cascade atlas 4096x1024, target 2048'
+        check_cascades('', None)
+        check_cascades(log, 1024)
+        check_cascades('gtaiv: cascade atlas 6144x1536, target 1536', 1536)
+        for message, tile in [('', 1024), (log, None), (log, 1536), (log.replace('2048', '4096'), 1024)]:
+            with self.assertRaises(RuntimeError):
+                check_cascades(message, tile)
+
     def test_display_callbacks(self):
         frames = Frames(['p 1 0 16 1 1 1', 'p 2 .016 16 1 1 1', 'p 3 .032 16 1 1 1',
                          'd 3 2.032 2.052 shown', 'd 2 2.016 0 unavailable', 'd 1 2 2.012 shown'])
@@ -87,6 +96,8 @@ unrecognized text
         self.assertFalse(any(info['missing'].values()))
         self.assertEqual(info['file_missing']['q'], 1)
         self.assertEqual(info['gpu_median_ms'], 20)
+        self.assertEqual(info['gpu_p95_ms'], 20)
+        self.assertEqual(info['interval_p99_ms'], 40)
         self.assertEqual(info['slot_mean_ms'], 2)
         self.assertEqual(info['cpu_record_mean_ms'], 3)
         self.assertEqual(info['fps'], 1)
@@ -153,6 +164,19 @@ unrecognized text
 
 
 class HostTests(unittest.TestCase):
+    def test_drive_checks(self):
+        meta = dict(window_unix_s=10, duration_s=5, drive='night')
+        log = PLACED + '\n' + ''.join(f'gtaiv: bench: coast {10+i/4} 000000AB {i*2} 1494 8 23 4 0.7\n'
+                                      for i in range(20))
+        self.assertEqual(drive_checks(log, meta)['displacement_m'], 38)
+        for bad in (log.replace('000000AB', '000000AC', 1), log.replace(' 8 ', ' 0 '),
+                    log.replace('0.7\n', '0.0\n'), log.replace('23 4', '13 1'),
+                    log.replace(PLACED, ''), '\n'.join(log.splitlines()[:-1])):
+            with self.assertRaises(RuntimeError):
+                drive_checks(bad, meta)
+        day = log.replace('23 4 0.7', '13 1 0.0')
+        self.assertEqual(drive_checks(day, dict(meta, drive='day'))['samples'], 20)
+
     def test_crossing(self):
         track = ''.join(
             f'gtaiv: bench: crossing {i} lane {lane} model AAAAAAAA handle 0000000{lane+1} '
@@ -319,6 +343,25 @@ gfx: MetalFX spatial scaler 1690x1056 -> 1920x1200"""
             folder = Path(name)
             env, _ = prepare_env('helper', folder, folder / 'home', folder, 'b', True, True, 'full', owners=False)
             self.assertEqual(env['GTAIV_MOTION_OWNERS'], '0')
+
+    @patch('isolation.preferences', return_value=b'fixture')
+    @patch('isolation.command', return_value='{"GTAIV_GFX":"metal"}')
+    @patch.dict('os.environ', {'GTAIV_CASCADE_TILE_LIMIT': '1024', 'GTAIV_SKIP_CLEARED_DEPTH_COPY': '1'})
+    def test_performance_overrides(self, *_):
+        for tile in (None, 1024, 1536):
+            with tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                env, _ = prepare_env('helper', folder, folder / 'home', folder, 'b', True, False, 'full',
+                                     cascade_tile=tile, skip_cleared_depth=bool(tile))
+                self.assertEqual(env.get('GTAIV_CASCADE_TILE_LIMIT'), str(tile) if tile else None)
+                self.assertEqual(env.get('GTAIV_SKIP_CLEARED_DEPTH_COPY'), '1' if tile else None)
+                self.assertNotIn('MTL_DEBUG_LAYER', env)
+                self.assertEqual(env['RECOMP_RENDER_SCALE'], '0.67')
+                self.assertEqual(env['GTAIV_FPS_LIMIT'], '60')
+        for config, tile in (('a', 1024), ('b', 2048)):
+            with tempfile.TemporaryDirectory() as name, self.assertRaises(RuntimeError):
+                folder = Path(name)
+                prepare_env('helper', folder, folder / 'home', folder, config, True, False, cascade_tile=tile)
 
     @patch('isolation.check_games')
     def test_last_gate(self, check):

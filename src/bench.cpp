@@ -125,7 +125,7 @@ uint32_t Native(Ctx& c, uint32_t base, uint32_t hash, std::initializer_list<uint
 
 struct Scene {
   bool log = false;
-  bool drive = false, sprint = false, crossing = false;
+  bool coast = false, drive = false, sprint = false, crossing = false;
   bool still = false, camera = false, hud = false, reference = false;
   bool night = false, joints = false, glass = false, lod = false, interface_test = false;
   int count = 3;
@@ -152,7 +152,8 @@ const Scene& Config() {
       s.glass = is("glass");
       s.lod = is("lod");
       s.interface_test = is("interface");
-      s.drive = s.night || is("drive") || is("follow") || s.reference;
+      s.coast = is("coast");
+      s.drive = s.coast || s.night || is("drive") || is("follow") || s.reference;
       s.sprint = s.joints || is("sprint") || is("animation");
       s.still = is("static");
       s.camera = is("camera");
@@ -407,6 +408,22 @@ void MotionScene(Ctx& c, uint32_t base, uint32_t ped, const Scene& s, uint32_t f
   const bool in_car = (Native(c, base, IS_CHAR_IN_ANY_CAR, {ped}) & 0xff) != 0;
   Native(c, base, GET_CHAR_SPEED, {ped, out});
   const float speed = Float(Rd32(out));
+  if (s.coast) {
+    // Sample the unassisted roll. Neither read the back buffer nor force
+    // the speed or simulation step while measuring.
+    if (frames % 10 != 0) return;
+    Native(c, base, GET_TIME_OF_DAY, {out, out + 4});
+    const uint32_t hour = Rd32(out);
+    Native(c, base, GET_CURRENT_WEATHER, {out});
+    const uint32_t weather = Rd32(out);
+    Native(c, base, GET_CAR_CHAR_IS_USING, {ped, out});
+    const uint32_t car = in_car ? Rd32(out) : 0;
+    Native(c, base, GET_CHAR_COORDINATES, {ped, out, out + 4, out + 8});
+    const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    WarnF("gtaiv: bench: coast %.6f %08X %.3f %.3f %.3f %u %u %.4f\n", now, car,
+          Float(Rd32(out)), Float(Rd32(out + 4)), speed, hour, weather, Float(Rd32(0x01311D48)));
+    return;
+  }
   if (frames % 30 == 0) WarnF("gtaiv: bench: awaiting motion, speed %.3f\n", speed);
   if (s.drive != in_car || !(speed > (s.drive ? 7.f : 3.f))) {
     moving = 0;

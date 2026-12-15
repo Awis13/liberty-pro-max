@@ -38,10 +38,25 @@ after a new build or a date change. The runner never clears a cache.
 |---|---|---|
 | `prime` | b | 10 s to populate the cache, discard for comparisons |
 | `cold` (default) | b | 30 s from a cooled Mac |
+| `pilot` | b | 30 s after at least 45 s of cooling |
+| `pilot --drive day` or `pilot --drive night` | b | 5 s of unassisted driving with vehicle, movement, time and weather checks |
 | `cold --lean` | b | same, with just the common fps reports and system probes |
 | `warm` | b | 30 s after GPU time stabilizes |
 | `validate` | b | 10 s with the Metal debug layer and NSLog error mode |
 | `user` | a | 30 s using the copied launcher and in-game settings |
+
+For short comparisons, use `pilot --temporal full` and vary one switch
+at a time. The report includes p95 GPU time and p99 render interval. The
+night drive requires rain. Pilot results do not establish sustained speed.
+
+* `--cascade-tile 1536` (Balanced) and `--cascade-tile 1024` (Performance)
+  limit the 2048-pixel sun shadow tiles. Smaller requests and explicit
+  FusionFix high-resolution cascades are preserved. The benchmark rejects
+  a requested limit if no matching allocation was logged.
+* `--skip-cleared-depth` allows a full initial depth clear to initialize
+  the scaled proxy. The launcher enables this together with either limit.
+  Configuration b clears both overrides before applying the explicit
+  switches. Configuration a retains the saved settings.
 
 **Configuration a** uses the stored launcher options. The headless helper
 reads an export via stdin, registers defaults and applies the same

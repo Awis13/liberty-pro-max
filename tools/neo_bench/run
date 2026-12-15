@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Run S1 or capture motion screenshots from a hidden private copy on macOS."""
+import argparse
+from datetime import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess as sp
+import tempfile
+import time
+
+from frames import Frames, stable
+from isolation import (BASE, HERE, REPO, RESULTS, SHOT_COUNTS, bundle, check_games, command, copy_data,
+                       guard, prepare_env, require, snapshot, verify_snapshot, write_json)
+from metrics import (FPS, PLACED, analyze, cache_state, machine, markdown, read_lines, scene_checks,
+                     verify_shots)
+
+COLD_S = 360
+STABLE_PCT = 3
+SETTLE_S = 15
+
+
+def helpers(work, meta):
+    host, counters = work / 'host', work / 'counters'
+    flags = ['clang++', '-std=c++20', '-fobjc-arc', '-framework', 'Foundation']
+    sp.run([*flags, '-I', REPO / 'src', '-framework', 'IOKit', '-framework', 'CoreGraphics',
+            HERE / 'host.mm', '-o', host], check=True)
+    try:
+        sp.run([*flags, '-lIOReport', HERE / 'counters.mm', '-o', counters], check=True)
+        probe = json.loads(command(counters, 'probe', env=BASE, timeout=5))
+        meta['counter_probe'] = probe
+        if not any(k in probe for k in ('gpu_ticks', 'gpu_w', 'cpu_w')):
+            counters = None
+    except (OSError, ValueError, sp.SubprocessError) as err:
+        meta['counter_probe'] = str(err)
+        counters = None
+    return host, counters
+
+
+def power(host):
+    status = json.loads(command(host, 'system', env=BASE))
+    require(status['ac'] and not status['low_power'], 'need AC power with Low Power Mode off')
+    return status
+
+
+def cooldown(host, state, folder, meta):
+    cold = meta['mode'] == 'cold'
+    stamp = state / 'stopped'
+    previous_end = float(stamp.read_text()) if stamp.exists() else None
+    # A warm run adds sustained load of its own. Start with the same
+    # cooling interval so residual heat cannot skip the warm-up.
+    minimum = COLD_S if meta['mode'] in ('cold', 'warm') else 45
+    since = previous_end or (time.time() if meta['mode'] in ('cold', 'warm', 'pilot') else 0)
+    deadline = time.monotonic() + 900
+    while True:
+        check_games()
+        status = power(host)
+        wait = minimum - (time.time() - since)
+        with (folder / 'cooling.jsonl').open('a') as f:
+            print(json.dumps(status), file=f)
+        if wait <= 0 and (status['thermal'] == 'nominal' or not cold and status['thermal'] == 'fair'):
+            break
+        require(time.monotonic() < deadline, 'cooling timeout')
+        print(f"Cooling: {max(0, wait):.0f} s minimum left, thermal {status['thermal']}", flush=True)
+        time.sleep(min(10, max(wait, 5)))
+    meta['cooling_s'] = round(time.time() - since, 1) if since else None
+    meta['start'] = status
+
+
+def stop(process):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except sp.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def monitor(game, folder, meta):
+    began = time.monotonic()
+    shots = meta.get('shots')
+    sent = False
+    ui_step, ui_next = 0, 0
+    scene = start = None
+    windows = meta['stabilization_ms'] = []
+    duration = meta['duration_s']
+    next_check = 0
+    log = folder / 'game.log'
+    while True:
+        time.sleep(.2)
+        require(game.poll() is None, f'unexpected game exit {game.returncode}')
+        now = time.time()
+        if now >= next_check:
+            check_games(game.pid)
+            samples = read_lines(folder / 'system.jsonl')
+            if samples:
+                s = samples[-1]
+                require(now - s['unix_s'] < 4 and s['ac'] and not s['low_power'], 'lost power or sampler')
+                require(all(row['thermal'] in ('nominal', 'fair') for row in samples),
+                        'thermal state serious or critical')
+            else:
+                require(time.monotonic() - began < 5, 'no system samples')
+            next_check = now + 1
+        text = log.read_text(errors='replace') if log.exists() else ''
+        require('bench: no native' not in text, 'missing scene native')
+        if shots:
+            require(time.monotonic() - began < 75, 'motion shot timeout')
+            if shots in ('sprint', 'animation', 'joints') and not sent and 'bench: motion ready' in text:
+                (folder / 'pad.txt').write_text('stick leftx 1 8\nstick rightx -0.26 8\npad a 8\n')
+                sent = True
+            require('crossing lost actor' not in text, 'crossing lost actor')
+            require('bench: lost vehicle' not in text, 'test vehicle disappeared')
+            if text.count('gfx: motion shot ') >= SHOT_COUNTS[shots]:
+                if shots != 'interface':
+                    return
+                # These irregular screenshots have no simulation-time contract.
+                # A menu may keep presenting even when the game clock stops.
+                actions = [('key Up 0.25', 2), ('shot phone.bmp', .5), ('key Backspace 0.25', 1.5),
+                           ('shot closed.bmp', .5), ('key Escape 0.25', 2), ('shot map.bmp', .5),
+                           ('key Escape 0.25', 2), ('shot resumed.bmp', .5)]
+                if ui_step == len(actions):
+                    if ' resumed.bmp' in text:
+                        return
+                elif now >= ui_next:
+                    action, delay = actions[ui_step]
+                    with (folder / 'pad.txt').open('a') as pad:
+                        pad.write(action + '\n')
+                    ui_next = now + delay
+                    ui_step += 1
+            continue
+        if scene is None:
+            require(time.monotonic() - began < 300, 'S1 placement timeout')
+            if PLACED in text:
+                scene = meta['scene_unix_s'] = now
+                print('S1 placed, waiting for readback', flush=True)
+            continue
+        if meta['drive']:
+            require(now < scene + 45, 'car did not start')
+            if start is None and 'gtaiv: bench: coast ' in text:
+                start = meta['window_unix_s'] = now
+                print(f'Measuring {duration} s of driving', flush=True)
+            if start and now >= start + duration + 1:
+                return
+            continue
+        if now < scene + SETTLE_S:
+            continue
+        require(now < scene + (480 if meta['mode'] == 'warm' else 100), 'no stable S1 window or FPS reports')
+        if start is None:
+            scene_checks(text)
+            start = scene + SETTLE_S
+            if meta['mode'] == 'warm':
+                start += (len(windows) + 1) * 30
+                if now < start + 1:
+                    start = None
+                    continue
+                with (folder / 'frames.log').open() as f:
+                    data = Frames(line for line in f if line.startswith(('p ', 'g ', '# began')))
+                windows.append(data.gpu_window(start - 30 - data.epoch))
+                print('30 s GPU medians:', windows, flush=True)
+                if not stable(windows, STABLE_PCT):
+                    start = None
+                    continue
+            meta['window_unix_s'] = start
+            # One fresh boundary, then complete 5 s intervals only, also in
+            # the lean run which deliberately has no per-frame timers.
+            skip = len(FPS.findall(text))
+            print(f'Measuring {duration} s', flush=True)
+        reports = FPS.findall(text)[skip + 1:skip + 1 + duration // 5]
+        if now >= start + duration + 1 and len(reports) == duration // 5:
+            meta['common_reports'] = [list(map(float, r)) for r in reports]
+            return
+
+
+def measure(exe, args, env, folder, work, home, state, host, counters, meta):
+    game = watcher = meter = None
+    with (folder / 'startup.log').open('wb') as stdout, (folder / 'system.jsonl').open('wb') as system, \
+            (folder / 'counters.jsonl').open('wb') as energy:
+        guard(exe, work, folder, home, env)
+        try:
+            game = sp.Popen([exe, *args], cwd=folder, env=env, stdout=stdout, stderr=sp.STDOUT,
+                            start_new_session=True)
+            meta['pid'] = game.pid
+            watcher = sp.Popen([host, 'watch', str(game.pid)], env=BASE, stdout=system)
+            if counters:
+                meter = sp.Popen([counters], env=BASE, stdout=energy)
+            monitor(game, folder, meta)
+        finally:
+            stop(game)
+            stop(watcher)
+            stop(meter)
+            (state / 'stopped').write_text(str(time.time()))
+            if game:
+                meta['exit'] = game.returncode
+    require(game.returncode in (0, -signal.SIGTERM), f'unexpected stop {game.returncode}')
+
+
+def run(folder, state, meta):
+    home = state / 'home'
+    home.mkdir(exist_ok=True)
+    require(home.resolve() == home and not any(p.is_symlink() for p in home.rglob('*')),
+            'unsafe private home')
+    before = snapshot()
+    write_json(folder / 'before.json', before)
+    try:
+        with tempfile.TemporaryDirectory(dir=folder, prefix='private-') as name:
+            work = Path(name)
+            host, counters = helpers(work, meta)
+            meta['machine'] = machine()
+            power(host)
+            exe = bundle(folder, work)
+            meta['saves'] = copy_data(work / 'data')
+            env, args = prepare_env(host, folder, home, work, meta['config'], meta['diagnostic'],
+                                    meta['mode'] in ('validate', 'shots'), meta['temporal'], meta['shots'],
+                                    meta.get('owners', True), meta['cascade_tile'], meta['skip_cleared_depth'],
+                                    meta['drive'])
+            meta['argv'] = [str(exe), *args]
+            meta['cache_before'] = cache_state(home)
+            cooldown(host, state, folder, meta)
+            write_json(folder / 'launch.json', meta)
+            measure(exe, args, env, folder, work, home, state, host, None if meta['shots'] else counters, meta)
+            meta['end'] = power(host)
+            require(meta['start']['displays'] == meta['end']['displays'], 'displays changed')
+            meta['cache_after'] = cache_state(home)
+    finally:
+        meta['isolation'] = verify_snapshot(folder, before)
+    if meta['shots']:
+        verify_shots(folder, meta, env)
+    else:
+        analyze(folder, meta, env)
+    meta['status'] = 'ok'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', nargs='?', default='cold',
+                        choices=('cold', 'pilot', 'warm', 'validate', 'user', 'prime', 'shots'))
+    parser.add_argument('--scene', choices=tuple(SHOT_COUNTS), help='shots only, no benchmark')
+    parser.add_argument('--lean', action='store_true', help='cold only, retain just FPS reports')
+    parser.add_argument('--temporal', choices=('baseline', 'mask', 'objects', 'both', 'full'),
+                        help='test temporal scaling at 67%% (full adds scale-aware sampling to both)')
+    parser.add_argument('--no-owners', action='store_true',
+                        help='object motion without draw owners (GTAIV_MOTION_OWNERS=0), for comparisons')
+    parser.add_argument('--cascade-tile', type=int, choices=(1024, 1536), help='cap sun shadow size per cascade')
+    parser.add_argument('--skip-cleared-depth', action='store_true', help='skip proxy copies before full depth clears')
+    parser.add_argument('--drive', choices=('day', 'night'), help='pilot only, time a five-second coast')
+    args = parser.parse_args()
+    if args.drive and args.mode != 'pilot':
+        parser.error('--drive requires pilot')
+    if args.mode == 'user' and (args.cascade_tile or args.skip_cleared_depth):
+        parser.error('performance overrides would change the user configuration')
+    if bool(args.scene) != (args.mode == 'shots') or (args.scene and args.temporal):
+        parser.error('use shots --scene NAME without --temporal')
+    if args.scene:
+        args.temporal = 'full'
+    if args.temporal and args.mode == 'user':
+        parser.error('--temporal would override the user configuration')
+    if args.no_owners and args.temporal not in ('mask', 'objects', 'both', 'full'):
+        parser.error('--no-owners needs --temporal mask, objects, both or full (or --scene)')
+    if args.lean and args.mode != 'cold':
+        parser.error('--lean requires cold')
+    os.umask(0o077)
+    check_games()
+    require(RESULTS.resolve() == RESULTS, 'unsafe results path')
+    RESULTS.mkdir(exist_ok=True)
+    lock = os.open(RESULTS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        now = datetime.now().astimezone()
+        state = RESULTS / f'{now:%F}-neo-state'
+        require(state.resolve() == state and not (state / 'stopped').is_symlink(), 'unsafe state')
+        state.mkdir(exist_ok=True)
+        label = args.mode + ('-lean' if args.lean else '')
+        if args.temporal:
+            label += '-temporal-' + args.temporal
+        if args.no_owners:
+            label += '-no-owners'
+        if args.drive:
+            label += '-drive-' + args.drive
+        if args.cascade_tile:
+            label += f'-tile{args.cascade_tile}'
+        if args.skip_cleared_depth:
+            label += '-skip-depth'
+        folder = RESULTS / f'{now:%F-%H%M%S}-{args.scene or "s1"}-{label}'
+        folder.mkdir()
+        print(folder, flush=True)
+        meta = dict(status='rejected', mode=args.mode, temporal=args.temporal, shots=args.scene,
+                    owners=not args.no_owners, cascade_tile=args.cascade_tile,
+                    skip_cleared_depth=args.skip_cleared_depth, drive=args.drive,
+                    diagnostic=not args.lean and not args.scene,
+                    config='a' if args.mode == 'user' else 'b', requested=now.isoformat(),
+                    duration_s=10 if args.mode in ('prime', 'validate') else 30,
+                    stable_threshold_pct=STABLE_PCT, cold_min_s=COLD_S, settle_s=SETTLE_S)
+        if args.scene:
+            meta['duration_s'] = None
+        if args.drive:
+            meta.update(duration_s=5, settle_s=None)
+        try:
+            run(folder, state, meta)
+        except (Exception, KeyboardInterrupt) as err:
+            meta['error'] = str(err) or type(err).__name__
+            raise
+        finally:
+            write_json(folder / 'summary.json', meta)
+            if not args.scene:
+                (folder / 'summary.md').write_text(markdown(meta))
+        if args.drive:
+            print(f"OK, drive {meta['frames']['fps']:.2f} fps")
+        else:
+            print("OK, consecutive motion shots" if args.scene else f"OK, common reports {meta['common_fps']:.2f} fps")
+    finally:
+        os.close(lock)
+
+
+if __name__ == '__main__':
+    def interrupted(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
+    main()

@@ -3,6 +3,7 @@
 ```bash
 brew install cmake ninja sdl3 ffmpeg llvm@22 glslang spirv-cross python
 git clone --branch liberty https://github.com/Awis13/x86recomp vendor/x86recomp
+git -C vendor/x86recomp fetch origin "$(cut -d' ' -f1 X86RECOMP)"
 git -C vendor/x86recomp checkout "$(cut -d' ' -f2 X86RECOMP)"
 export GTAIV_GAME_DIR="/path/to/Grand Theft Auto IV"
 
@@ -52,9 +53,10 @@ Like everything in `out/`, none of it is in the repository.
   priorities, and the FusionFix and ZolikaPatch fixes.
 - `src/launcher_mac.mm` and `src/launcher_ios.mm` are the two launchers;
   `src/launcher_options.h` the options they share.
-- The Metal renderer, audio and Windows layer live in x86recomp, on the
-  [`liberty`](https://github.com/Awis13/x86recomp/tree/liberty) branch pinned
-  in `X86RECOMP`.
+- The Metal renderer, audio and Windows layer live in x86recomp.
+  `X86RECOMP` gives the upstream ref to fetch and the exact commit to build.
+  This branch uses [x86recomp PR #33](https://github.com/Awis13/x86recomp/pull/33)
+  against [`liberty`](https://github.com/Awis13/x86recomp/tree/liberty).
 
 ## Speed
 

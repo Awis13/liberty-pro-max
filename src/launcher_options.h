@@ -443,6 +443,12 @@ inline NSInteger RayTracingIndex(NSUserDefaults* d) {
   return v >= 0 && v <= 2 ? v : 0;
 }
 
+// Preserve the original indices for the game and high settings.
+inline NSInteger ShadowIndex(NSUserDefaults* d) {
+  const NSInteger v = [d integerForKey:kShadowsKey];
+  return v >= 0 && v <= 3 ? v : 0;
+}
+
 // The options as the game reads them: environment variables of this process.
 void ApplyOptions(NSUserDefaults* d) {
   setenv("GTAIV_FULLSCREEN", [d boolForKey:kWindowKey] ? "window" : "desktop", 1);
@@ -488,7 +494,15 @@ void ApplyOptions(NSUserDefaults* d) {
   // cascades' atlas 8192x2048, 2048 and 1024 maps), the reflections (512
   // and 256).
   std::string boost;
-  if ([d integerForKey:kShadowsKey] == 1) boost += "8192x2048:2,2048x2048:2,1024x1024:2,";
+  const NSInteger shadows = ShadowIndex(d);
+  if (shadows == 2 || shadows == 3) {
+    setenv("GTAIV_CASCADE_TILE_LIMIT", shadows == 2 ? "1536" : "1024", 1);
+    setenv("GTAIV_SKIP_CLEARED_DEPTH_COPY", "1", 1);
+  } else {
+    unsetenv("GTAIV_CASCADE_TILE_LIMIT");
+    unsetenv("GTAIV_SKIP_CLEARED_DEPTH_COPY");
+  }
+  if (shadows == 1) boost += "8192x2048:2,2048x2048:2,1024x1024:2,";
   if ([d integerForKey:kReflectionsKey] == 1) boost += "512x512:2,256x256:2,";
   setenv("GTAIV_FAST_LOADING", [d boolForKey:kFastLoadingKey] ? "1" : "0", 1);
   const NSInteger fov = std::clamp<NSInteger>([d integerForKey:kFovKey], 0, 4);

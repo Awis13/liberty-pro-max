@@ -324,6 +324,21 @@ void TestEpisodesNote() {
   [fm removeItemAtPath:game error:nil];
 }
 
+void TestShadowOptions() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.shadows"];
+  RegisterDefaults(d);
+  for (NSInteger i : {2, 1, 3, 0, 4, -1}) {
+    [d setVolatileDomain:@{kShadowsKey:@(i), kReflectionsKey:@1} forName:NSArgumentDomain];
+    ApplyOptions(d);
+    const bool capped = i == 2 || i == 3;
+    EXPECT(std::string(std::getenv("GTAIV_CASCADE_TILE_LIMIT") ?: "") == (i == 2 ? "1536" : i == 3 ? "1024" : ""));
+    EXPECT(std::string(std::getenv("GTAIV_SKIP_CLEARED_DEPTH_COPY") ?: "") == (capped ? "1" : ""));
+    EXPECT(std::string(std::getenv("RECOMP_RT_BOOST") ?: "") ==
+           (i == 1 ? "8192x2048:2,2048x2048:2,1024x1024:2,512x512:2,256x256:2" : "512x512:2,256x256:2"));
+    [d removeVolatileDomainForName:NSArgumentDomain];
+  }
+}
+
 void TestBloomOwnership() {
   NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.bloom"];
   RegisterDefaults(d);
@@ -362,6 +377,7 @@ int main() {
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();
+    TestShadowOptions();
     TestBloomOwnership();
     TestColourFilter();
     TestEpisodesNote();

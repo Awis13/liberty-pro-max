@@ -41,11 +41,12 @@ command -v brew >/dev/null 2>&1 || die "install Homebrew first: https://brew.sh"
 brew install cmake ninja sdl3 ffmpeg llvm@22 glslang spirv-cross python
 
 say "x86recomp"
+ref=$(cut -d' ' -f1 X86RECOMP)
 pin=$(cut -d' ' -f2 X86RECOMP)
 if [ ! -d vendor/x86recomp/.git ]; then
   git clone --branch liberty https://github.com/Awis13/x86recomp vendor/x86recomp
 fi
-git -C vendor/x86recomp fetch --quiet origin liberty
+git -C vendor/x86recomp fetch --quiet origin "$ref"
 git -C vendor/x86recomp checkout --quiet "$pin"
 
 say "Lifter and runtime (first build)"

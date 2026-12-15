@@ -65,6 +65,7 @@
 #include "hook_util.h"
 #include "option.h"
 #include "runtime/lifted.h"
+#include "runtime/log.h"
 #include "runtime/runtime.h"
 
 namespace recomp::gen {
@@ -145,6 +146,21 @@ bool CascadeShadows() {
   static const bool on = FfShadersOn() && OptionOn("GTAIV_FF_CASCADE_SHADOWS", true);
   return on;
 }
+
+// The two launcher presets can only reduce a Very High tile. Preserve
+// the in-game setting and give an explicit extended high-res request priority.
+constexpr uint32_t CascadeTile(uint32_t size, std::string_view limit, bool high_res) {
+  if (high_res || size != 2048) return size;
+  if (limit == "1024") return 1024;
+  if (limit == "1536") return 1536;
+  return size;
+}
+static_assert(CascadeTile(2048, "1024", false) == 1024);
+static_assert(CascadeTile(2048, "1536", false) == 1536);
+static_assert(CascadeTile(1024, "1536", false) == 1024);
+static_assert(CascadeTile(2048, "1024", true) == 2048);
+static_assert(CascadeTile(2048, "1024x", false) == 2048);
+static_assert(CascadeTile(2048, "", false) == 2048);
 
 bool HighResShadows() {
   static const bool on = CascadeShadows() && OptionOn("GTAIV_FF_HIGH_RES_SHADOWS", false);
@@ -411,6 +427,17 @@ void hook_00A95D21(Ctx& c) {
 // esi. The extended shaders take the cascade at the tile's size, so no
 // doubling, unless the atlas is doubled too (high resolution shadows).
 void hook_008C896D(Ctx& c) {
+  if (const char* limit = std::getenv("GTAIV_CASCADE_TILE_LIMIT")) {
+    const uint32_t tile = CascadeTile(c.esi, limit, HighResShadows());
+    if (tile != c.esi && Rd32(0x012284A4) == c.esi && Rd32(0x012284A0) == 4 * c.esi) {
+      // Leave the cached request alone to avoid reallocating every frame.
+      // The atlas and the shader texel offsets share these dimensions.
+      Wr32(0x012284A0, 4 * tile);
+      Wr32(0x012284A4, tile);
+      c.esi = tile;
+      WarnF("gtaiv: cascade atlas %ux%u, target %u\n", 4 * tile, tile, CascadeShadows() ? tile : 2 * tile);
+    }
+  }
   if (CascadeShadows() && !HighResShadows()) return;
   Flags f;
   UnpackEFlags(f, c.eflags);

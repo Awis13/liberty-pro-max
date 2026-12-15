@@ -385,6 +385,7 @@ void hook_004A346B(Ctx& c) {
 // CCamGame::PostProcessHeightBasedFOV (thiscall): the game camera's field
 // of view, at this+60, as the game sets it; GTAIV_FOV degrees are added
 // (FusionFix's custom FOV, by its idea).
+int BenchFovOffset();  // bench.cpp, zero outside the camera test
 void f_00A777C0(Ctx& c) {
   static const float extra = [] {
     const char* e = std::getenv("GTAIV_FOV");
@@ -392,11 +393,12 @@ void f_00A777C0(Ctx& c) {
   }();
   const uint32_t self = c.ecx;
   f_00A777C0_lifted(c);
-  if (extra != 0.0f) {
+  const float offset = extra + float(BenchFovOffset());
+  if (offset != 0.0f) {
     uint32_t bits = Rd32(self + 0x60);
     float fov;
     std::memcpy(&fov, &bits, 4);
-    fov += extra;
+    fov += offset;
     std::memcpy(&bits, &fov, 4);
     Wr32(self + 0x60, bits);
   }

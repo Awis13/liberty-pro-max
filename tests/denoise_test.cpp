@@ -11,6 +11,8 @@
 // ones the reflections' patch takes) taken with their G-buffer and no other
 // of its shaders; skipped without it.
 
+#include <algorithm>
+#include <filesystem>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "denoise_tokens.h"
+#include "motion_tokens.h"
 #include "reflection_tokens.h"
 #include "runtime/hlsl/hlsl.h"
 
@@ -75,6 +78,13 @@ Tokens Synthetic(uint32_t version, const std::vector<Entry>& entries) {
 void SyntheticChecks() {
   using gtaiv_shader::kFloatSet, gtaiv_shader::kSamplerSet;
   recomp::gfx::RayDenoise d;
+  Check(!gtaiv_motion::Group(Synthetic(0xFFFF0300, {{"matDiffuseColor", kFloatSet, 66},
+                                                    {"specMapIntMask", kFloatSet, 68}})),
+        "partial material signature does not tag a vehicle");
+  Check(gtaiv_motion::Group(Synthetic(0xFFFE0300, {{"gBoneDamage0", kFloatSet, 30}})) == 2 &&
+            gtaiv_motion::Group(Synthetic(0xFFFF0300, {{"DirtSampler", kSamplerSet, 1}})) == 1 &&
+            !gtaiv_motion::Group(Synthetic(0xFFFF0300, {{"DirtSampler", kFloatSet, 1}})) &&
+            !gtaiv_motion::Group({}), "motion tags respect register sets and stages");
   const Tokens post = Synthetic(0xFFFF0300, {{"AdapLumSampler", kSamplerSet, 4}, {"HDRSampler", kSamplerSet, 2}});
   Check(gd::DenoiseConsumer(post, &d) && d.post_input && d.input_sampler == 2,
         "synthetic: a post-process shader's HDRSampler (s2)");
@@ -151,6 +161,46 @@ bool Load(const std::string& path, std::vector<Fragment>* frags) {
   return true;
 }
 
+// A technique record is a counted, nul-terminated name, then a pass
+// count and the VS and PS fragment indices. Test actual pairs: a tagged
+// auxiliary shader elsewhere in the effect says nothing about a scene draw.
+void CheckVehicleTechniques(const std::string& dir) {
+  int files = 0, pairs = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    const auto path = entry.path();
+    if (path.extension() != ".fxc" || path.stem().string().find("gta_vehicle_") != 0) continue;
+    ++files;
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<Fragment> fragments;
+    if (!Fragments(data, &fragments)) {
+      Check(false, path.filename().string().c_str());
+      continue;
+    }
+    for (const char* name : {"deferred_draw", "deferred_drawskinned", "draw", "drawskinned",
+                             "lightweight0_draw", "lightweight0_drawskinned",
+                             "lightweight4_draw", "lightweight4_drawskinned"}) {
+      const auto len = std::strlen(name) + 1;
+      std::vector<uint8_t> needle{uint8_t(len)};
+      needle.insert(needle.end(), name, name + len);
+      auto pos = std::search(data.begin(), data.end(), needle.begin(), needle.end());
+      if (size_t(data.end() - pos) < needle.size() + 3 || pos[needle.size()] != 1) {
+        Check(false, (path.string() + " missing single pass " + name).c_str());
+        continue;
+      }
+      pos += needle.size() + 1;
+      int tags[2] = {-1, -1};
+      for (const auto& f : fragments)
+        if (f.index == pos[f.pixel]) tags[f.pixel] = gtaiv_motion::Group(f.tokens);
+      if (tags[0] < 0 || tags[1] < 0 || (tags[1] ? tags[1] : tags[0]) != 1)
+        Check(false, (path.string() + " untagged " + name).c_str());
+      else
+        ++pairs;
+    }
+  }
+  Check(files == 18 && pairs == files * 8, (dir + " all vehicle material pairs").c_str());
+}
+
 void GameChecks(const char* game) {
   int folders = 0;
   for (const char* folder :
@@ -159,6 +209,16 @@ void GameChecks(const char* game) {
     std::vector<Fragment> post, light;
     if (!Load(dir + "/rage_postfx.fxc", &post) || !Load(dir + "/deferred_lighting.fxc", &light)) continue;
     folders++;
+    CheckVehicleTechniques(dir);
+    std::vector<Fragment> people;
+    if (Load(dir + "/gta_ped.fxc", &people)) {
+      bool tagged = false;
+      for (const auto& f : people) tagged |= gtaiv_motion::Group(f.tokens) == 2;
+      Check(tagged, "motion tags on character materials");
+    }
+    bool tagged_light = false;
+    for (const Fragment& f : light) tagged_light |= gtaiv_motion::Group(f.tokens) != 0;
+    Check(!tagged_light, "no motion tags on deferred lighting");
     // The post-processing: every pixel shader naming HDRSampler, at its
     // register; nothing else; all still translate.
     int named = 0, taken = 0, others = 0;

@@ -36,7 +36,7 @@ add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 recomp_add_lifted(gtaiv_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET gtaiv_lifted)
   add_executable(gtaiv src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp
-    src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
+    src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/motion_owner.cpp src/pad_icons.cpp
     src/saves.cpp
     src/pad_feedback.cpp
     src/spatial_audio.cpp
@@ -263,6 +263,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_rt_lights_test tests/rt_lights_test.cpp)
   target_include_directories(gtaiv_rt_lights_test PRIVATE src "${X86RECOMP_DIR}/src")
   add_test(NAME rt_lights COMMAND gtaiv_rt_lights_test)
+  add_executable(gtaiv_motion_owner_test tests/motion_owner_test.cpp src/motion_owner.cpp
+                 "${X86RECOMP_DIR}/src/runtime/guest_memory.cpp")
+  target_include_directories(gtaiv_motion_owner_test PRIVATE src "${X86RECOMP_DIR}/src")
+  add_test(NAME motion_owner COMMAND gtaiv_motion_owner_test)
   # What the game culls while shadows are ray traced (src/rt_anticull.h): the
   # near rule of the sphere test.
   add_executable(gtaiv_rt_anticull_test tests/rt_anticull_test.cpp)

@@ -1,5 +1,9 @@
 # Liberty Pro Max
 
+> **Modified 15 December 2026 by wroblewski476.** This version adds temporal
+> draw tracking, sun shadow presets and [Neo Bench](docs/neo-bench.md).
+> The modified port is distributed under the [GNU GPL v3](LICENSE).
+
 **Grand Theft Auto IV (PC 1.0.8.0) running natively on Apple silicon Macs and iPads, and experimentally on the iPhone and Apple TV.**
 
 The game's own x86 code is statically recompiled with

@@ -320,6 +320,14 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_launcher_mobile_options_test PRIVATE -fobjc-arc -std=c++20)
     target_link_libraries(gtaiv_launcher_mobile_options_test PRIVATE "-framework Foundation")
     add_test(NAME launcher_mobile_options COMMAND gtaiv_launcher_mobile_options_test)
+    # The reason the Mac launcher gives when macOS did not start the game
+    # (src/launch_failure.h), on errors made by the test. The alert that
+    # shows it is not opened.
+    add_executable(gtaiv_launch_failure_test tests/launch_failure_test.mm)
+    target_include_directories(gtaiv_launch_failure_test PRIVATE src)
+    target_compile_options(gtaiv_launch_failure_test PRIVATE -fobjc-arc)
+    target_link_libraries(gtaiv_launch_failure_test PRIVATE "-framework Foundation")
+    add_test(NAME launch_failure COMMAND gtaiv_launch_failure_test)
   endif()
 endif()
 

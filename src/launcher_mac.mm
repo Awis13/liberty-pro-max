@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +32,7 @@
 #include "achievement_overlay.h"
 #include "achievements.h"
 #include "game_exe.h"
+#include "launch_failure.h"
 #include "launcher_options.h"
 #include "save_paths.h"
 #include "runtime/gfx/prewarm.h"
@@ -99,8 +99,9 @@ NSString* const kChangesOnlyKey = @"StoredChangesOnly";
 extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 
 // Runs the game: this executable again, with the options in its
-// environment. Returns only if that failed.
-void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
+// environment. Exits once macOS has started it; returns only if it did
+// not, with the error from Launch Services (LaunchFailed shows it).
+NSError* Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
   ApplyOptions(d);
   ApplyLauncherLanguage(d);
   ApplyBloomOwner(d);
@@ -152,9 +153,25 @@ void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
                                     dispatch_semaphore_signal(done);
                                   }];
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", failed.localizedDescription.UTF8String);
+  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", launch_failure::Reason(failed).UTF8String);
   std::fflush(nullptr);
-  std::exit(failed ? 1 : 0);
+  if (!failed) std::exit(0);
+  return failed;
+}
+
+// The game was not started (Launch): says why and exits. The launcher's
+// stderr is seen only from a terminal, so the reason goes in an alert. It
+// needs the application, which Launch is also called without (with "Skip
+// this window" set).
+[[noreturn]] void LaunchFailed(NSError* error) {
+  [NSApplication sharedApplication];
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  [NSApp activateIgnoringOtherApps:YES];
+  NSAlert* a = [NSAlert new];
+  a.messageText = @"The game could not be started.";
+  a.informativeText = launch_failure::Reason(error);
+  [a runModal];
+  std::exit(1);
 }
 
 // The shaders prepared while the launcher is open (PrewarmCaches): its
@@ -998,7 +1015,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 
 // main.cpp: before anything else. Returns if there is no launcher to show
 // (not run from the app bundle, or --no-launcher); otherwise starts the
-// game in a new process image or exits.
+// game as a new instance of the app and exits, also when the launcher is
+// quit or the game could not be started (LaunchFailed).
 void RunLauncherIfWanted(int argc, char** argv) {
   for (int i = 1; i < argc; i++)
     if (!std::strcmp(argv[i], "--no-launcher")) return;
@@ -1034,10 +1052,7 @@ void RunLauncherIfWanted(int argc, char** argv) {
     }
 
     const bool option = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
-    if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) {
-      Launch(folder, d, args);
-      std::exit(1);
-    }
+    if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) LaunchFailed(Launch(folder, d, args));
 
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -1082,10 +1097,8 @@ void RunLauncherIfWanted(int argc, char** argv) {
       }
       std::exit(0);
     }
-    if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1') {
-      Launch(l.folder, d, args);
-      std::exit(1);
-    }
+    if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1')
+      LaunchFailed(Launch(l.folder, d, args));
     [l.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [l startPrewarm];
@@ -1094,11 +1107,6 @@ void RunLauncherIfWanted(int argc, char** argv) {
     StopPrewarm();  // Play or Quit: at once
     if (l.response != NSModalResponseOK) std::exit(0);
     [l.window orderOut:nil];
-    Launch(l.folder, d, args);
-    NSAlert* a = [NSAlert new];
-    a.messageText = @"The game could not be started.";
-    a.informativeText = @(std::strerror(errno));
-    [a runModal];
-    std::exit(1);
+    LaunchFailed(Launch(l.folder, d, args));
   }
 }

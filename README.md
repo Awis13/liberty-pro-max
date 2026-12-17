@@ -64,6 +64,8 @@ iPad's touch controls are there too, but small on a phone).
   Liberty Pro Max compiles Rockstar's signed `GTAIV.exe` version 1.0.8.0.
   Check its SHA-256 against
   `3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f`.
+  The game starts only from this exact file. A Complete Edition folder has
+  a newer one and is fine: the app the Builder makes carries this file.
 
   If you own the game on Steam, you can download this version from your own
   account with [DepotDownloader](https://github.com/SteamRE/DepotDownloader)
@@ -75,7 +77,9 @@ iPad's touch controls are there too, but small on a phone).
   shasum -a 256 GTAIV-1.0.8.0/GTAIV/GTAIV.exe   # must match the SHA-256 above
   ```
 - **A Mac with Apple silicon** (M1 or newer), macOS 15 or newer, with
-  **Apple's Command Line Tools** and about 6 GB free for the build.
+  **Apple's Command Line Tools** or Xcode at version 16.3 or newer (Apple
+  clang 17), and about 6 GB free for the build. The Builder uses new enough
+  Command Line Tools even when an older Xcode is selected.
   The Mac builds every version. The [Terminal build](docs/install-mac.md#mac-from-the-terminal)
   uses Homebrew.
 - **For the iPad**, also:

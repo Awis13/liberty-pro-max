@@ -144,7 +144,8 @@ enum class Kind {
   kSealed,
   // A save, but one of its blocks is not the size this game's is: made by
   // another version of the game (the Complete Edition's saves have larger
-  // blocks). The game cannot read it.
+  // blocks), or block 3 grown by a script thread whose stack was below zero
+  // when it was written. The game cannot read it.
   kOtherVersion,
   // Anything else: not laid out as a save, or with a trailer that is
   // neither of the two.

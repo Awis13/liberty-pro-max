@@ -14,7 +14,8 @@
 // four maps drawn every frame, so with it the mode is All whatever
 // GTAIV_RT_CASCADES says (EffectiveMode: the one rule the hook, main.cpp
 // and the shader's consumer all take).
-// Without ray-traced shadows every cascade is drawn as the game has it.
+// Without ray tracing this decision is always Original. The independent
+// raster reuse schedule (shadow_reuse.h) runs before this decision.
 //
 // GTAIV_RT_CASCADE_CLEAR_SKIP (on unless "0"): in Sparse mode with
 // ray-traced shadows the cascade phase does not enqueue a nearer cascade's

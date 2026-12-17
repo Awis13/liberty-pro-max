@@ -107,8 +107,11 @@ void hook_0061ED8D(Ctx& c) {
       WarnF("gtaiv: save: %s: damaged or edited (its checksum is not its data's): not loaded\n", f);
       break;
     case save_file::Line::kOtherVersion:
-      WarnF("gtaiv: save: %s: made by another version of the game (block %u is %u bytes, %u in 1.0.8.0), as the "
-            "Complete Edition's saves are: not loaded\n", f, save.block, save.block_size, save.game_block_size);
+      // Larger blocks come from another version of the game (the Complete
+      // Edition's), or, for block 3 (the scripts), from a script thread
+      // whose stack was below zero when the save was written.
+      WarnF("gtaiv: save: %s: block %u is %u bytes, %u in 1.0.8.0: made by another version of the game or "
+            "written with a damaged script: not loaded\n", f, save.block, save.block_size, save.game_block_size);
       break;
     case save_file::Line::kDamaged:
       WarnF("gtaiv: save: %s: damaged (not laid out as a save, or its end is not a checksum's): not loaded\n", f);

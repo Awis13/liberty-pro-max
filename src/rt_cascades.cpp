@@ -1,3 +1,7 @@
+// Raster sun shadows: GTAIV_SHADOW_REUSE (off by default) reuses
+// alternating distant tiles for one frame when the projection is stable.
+// See shadow_reuse.h for bounds and refresh rules.
+//
 // Ray-traced sun shadows: only the far cascade's casters are drawn.
 //
 // With traced shadows the deferred lighting and the forward shaders read
@@ -52,20 +56,25 @@
 // game's.
 
 #include "rt_cascades.h"
+#include "shadow_reuse.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdlib>
+#include <cstring>
 
 #include "hook_util.h"
 #include "option.h"
 #include "runtime/gfx/device.h"
 #include "runtime/lifted.h"
+#include "runtime/platform.h"
 #include "runtime/runtime.h"
 
 namespace recomp::gen {
 
 using namespace hook;
 namespace rc = gtaiv_rt_cascades;
+bool FfShadersOn();
 
 void f_00B6FBF0(Ctx& c);
 void f_00959FF0_lifted(Ctx& c);
@@ -115,6 +124,37 @@ rc::CascadeTargets TargetsNow() {
   return t;
 }
 
+// The raster path shares the same three enqueue sites as traced shadows.
+// The previous frame's atlas remains intact unless we enqueue a tile copy.
+thread_local gtaiv_shadows::Schedule t_schedule;
+thread_local bool t_reused = false;
+
+bool ReuseShadow(uint32_t bit, bool traced, const rc::CascadeTargets& targets) {
+  static const bool enabled = OptionOn("GTAIV_SHADOW_REUSE", false) && !FfShadersOn();
+  if (!enabled) return false;
+  if (traced || rc::CascadeIndex(bit) < 0) {
+    t_schedule = {};
+    return false;
+  }
+  if (bit == 1) {
+    // 008CBFDB selects the current 0x270-byte record. 008CB3C0 uploads
+    // its six vectors and light matrix, with the last column from 008C7360.
+    const uint32_t slot = Rd32(0x011F9F88);
+    if (slot > 1 || !targets.word[0] || !targets.word[1] || !targets.word[2]) {
+      t_schedule = {};
+      return false;
+    }
+    const uint32_t addr = 0x01228540 + slot * 0x270;
+    gtaiv_shadows::Projection projection;
+    static_assert(offsetof(gtaiv_shadows::Projection, light) == 0xA0);
+    std::memcpy(&projection, GPtr(addr), 0xA0);
+    std::memcpy(projection.light, GPtr(addr + 0x250), sizeof projection.light);
+    std::memcpy(projection.camera, GPtr(addr + 0x260), sizeof projection.camera);
+    t_schedule.Begin(projection, targets, platform::MonotonicNs());
+  }
+  return t_schedule.Reuse(bit);
+}
+
 }  // namespace
 
 // The call 004CE610(008C6AF0) (cdecl; pushed: 008C6AF0), which enqueues the
@@ -122,7 +162,11 @@ rc::CascadeTargets TargetsNow() {
 // nearer cascade's quarter of the atlas holds the empty result (the pushed
 // argument stays for the caller's add esp, as after the call).
 void hook_008CC0F7(Ctx& c) {
-  if (!Empty().Begin(ClearSkipOn(), ModeOf(), recomp::gfx::RayTracedShadows(), Rd32(kCascadeBit), TargetsNow())) return;
+  const uint32_t bit = Rd32(kCascadeBit);
+  const bool traced = gfx::RayTracedShadows();
+  const auto targets = TargetsNow();
+  t_reused = ReuseShadow(bit, traced, targets);
+  if (t_reused || !Empty().Begin(ClearSkipOn(), ModeOf(), traced, bit, targets)) return;
   Push(c, 0x008CC0FC);
   f_004CE610(c);
 }
@@ -134,7 +178,7 @@ void hook_008CC106(Ctx& c) {
   // A cascade whose clear was left out: nothing drawn onto the map it did
   // not clear (it holds the far cascade), even if ray-traced shadows went
   // off since the clear's site.
-  if (Empty().LeftOut(Rd32(kCascadeBit))) return;
+  if (t_reused || Empty().LeftOut(Rd32(kCascadeBit))) return;
   const rc::Decision d = rc::Decide(ModeOf(), recomp::gfx::RayTracedShadows(), Rd32(kCascadeBit), far);
   Empty().Listed(Rd32(kCascadeBit), d);
   if (d == rc::Decision::Skip) return;
@@ -152,9 +196,15 @@ void hook_008CC106(Ctx& c) {
 // 008C8B10), which enqueues the map's copy into the cascade's quarter of
 // the atlas, the last of a cascade's turn: made exactly when the clear was.
 void hook_008CC1BD(Ctx& c) {
-  if (!Empty().End(Rd32(kCascadeBit))) return;
+  if (t_reused) {
+    t_reused = false;
+    return;
+  }
+  const uint32_t bit = Rd32(kCascadeBit);
+  if (!Empty().End(bit)) return;
   Push(c, 0x008CC1C2);
   f_008CAD60(c);
+  if (!gfx::RayTracedShadows()) t_schedule.Copied(bit);
 }
 
 // 008CB160 (no arguments), the cascades' callback after a device reset

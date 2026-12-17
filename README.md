@@ -75,7 +75,9 @@ iPad's touch controls are there too, but small on a phone).
   shasum -a 256 GTAIV-1.0.8.0/GTAIV/GTAIV.exe   # must match the SHA-256 above
   ```
 - **A Mac with Apple silicon** (M1 or newer), macOS 15 or newer, with
-  **Apple's Command Line Tools** and about 6 GB free for the build.
+  **Apple's Command Line Tools** or Xcode at version 16.3 or newer (Apple
+  clang 17), and about 6 GB free for the build. The Builder uses new enough
+  Command Line Tools even when an older Xcode is selected.
   The Mac builds every version. The [Terminal build](docs/install-mac.md#mac-from-the-terminal)
   uses Homebrew.
 - **For the iPad**, also:

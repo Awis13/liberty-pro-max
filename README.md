@@ -64,6 +64,8 @@ iPad's touch controls are there too, but small on a phone).
   Liberty Pro Max compiles Rockstar's signed `GTAIV.exe` version 1.0.8.0.
   Check its SHA-256 against
   `3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f`.
+  The game starts only from this exact file. A Complete Edition folder has
+  a newer one and is fine: the app the Builder makes carries this file.
 
   If you own the game on Steam, you can download this version from your own
   account with [DepotDownloader](https://github.com/SteamRE/DepotDownloader)

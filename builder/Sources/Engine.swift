@@ -478,17 +478,9 @@ final class Engine: ObservableObject {
     step = "Putting the app together"
     let staged = work.appendingPathComponent(Kit.appName)
     try await Task.detached {
-      let fm = FileManager.default
-      try? fm.removeItem(at: staged)
-      try fm.copyItem(at: Kit.root.appendingPathComponent("app/\(Kit.appName)"), to: staged)
-      let exe = staged.appendingPathComponent("Contents/MacOS/gtaiv")
-      try? fm.removeItem(at: exe)
-      try fm.copyItem(at: work.appendingPathComponent("gtaiv"), to: exe)
-      if let fusionData {
-        let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
-        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
-        try fm.moveItem(at: fusionData, to: resources.appendingPathComponent("fusionfix", isDirectory: true))
-      }
+      try Engine.assembleApp(at: staged, template: Kit.root.appendingPathComponent("app/\(Kit.appName)"),
+                             binary: work.appendingPathComponent("gtaiv"), fusionData: fusionData,
+                             input: input, executable: executable)
     }.value
     // AppleDouble "._" files (a Builder zip opened with an unzipper other than
     // Archive Utility, or an older release) are unsealed contents to codesign,
@@ -534,6 +526,25 @@ final class Engine: ObservableObject {
     }
     CFPreferencesAppSynchronize(Kit.gameDomain)
     return dest
+  }
+
+  /// The app at `staged`, made anew: the kit's bundle with the linked game,
+  /// the FusionFix data when given and, for a Complete Edition folder, the
+  /// executable the game was translated from.
+  nonisolated static func assembleApp(at staged: URL, template: URL, binary: URL, fusionData: URL?,
+                                      input: GameInput, executable: URL) throws {
+    let fm = FileManager.default
+    try? fm.removeItem(at: staged)
+    try fm.copyItem(at: template, to: staged)
+    let exe = staged.appendingPathComponent("Contents/MacOS/gtaiv")
+    try? fm.removeItem(at: exe)
+    try fm.copyItem(at: binary, to: exe)
+    if let fusionData {
+      let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
+      try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+      try fm.moveItem(at: fusionData, to: resources.appendingPathComponent("fusionfix", isDirectory: true))
+    }
+    try input.bundleExecutable(executable, into: staged)
   }
 
   private func prepareRadio(_ radio: RadioRequest?) async throws -> PreparedRadio? {

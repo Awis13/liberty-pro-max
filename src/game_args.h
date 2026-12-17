@@ -38,9 +38,8 @@
 //   2. the player's commandline.txt: their choice over the defaults (a
 //      different -availablevidmem, say);
 //   3. what the launcher sets itself: -width and -height, the resolution
-//      chosen in the iPad's and iPhone's launcher (and given to the game as
-//      its display modes) or the Apple TV's fixed 1920x1080; a file's -width
-//      would otherwise disagree with them;
+//      chosen in the iPad, iPhone, or Apple TV launcher. These settings
+//      take precedence over the resolution in commandline.txt;
 //   4. the arguments given after "--" by whoever started the app by hand.
 
 #pragma once

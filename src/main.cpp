@@ -12,8 +12,6 @@
 // Run from "Liberty Pro Max.app", a launcher window comes first
 // (launcher_mac.mm); --no-launcher skips it.
 
-#include <sys/stat.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +20,7 @@
 #include <vector>
 
 #include "game_args.h"
+#include "game_exe.h"
 #include "language.h"
 #include "light_volume_tokens.h"
 #include "occlusion_tokens.h"
@@ -284,11 +283,18 @@ int main(int argc, char** argv) {
   if (!command_line.empty()) std::fprintf(stderr, "gtaiv: the game's arguments: %s\n", command_line.c_str());
   if (const char* t = std::getenv("GTAIV_TRACE")) recomp::g_trace = *t && *t != '0';
 
-  std::string exe = game_dir + "/GTAIV.exe";
-  struct stat st;
-  if (stat(exe.c_str(), &st) != 0) {
-    std::fprintf(stderr, "gtaiv: %s not found\n", exe.c_str());
-    return 2;
+  // The app's own copy of the executable when it has one (game_exe.h), else
+  // the game folder's; and only the version the game's code is from.
+  const std::string resources = game_exe::Resources();
+  const std::string exe = game_exe::Path(resources, game_dir);
+  switch (game_exe::Check(resources, game_dir)) {
+    case game_exe::Folder::kReady: break;
+    case game_exe::Folder::kNoGame:
+      std::fprintf(stderr, "gtaiv: %s/%s not found\n", game_dir.c_str(), game_exe::kName);
+      return 2;
+    case game_exe::Folder::kUnsupported:
+      std::fprintf(stderr, "gtaiv: %s\n", game_exe::Refusal(resources, game_dir).c_str());
+      return 2;
   }
 
   recomp::GameConfig game;

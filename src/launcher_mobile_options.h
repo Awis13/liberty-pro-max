@@ -3,6 +3,8 @@
 // the controls; the model and environment mapping can be tested on the Mac.
 #include "launcher_options.h"
 #include <array>
+#include <span>
+#include <string_view>
 
 namespace {
 NSString* const kIosResolutionKey = @"IosResolution";
@@ -10,7 +12,14 @@ NSString* const kIosFrameLimitKey = @"IosFrameLimit";
 NSString* const kTvResolutionKey = @"TvResolution";
 NSString* const kTvFrameLimitKey = @"TvFrameLimit";
 struct TvResolution { int w, h; };
-constexpr std::array<TvResolution,3> kTvResolutions = {{{1280,720},{1600,900},{1920,1080}}};
+constexpr std::array<TvResolution,4> kTvResolutions = {{
+    {1280,720}, {1600,900}, {1920,1080}, {3840,2160}
+}};
+inline std::span<const TvResolution> TvResolutionChoices(std::string_view model) {
+  // Keep the 4K render target to the fourth-generation Apple TV 4K (A19).
+  return std::span<const TvResolution>(kTvResolutions).first(
+      model == "AppleTV18,1" ? kTvResolutions.size() : kTvResolutions.size() - 1);
+}
 inline NSString* MobileResolutionKey(bool tv) { return tv ? kTvResolutionKey : kIosResolutionKey; }
 inline NSString* MobileFrameLimitKey(bool tv) { return tv ? kTvFrameLimitKey : kIosFrameLimitKey; }
 // ios_push_game marks an interrupted or ongoing copy; installations made

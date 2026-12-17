@@ -16,9 +16,10 @@ over the cable, and your mods if you have any on the Mac.
 The first run takes about 40 minutes.
 
 Then open **Liberty Pro Max** on the iPad, check the settings, press
-**Play**. The defaults are 1792×1344 with SMAA at 60 fps; the game's own
-graphics menu decides the rest: lower its view and detail distance if busy
-streets drop below 60. **Frame limit** is 60, 40, 30 or Off; Off leaves the
+**Play**. The defaults are two thirds of the iPad's own screen (1820×1364
+of 2732×2048, say) with SMAA at 60 fps; the game's own graphics menu
+decides the rest: lower its view and detail distance if busy streets drop
+below 60. **Frame limit** is 60, 40, 30 or Off; Off leaves the
 pace to the screen, up to 120 fps on a 120 Hz one. The game's log is
 `log.txt` in the app's Documents (Files › On My iPad, or `devicectl`).
 
@@ -46,19 +47,26 @@ After the Mac install, with the Apple TV paired:
 
 The same steps as for the iPad, built for tvOS. Before gameplay, a native
 launcher offers Game, Graphics, Fixes and Extras tabs, with a shared Play
-button. Defaults remain 1920×1080 with SMAA and no software frame limit;
-Graphics also offers 1280×720 and 1600×900. The episodes are on by default
-and can be changed in Extras. Their folders are copied with the game's.
-The A15 cannot sample the game's DXT textures, so they are decoded on upload
-and take several times their size: keep texture quality at its default,
-or the Apple TV's 2.1 GB per app runs out. The log is `log.txt` in the
-app's Library/Caches (`devicectl`).
+button. The default is 1920×1080 with SMAA and no software frame limit.
+Graphics also offers 1280×720 and 1600×900. The fourth-generation Apple TV
+4K (A19) adds 3840×2160 under **Graphics → Resolution**. The episodes are on
+by default and can be changed in Extras. Their folders are copied with the
+game's.
+
+On the A15, DXT textures are decoded on upload, which increases texture
+memory use. The default texture quality helps fit the A15 model's 2.1 GB
+app memory limit. On the A19, Metal samples DXT1, DXT3 and DXT5 as BC1,
+BC2 and BC3. Keeping these textures compressed avoids CPU decompression
+and reduces texture memory use. 4K still uses larger render targets.
+The log is `log.txt` in the app's Library/Caches (`devicectl`).
 
 If a copy is interrupted, run the uploader again with the same state file
 to resume it. Play warns when the transfer marker is not ready. After the
 transfer has stopped, **Try Existing Files** can start an existing install
 without removing the marker; incomplete game files may still fail to load.
 The recovery action is unavailable when `GTAIV.exe` is missing or empty.
+A `GTAIV.exe` that is not version 1.0.8.0 does not disable it: the app
+then closes at Play, and `log.txt` names the file.
 
 The app's icon is made on your Mac from the logo in your own game files,
 as on the iPad.

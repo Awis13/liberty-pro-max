@@ -7,11 +7,11 @@
 #import <UIKit/UIKit.h>
 
 #include <TargetConditionals.h>
+#include <sys/sysctl.h>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -20,22 +20,16 @@
 
 namespace {
 
-// The game's resolution (its -width/-height) and frame limit.
-struct Resolution {
-  int w, h;
-  NSString* title;
-};
-// Display modes supported by the TV launcher.
-const std::array<Resolution, kTvResolutions.size()>& Resolutions() {
-  static const auto tv = [] {
-    std::array<Resolution,kTvResolutions.size()> result;
-    for (size_t i = 0; i < result.size(); ++i) {
-      const auto r = kTvResolutions[i];
-      result[i] = {r.w,r.h,[NSString stringWithFormat:@"%d×%d",r.w,r.h]};
-    }
-    return result;
+// The same device-specific modes drive the menu and the game's arguments.
+std::span<const TvResolution> Resolutions() {
+  static const auto modes = [] {
+    char model[64] = {};
+    size_t size = sizeof model;
+    if (sysctlbyname("hw.machine", model, &size, nullptr, 0) != 0)
+      return TvResolutionChoices({});
+    return TvResolutionChoices(model);
   }();
-  return tv;
+  return modes;
 }
 bool g_play = false;
 
@@ -173,7 +167,8 @@ static NSArray* GameRows() { return MobileGameRows(TARGET_OS_TV); }
 // Graphics: segmented choices (title, key, items).
 static NSArray* GraphicsRows() {
   NSMutableArray* res = [NSMutableArray array];
-  for (const Resolution& r : Resolutions()) [res addObject:r.title];
+  for (const TvResolution& r : Resolutions())
+    [res addObject:[NSString stringWithFormat:@"%d×%d",r.w,r.h]];
   return MobileGraphicsRows(TARGET_OS_TV,res);
 }
 
@@ -632,8 +627,8 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     std::fprintf(stderr, "launcher: applied continue=%d skip-intro=%d fast-loading=%d hud=%d episodes=%d\n",
         [d boolForKey:kContinueKey], [d boolForKey:kSkipIntroKey], [d boolForKey:kFastLoadingKey],
         [d boolForKey:kHudKey], [d boolForKey:@"Episodes"]);
-    const auto& resolutions = Resolutions();
-    const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:MobileResolutionKey(TARGET_OS_TV)], 0, NSInteger(resolutions.size()) - 1)];
+    const auto resolutions = Resolutions();
+    const TvResolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:MobileResolutionKey(TARGET_OS_TV)], 0, NSInteger(resolutions.size()) - 1)];
     *launcher_args = {"-width", std::to_string(r.w), "-height", std::to_string(r.h)};
   }
 }

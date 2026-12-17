@@ -121,7 +121,7 @@ struct ContentView: View {
 
   private var patchControls: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("The Builder extracts GTAIV.exe 1.0.8.0 into a temporary folder.")
+      Text("The Builder extracts GTAIV.exe 1.0.8.0 and keeps it inside the app it builds.")
         .font(.callout)
       Link("Download Rockstar's GTA IV Patch 8 installer", destination: GameInput.patchURL)
       if GameInput.extractor == nil {
@@ -200,6 +200,9 @@ struct ContentView: View {
           Text("The finished app goes to Applications.").foregroundStyle(.secondary)
         }
         Spacer()
+        if let folder = engine.existingRadioMod {
+          Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        }
         Button("Build Liberty Pro Max") { engine.build() }
           .keyboardShortcut(.defaultAction)
           .controlSize(.large)

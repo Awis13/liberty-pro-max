@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "reflection_list.h"
 #include "reflection_tokens.h"
 #include "runtime/hlsl/hlsl.h"
 #include "sun_shadow_tokens.h"
@@ -380,9 +381,25 @@ void GameChecks(const char* game) {
   Check(folders == 6, "the game's deferred_lighting.fxc in all six shader folders");
 }
 
+void ListChecks() {
+  Check(gr::Supplement(0, 1, 19.9f) && !gr::Supplement(0, 1, 20.f) &&
+            !gr::Supplement(0, 1, -1.f) && !gr::Supplement(2, 1, 1.f),
+        "only the main view adds nearby scenery");
+  Check(gr::Supplement(0, 2, 90.f) && gr::Supplement(3, 3, 150.f) && !gr::Supplement(2, 4, 50.f),
+        "other views can supply vehicles and pedestrians");
+  gr::List list;
+  Check(list.Add({17, 1.f}) && list.Add({3, 2.f}) && list.Add({17, 9.f}) &&
+            list.count == 2 && list.entries[0].distance == 1.f && list.entries[1].entity == 3,
+        "overlapping views keep the first distance and order");
+  for (unsigned i = 2; i < list.kCapacity; ++i) list.Add({100 + i, 0.f});
+  Check(list.Add({17, 2.f}) && !list.Add({18, 0.f}) && list.count == list.kCapacity,
+        "only a new entity in a full list asks for the original draw path");
+}
+
 }  // namespace
 
 int main() {
+  ListChecks();
   SyntheticChecks();
   if (const char* game = std::getenv("GTAIV_GAME_DIR"); game && *game)
     GameChecks(game);

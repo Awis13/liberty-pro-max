@@ -1,6 +1,6 @@
 // The Mac app's icon from the game's own logo, the same as
 // tools/make_ios_icon.py --mac: the IV of loadingscreens.wtd's gta.dds, its
-// bevelled letters on black, on a rounded plate. Made on this Mac from the
+// bevelled letters on black; on macOS 15 and older on a rounded plate. Made on this Mac from the
 // player's own files, so nothing of the game ships in the Builder.
 
 import CoreGraphics
@@ -17,9 +17,13 @@ enum AppIcon {
   }
 
   /// Writes `folder/AppIcon.iconset` and `folder/AppIcon.icns`; returns the .icns.
-  static func make(game: URL, in folder: URL) async throws -> URL {
+  /// `plate`: the letters on our own rounded plate with clear margins, the
+  /// icon grid of macOS 15 and older. macOS 26 shrinks such an icon into a
+  /// grey frame of its own, and rounds a full square itself, as the iPad does:
+  /// there the icon is the square.
+  static func make(game: URL, in folder: URL, plate: Bool = usesPlate()) async throws -> URL {
     let logo = try texture(named: "gta.dds", in: game.appendingPathComponent("pc/textures/loadingscreens.wtd"))
-    let icon = try macIcon(from: logo)
+    let icon = framed(try macIcon(from: logo), plate: plate)
     let iconset = folder.appendingPathComponent("AppIcon.iconset", isDirectory: true)
     try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
     for points in [16, 32, 128, 256, 512] {
@@ -142,9 +146,20 @@ enum AppIcon {
     var art = Raster(width: size, height: size, pixels: [UInt8](repeating: 0, count: size * size * 4))
     for i in stride(from: 3, to: art.pixels.count, by: 4) { art.pixels[i] = 255 }
     paste(lanczos(glyph, width: gw, height: gh), into: &art, x: (size - gw) / 2, y: (size - gh) / 2)
+    return art
+  }
 
-    // The plate: 824 points, corners of radius 185, centred. The mask is drawn 4x and reduced for a smooth edge.
-    let plate = 824, radius = 185, supersample = 4
+  /// Whether this Mac wants the plate (`make`): macOS 15 and older.
+  static func usesPlate(major: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> Bool {
+    major < 26
+  }
+
+  /// The square art as it is, or on the plate: 824 points, corners of radius
+  /// 185, centred, clear around it. The mask is drawn 4x and reduced for a smooth edge.
+  static func framed(_ art: Raster, plate on: Bool) -> Raster {
+    guard on else { return art }
+    let size = art.width
+    let plate = size * 824 / 1024, radius = size * 185 / 1024, supersample = 4
     let margin = (size - plate) / 2
     let mask = lanczos(roundedMask(side: plate * supersample, radius: radius * supersample),
                        width: plate, height: plate)

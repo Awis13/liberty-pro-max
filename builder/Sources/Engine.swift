@@ -37,7 +37,11 @@ final class Engine: ObservableObject {
   @Published var step = ""
   @Published var progress: Double = 0  // 0...1; negative: a step without a count
   @Published var built: URL?
-  @Published var failure: String?
+  @Published var failure: String? {
+    didSet { if failure == nil { existingRadioMod = nil } }
+  }
+  // The Radio Restoration folder that stopped the build, to show in Finder.
+  @Published private(set) var existingRadioMod: URL?
   @Published var log: [String] = []
 
   // BUILDER_WORK, BUILDER_DEST: another work folder and destination (tests).
@@ -220,11 +224,17 @@ final class Engine: ObservableObject {
       } catch is CancellationError {
         step = "Stopped"
       } catch {
-        failure = error.localizedDescription
-        step = "Stopped"
+        stopped(by: error)
       }
       building = false
     }
+  }
+
+  /// A build that did not finish: its message, and the folder in its way.
+  func stopped(by error: Error) {
+    failure = error.localizedDescription
+    existingRadioMod = (error as? ExistingRadioMod)?.folder
+    step = "Stopped"
   }
 
   func again() { built = nil }

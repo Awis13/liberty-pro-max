@@ -233,6 +233,35 @@ void TestHdr() {
   [d removePersistentDomainForName:@"launcher_options_test.hdr"];
 }
 
+// LAN multiplayer: off by default, and then no network setting reaches
+// the game, not even one inherited from the launcher's environment; on,
+// the name and hosts trimmed, and gone again when emptied.
+void TestNetwork() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.net"];
+  [d removePersistentDomainForName:@"launcher_options_test.net"];
+  RegisterDefaults(d);
+  auto env = [](const char* n) { return std::string(std::getenv(n) ?: "(unset)"); };
+  EXPECT(![d boolForKey:kNetLanKey]);
+  setenv("GTAIV_NET_NAME", "inherited", 1);
+  setenv("GTAIV_NET_HOSTS", "10.0.0.9", 1);
+  [d setObject:@"  Niko " forKey:kNetNameKey];
+  [d setObject:@"100.101.102.103, host.example" forKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "0");
+  EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
+  [d setBool:YES forKey:kNetLanKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "1");
+  EXPECT(env("GTAIV_NET_NAME") == "Niko");
+  EXPECT(env("GTAIV_NET_HOSTS") == "100.101.102.103, host.example");
+  [d setObject:@"   " forKey:kNetNameKey];
+  [d removeObjectForKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "1");
+  EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
+  [d removePersistentDomainForName:@"launcher_options_test.net"];
+}
+
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
 
 void TestLauncherLanguage() {
@@ -412,6 +441,7 @@ int main() {
     TestBloomOwnership();
     TestColourFilter();
     TestHdr();
+    TestNetwork();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();

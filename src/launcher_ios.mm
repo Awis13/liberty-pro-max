@@ -31,22 +31,16 @@ struct Resolution {
   int w, h;
   NSString* title;
 };
-const std::array<Resolution, 4> kIpadResolutions = {{
-    {1536, 1152, @"1536×1152"},
-    {1792, 1344, @"1792×1344"},
-    {2048, 1536, @"2048×1536"},
-    {2732, 2048, @"2732×2048"},
-}};
 
 bool IsPhone() { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone; }
 
 // The resolutions the launcher offers. On an iPhone they are also the
 // display modes the game is given besides the usual ones (IosPhoneDisplay).
 const std::array<Resolution, 4>& Resolutions() {
-  if (!IsPhone()) return kIpadResolutions;
-  // Use the phone's landscape aspect at every quality level. The renderer
-  // preserves the back buffer's aspect, so the iPad's 4:3 presets leave bars.
-  static const auto phone = [] {
+  // Match the device's native landscape aspect at every quality level.
+  // The renderer preserves the back buffer's aspect; fixed 4:3 iPad
+  // resolutions therefore leave bars on the iPad's wider display.
+  static const auto device = [] {
     const CGSize size = UIScreen.mainScreen.nativeBounds.size;
     const double width = std::max(size.width, size.height);
     const double height = std::min(size.width, size.height);
@@ -59,7 +53,7 @@ const std::array<Resolution, 4>& Resolutions() {
     }
     return result;
   }();
-  return phone;
+  return device;
 }
 // GTAIV_FPS_LIMIT for a stored frame limit (0: none). The first choice is
 // 60: no limiter on a 60 Hz screen, which paces the frames itself (as
@@ -648,8 +642,8 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     setenv("GTAIV_VSYNC", "1", 1);
     *launcher_args = {"-width", "1920", "-height", "1080"};
 #else
-    // The defaults here: the second resolution (the iPad's 1792x1344, two
-    // thirds of an iPhone's screen) at 60, SMAA (TAA costs the GPU
+    // The defaults here: the second resolution (two thirds of the
+    // device's screen) at 60, SMAA (TAA costs the GPU
     // time a 60 fps frame lacks here), the rest as on the Mac.
     [d registerDefaults:@{kIosResolutionKey : @1, kIosFrameLimitKey : @0}];
     if (![d objectForKey:@"IosDefaultsV1"]) {

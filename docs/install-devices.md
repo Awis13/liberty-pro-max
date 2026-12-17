@@ -16,9 +16,10 @@ over the cable, and your mods if you have any on the Mac.
 The first run takes about 40 minutes.
 
 Then open **Liberty Pro Max** on the iPad, check the settings, press
-**Play**. The defaults are 1792×1344 with SMAA at 60 fps; the game's own
-graphics menu decides the rest: lower its view and detail distance if busy
-streets drop below 60. **Frame limit** is 60, 40, 30 or Off; Off leaves the
+**Play**. The defaults are two thirds of the iPad's own screen (1820×1364
+of 2732×2048, say) with SMAA at 60 fps; the game's own graphics menu
+decides the rest: lower its view and detail distance if busy streets drop
+below 60. **Frame limit** is 60, 40, 30 or Off; Off leaves the
 pace to the screen, up to 120 fps on a 120 Hz one. The game's log is
 `log.txt` in the app's Documents (Files › On My iPad, or `devicectl`).
 

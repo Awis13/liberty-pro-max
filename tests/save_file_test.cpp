@@ -799,6 +799,157 @@ void TestConvertCut() {
   }
 }
 
+// ---- loading a Complete Edition save -------------------------------------------
+
+// The load as the game makes it of a file: its data cut at the size this
+// game's has, and the 4 bytes after the piece its checksum is set against.
+constexpr uint32_t kGameChecksum = 0xA2F4AD56;  // the game's checksum of its piece: any number
+constexpr uint32_t kTrailerCrc = 0x44332211;  // the first 4 bytes of PlainTrailer
+struct Loaded {
+  save_file::OtherVersionLoad load;
+  uint32_t game_word;
+};
+Loaded Load(const std::vector<uint8_t>& file, uint32_t original_checksum, bool sealed_loads = true,
+            uint32_t game_data_size = uint32_t(ThisGame().size())) {
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  const uint32_t game_word = save_file::Le32(file.data() + game_data_size);
+  return {save_file::LoadOtherVersion(Exact(file.data(), file.size()).get(), uint32_t(file.size()), game.data(),
+                                      game_data_size, sealed_loads, game_word, original_checksum),
+          game_word};
+}
+// Refused after the conversion: the comparison cannot pass, nothing is
+// given to the game.
+bool Refused(const Loaded& l, save_file::ConvertLine line) {
+  return l.load.line == line && l.load.checksum != l.game_word && l.load.data.empty();
+}
+// Loaded: the comparison passes, and the game's copy becomes this game's
+// save, every byte of it, as long as the copy is.
+bool LoadedAs(const Loaded& l, save_file::ConvertLine line, const std::vector<uint8_t>& want_file) {
+  const size_t size = ThisGame().size();
+  return l.load.line == line && l.load.checksum == l.game_word && l.load.data.size() == size &&
+         l.load.data_size == size && std::equal(l.load.data.begin(), l.load.data.end(), want_file.begin());
+}
+
+// A plain trailer: loaded converted when its checksum is the one of the
+// data as read; refused as damaged when not, and the game's own checksum
+// or the 4 bytes it compares do not stand in for it.
+void TestLoadPlain() {
+  using save_file::ConvertLine;
+  const std::vector<uint8_t> file = File(Complete(), PlainTrailer());
+  // The case is reached: the game takes a piece of the data and 4 bytes
+  // from inside it, not the trailer's.
+  EXPECT(ClassifyFile(file, ConvGameBlocks()).kind == save_file::Kind::kOtherVersion);
+  EXPECT(file.size() > ThisGame().size() + 12);
+  const Loaded right = Load(file, kTrailerCrc);
+  EXPECT(right.game_word != kTrailerCrc && right.game_word != kGameChecksum);
+  EXPECT(LoadedAs(right, ConvertLine::kLoaded, File(ThisGame(), PlainTrailer())));
+  EXPECT(right.load.what.radar && right.load.what.stats && right.load.what.radio);
+  // What the game held before is not what it is given: the data differs
+  // from the piece it took of the file.
+  EXPECT(!std::equal(right.load.data.begin(), right.load.data.end(), file.begin()));
+  // The checksum wrong by one bit.
+  EXPECT(Refused(Load(file, kTrailerCrc ^ 1), ConvertLine::kChecksumWrong));
+  // The data's checksum set against the 4 bytes the game compares: still
+  // refused.
+  EXPECT(Refused(Load(file, right.game_word), ConvertLine::kChecksumWrong));
+  // The switch is about sealed saves only.
+  EXPECT(LoadedAs(Load(file, kTrailerCrc, false), ConvertLine::kLoaded, File(ThisGame(), PlainTrailer())));
+  // A Complete Edition save without the Stats markers: the Radar alone.
+  const Loaded first = Load(File(CompleteFirst(), PlainTrailer()), kTrailerCrc);
+  EXPECT(LoadedAs(first, ConvertLine::kLoaded, File(ThisGame(), PlainTrailer())));
+  EXPECT(first.load.what.radar && !first.load.what.stats && !first.load.what.radio);
+}
+
+// A sealed trailer: the checksum cannot be had, whatever it is said to be;
+// the sum of the data as read decides, and the switch.
+void TestLoadSealed() {
+  using save_file::ConvertLine;
+  const std::vector<uint8_t> file = File(Complete(), SealedTrailer());
+  for (uint32_t crc : {kTrailerCrc, 0u, 0x128u})
+    EXPECT(LoadedAs(Load(file, crc), ConvertLine::kSealedLoaded, File(ThisGame(), SealedTrailer())));
+  // A byte of block 0 changed: the converted data's own sum is made anew
+  // and is right, the file's is not.
+  std::vector<uint8_t> bad = file;
+  bad[0x110 + 9] ^= 0x01;
+  EXPECT(!save_file::BodySumMatches(bad.data(), uint32_t(Complete().size())));
+  EXPECT(Refused(Load(bad, kTrailerCrc), ConvertLine::kSealedDamaged));
+  std::vector<uint8_t> out;
+  save_file::Converted what;
+  EXPECT(save_file::ConvertOtherVersion(bad.data(), uint32_t(bad.size()), ConvGameBlocks().data(), out, what));
+  EXPECT(save_file::BodySumMatches(out.data(), uint32_t(ThisGame().size())));
+  // The switch off: refused, the sum right or wrong.
+  EXPECT(Refused(Load(file, kTrailerCrc, false), ConvertLine::kSealedSwitchOff));
+  EXPECT(Refused(Load(bad, kTrailerCrc, false), ConvertLine::kSealedSwitchOff));
+}
+
+// A trailer that is neither, and data the game's copy is not as long as.
+void TestLoadRefused() {
+  using save_file::ConvertLine;
+  // Cut in the trailer: converted, but its end is not a checksum's.
+  std::vector<uint8_t> cut = File(Complete(), PlainTrailer());
+  cut.resize(cut.size() - 7);
+  EXPECT(Refused(Load(cut, kTrailerCrc), ConvertLine::kDamaged));
+  // The game's copy 4 bytes longer or shorter than the converted data.
+  const std::vector<uint8_t> file = File(Complete(), PlainTrailer());
+  const uint32_t size = uint32_t(ThisGame().size());
+  for (uint32_t game_size : {size + 4, size - 4}) {
+    const Loaded l = Load(file, kTrailerCrc, true, game_size);
+    EXPECT(Refused(l, ConvertLine::kSizeWrong));
+    EXPECT(l.load.data_size == size);
+  }
+}
+
+// Not converted: an episode's save (block 3 larger), a save of a block
+// layout no version has. The load then goes on as before the conversion
+// was known (hook_0061ED8D): Classify and Decide, which give the game its
+// own checksum and the line that names both causes; nothing is given to
+// the game's copy.
+void TestLoadNotConverted() {
+  using save_file::ConvertLine;
+  const std::vector<uint8_t> episode = File(SaveData(true, true, 23, 23, 16), PlainTrailer());
+  EXPECT(ClassifyFile(episode, ConvGameBlocks()).block == 3);
+  const std::vector<uint8_t> other = File(SaveData(true, true, 23, 22), PlainTrailer());
+  for (const std::vector<uint8_t>* f : {&episode, &other}) {
+    for (bool on : {true, false}) {
+      // The data's checksum right or not: it is not looked at.
+      for (uint32_t crc : {kTrailerCrc, 0u}) {
+        const Loaded l = Load(*f, crc, on);
+        EXPECT(l.load.line == ConvertLine::kNotConverted);
+        EXPECT(l.load.data.empty());
+        const save_file::Save save = ClassifyFile(*f, ConvGameBlocks());
+        EXPECT(save.kind == save_file::Kind::kOtherVersion);
+        const save_file::Decision d = save_file::Decide(on, save.kind, save.sum_ok, kGameChecksum, l.game_word);
+        EXPECT(d.checksum == kGameChecksum && d.line == save_file::Line::kOtherVersion);
+      }
+    }
+  }
+}
+
+// The log's list: each block named when it was converted, and only then.
+// The Complete Edition is named only when a block only it writes was
+// converted: a save whose Radar alone was converted (one of the Complete
+// Edition without the markers, or of 1.0.8.0 in Japanese) is not
+// attributed to it.
+void TestConvertedBlocks() {
+  using save_file::ConvertedBlocks;
+  for (int m = 0; m < 8; m++) {
+    const save_file::Converted what = {bool(m & 1), bool(m & 2), bool(m & 4)};
+    const std::string s = ConvertedBlocks(what);
+    EXPECT((s.find("blip") != std::string::npos) == bool(m & 1));
+    EXPECT((s.find("Radar") == std::string::npos));
+    EXPECT((s.find("statistics") != std::string::npos) == bool(m & 2));
+    EXPECT((s.find("stations") != std::string::npos) == bool(m & 4));
+    EXPECT(save_file::OnlyCompleteEditionWrites(what) == bool(m & 6));
+  }
+  // A Complete Edition save without the markers and one of 1.0.8.0 in
+  // Japanese are the same layout: the Radar alone is converted, and the
+  // log cannot tell which it was.
+  EXPECT(CompleteFirst() == ThisGame(true));
+  const Conversion first = Convert(File(CompleteFirst(), PlainTrailer()), ConvGameBlocks());
+  EXPECT(first.ok && first.what.radar && !save_file::OnlyCompleteEditionWrites(first.what));
+  EXPECT(save_file::OnlyCompleteEditionWrites(Convert(File(Complete(), PlainTrailer()), ConvGameBlocks()).what));
+}
+
 }  // namespace
 
 int main() {
@@ -816,6 +967,11 @@ int main() {
   TestConvertJapanese();
   TestConvertRefused();
   TestConvertCut();
+  TestLoadPlain();
+  TestLoadSealed();
+  TestLoadRefused();
+  TestLoadNotConverted();
+  TestConvertedBlocks();
   if (g_failures) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

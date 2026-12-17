@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace save_file {
@@ -367,5 +369,106 @@ constexpr Decision Decide(bool sealed_loads, Kind kind, bool sum_ok, uint32_t ch
   }
   return {checksum, Line::kDamaged};
 }
+
+// ---- loading a Complete Edition save -----------------------------------------
+//
+// The load reads the whole file, but splits it at the size this game's data
+// has: what it takes for the data is the start of the Complete Edition's,
+// and what it unseals as the trailer is the rest of that data and the real
+// trailer. The comparison then sets the checksum of the first piece against
+// 4 bytes from the middle of the save, and the save is refused.
+//
+// The save converted (ConvertOtherVersion) is this game's, and its data is
+// as long as the piece the game took: it is given to the game in place of
+// that piece, and the comparison is passed. Whether the save is sound is
+// checked first on the file as read, as for a save of this game: the
+// checksum in a plain trailer is of the Complete Edition's data, so it is
+// set against that data's checksum (original_checksum: the game's function
+// over that data after its first 10h bytes); a sealed trailer's cannot be
+// had, the data's own sum is checked instead.
+
+// The ways a converted save ends. The first two load.
+enum class ConvertLine {
+  kNotConverted,  // not converted: the load goes on as for any other save (Classify, Decide)
+  kLoaded,        // a plain trailer, its checksum the data's
+  kSealedLoaded,  // sealed by Live, its sum right
+  kSizeWrong,     // converted, but its data is not as long as the game's
+  kChecksumWrong, // a plain trailer, its checksum not the data's
+  kSealedSwitchOff,
+  kSealedDamaged,  // sealed by Live, its sum wrong
+  kDamaged,        // a trailer that is neither of the two
+};
+
+struct OtherVersionLoad {
+  ConvertLine line = ConvertLine::kNotConverted;
+  uint32_t checksum = 0;  // what the game compares with game_word (every line but kNotConverted)
+  Converted what;         // the blocks converted (every line but kNotConverted)
+  uint32_t data_size = 0;     // the converted data's size (every line but kNotConverted)
+  std::vector<uint8_t> data;  // the first two lines: what the game's copy of the data becomes, every byte of it
+};
+
+// file: the whole file, n bytes, as read. game_blocks: the kBlocks sizes this
+// game's blocks have. game_data_size: the size of the game's copy of the
+// data. game_word: the 4 bytes the game sets its checksum of that copy
+// against. original_checksum: see above (any value when the file is not
+// laid out as a save).
+//
+// Refused after the conversion, the game is given a checksum that is not
+// game_word, whatever its own was (the checksum field): the comparison fails, the game's copy of
+// the data is left as it is, and the game shows its message.
+inline OtherVersionLoad LoadOtherVersion(const uint8_t* file, uint32_t n, const uint32_t* game_blocks,
+                                         uint32_t game_data_size, bool sealed_loads, uint32_t game_word,
+                                         uint32_t original_checksum) {
+  OtherVersionLoad load;
+  std::vector<uint8_t> out;
+  if (!ConvertOtherVersion(file, n, game_blocks, out, load.what)) return load;
+  load.data_size = DataEnd(out.data(), uint32_t(out.size()));
+  load.checksum = ~game_word;
+  const uint32_t end = DataEnd(file, n);  // the file as read: its data and its trailer
+  const uint8_t* const trailer = file + end;
+  const uint32_t trailer_size = n - end;
+  if (trailer_size == kPlainTrailerSize) {
+    if (original_checksum != Le32(trailer)) {
+      load.line = ConvertLine::kChecksumWrong;
+      return load;
+    }
+    load.line = ConvertLine::kLoaded;
+  } else if (IsSealedTrailer(trailer, trailer_size)) {
+    if (!sealed_loads) {
+      load.line = ConvertLine::kSealedSwitchOff;
+      return load;
+    }
+    if (!BodySumMatches(file, end)) {
+      load.line = ConvertLine::kSealedDamaged;
+      return load;
+    }
+    load.line = ConvertLine::kSealedLoaded;
+  } else {
+    load.line = ConvertLine::kDamaged;
+    return load;
+  }
+  if (load.data_size != game_data_size) {
+    load.line = ConvertLine::kSizeWrong;
+    return load;
+  }
+  load.checksum = game_word;
+  load.data.assign(out.begin(), out.begin() + load.data_size);
+  return load;
+}
+
+// The converted blocks, for the log: "map blip names, radio statistics,
+// radio stations", or as many of them as were converted.
+inline std::string ConvertedBlocks(const Converted& what) {
+  std::string s;
+  for (const auto& [on, name] : {std::pair{what.radar, "map blip names"}, std::pair{what.stats, "radio statistics"},
+                                 std::pair{what.radio, "radio stations"}})
+    if (on) s += (s.empty() ? "" : ", ") + std::string(name);
+  return s;
+}
+
+// Whether a block only the Complete Edition writes was converted: its Stats
+// block with the markers, its Radio block with 23 stations. The wide blip
+// names alone are also what 1.0.8.0 writes in Japanese.
+inline bool OnlyCompleteEditionWrites(const Converted& what) { return what.stats || what.radio; }
 
 }  // namespace save_file

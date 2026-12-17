@@ -15,6 +15,133 @@ struct Failure: LocalizedError {
   init(_ s: String) { errorDescription = s }
 }
 
+/// Which developer tools the build uses, and what to tell a player who has
+/// none that are new enough.
+enum ToolsAdvice {
+  static let commandLineTools = "/Library/Developer/CommandLineTools"
+
+  /// The first Xcode with each Apple clang major version, as Apple's release
+  /// notes give the compiler of every Xcode (https://xcodereleases.com lists
+  /// them). A clang that is not listed here is named without an Xcode version.
+  static let firstXcode = [17: "16.3"]
+
+  enum Choice: Equatable {
+    /// Build with this developer directory; `passedOld`: the selected one
+    /// was too old and is another.
+    case use(String, passedOld: Bool)
+    /// No developer directory has a compiler.
+    case missing
+    /// None is new enough; `offerInstall`: the Command Line Tools are not
+    /// there, so installing them can help.
+    case outdated(String, offerInstall: Bool)
+  }
+
+  /// What a check of the tools leaves behind: the developer directory of
+  /// the build, whether the installer cannot help, and the card.
+  struct State: Equatable {
+    let developerDir: String?
+    let toolsOutdated: Bool
+    let card: Check
+  }
+
+  /// Whether a developer directory is inside an app bundle: Xcode, under
+  /// any name. The Command Line Tools are not.
+  static func isXcode(developerDir: String) -> Bool {
+    guard developerDir.hasPrefix("/") else { return false }
+    return URL(fileURLWithPath: developerDir).resolvingSymlinksInPath().pathComponents.contains {
+      $0.count > 4 && $0.lowercased().hasSuffix(".app")
+    }
+  }
+
+  /// The major version in what `clang++ --version` prints, or 0.
+  static func clangMajor(_ version: String) -> Int {
+    guard let found = version.range(of: #"clang version \d+"#, options: .regularExpression) else { return 0 }
+    return Int(version[found].split(separator: " ").last ?? "") ?? 0
+  }
+
+  /// The selected developer directory (`xcode-select -p`) when its compiler
+  /// is new enough, or else the Command Line Tools when theirs is. `clang`
+  /// gives a directory's clang major version (0: not known, nil: it has no
+  /// compiler) and is asked only about directories that exist: running a
+  /// tool without its developer directory opens Apple's installer.
+  static func choose(selected: String?, want: Int, exists: (String) -> Bool,
+                     clang: (String) async -> Int?) async -> Choice {
+    // By name, not by where a link leads: a selected link that has no
+    // compiler does not rule the Command Line Tools' own folder out.
+    func name(_ dir: String) -> String { URL(fileURLWithPath: dir).standardized.path }
+    func tooOld(_ have: Int) -> Bool { want > 0 && have > 0 && have < want }
+
+    var selectedClang: Int?
+    if let selected, exists(selected) {
+      selectedClang = await clang(selected)
+      if let have = selectedClang, !tooOld(have) { return .use(selected, passedOld: false) }
+    }
+    var toolsClang = selectedClang
+    if selected.map({ name($0) != name(commandLineTools) }) ?? true {
+      toolsClang = exists(commandLineTools) ? await clang(commandLineTools) : nil
+      if let have = toolsClang, !tooOld(have) { return .use(commandLineTools, passedOld: selectedClang != nil) }
+    }
+    if let have = toolsClang {
+      return .outdated(outdatedCommandLineTools(have: have, want: want), offerInstall: false)
+    }
+    guard let selected, let have = selectedClang else { return .missing }
+    return .outdated(isXcode(developerDir: selected) ? outdatedXcode(have: have, want: want)
+                       : outdatedOther(have: have, want: want), offerInstall: true)
+  }
+
+  /// What the build does after a check. `sdk`: the chosen directory's SDK;
+  /// `installing`: Apple's installer was opened not long ago. Nil: it is
+  /// still at work and can help, so nothing changes.
+  static func state(_ choice: Choice, sdk: String?, selected: String?, installing: Bool) -> State? {
+    var message = "Apple's Command Line Tools are needed to build the game (free, about 1 GB)."
+    var installCanHelp = true
+    switch choice {
+    case .use(let dir, let passedOld):
+      if let sdk {
+        return State(developerDir: dir, toolsOutdated: false,
+                     card: .ok(ready(sdk: sdk, selected: selected, passedOld: passedOld)))
+      }
+    case .outdated(let text, let offerInstall):
+      message = text
+      installCanHelp = offerInstall
+    case .missing:
+      break
+    }
+    if installCanHelp && installing { return nil }
+    return State(developerDir: nil, toolsOutdated: !installCanHelp, card: .bad(message))
+  }
+
+  private static func tooOld(_ what: String, have: Int, want: Int) -> String {
+    "\(what) too old (clang \(have); \(want) or newer is needed). "
+  }
+
+  static func outdatedCommandLineTools(have: Int, want: Int) -> String {
+    tooOld("These Command Line Tools are", have: have, want: want)
+      + "Update them in System Settings › General › Software Update (macOS 15 or newer has them)."
+  }
+
+  /// A selected directory that is neither Xcode nor the Command Line Tools,
+  /// and no Command Line Tools.
+  static func outdatedOther(have: Int, want: Int) -> String {
+    tooOld("These developer tools are", have: have, want: want) + "Install Apple's Command Line Tools."
+  }
+
+  /// Xcode comes from the App Store or Apple's developer site, not from
+  /// Software Update; the Command Line Tools next to it are enough.
+  static func outdatedXcode(have: Int, want: Int) -> String {
+    let update = firstXcode[want].map { "Update Xcode to \($0) or newer" }
+      ?? "Update Xcode to a version with clang \(want) or newer"
+    return tooOld("This Xcode is", have: have, want: want) + "\(update), or install Apple's Command Line Tools."
+  }
+
+  static func ready(sdk: String, selected: String?, passedOld: Bool) -> String {
+    let ready = "Command Line Tools ready (\(URL(fileURLWithPath: sdk).lastPathComponent))"
+    guard passedOld, let selected else { return ready }
+    return ready + (isXcode(developerDir: selected) ? "; the selected Xcode is too old and is not used"
+                      : "; the selected developer tools are too old and are not used")
+  }
+}
+
 @MainActor
 final class Engine: ObservableObject {
   // The game.
@@ -31,7 +158,9 @@ final class Engine: ObservableObject {
   @Published var fusionFixArchive: URL?
   // The Command Line Tools (clang, the macOS SDK, objdump, python3).
   @Published var tools: Check = .none
-  @Published var toolsOutdated = false  // installed but too old: the installer cannot help
+  @Published var toolsOutdated = false  // too old, and the installer cannot help
+  /// The developer directory every tool of the build runs with.
+  private var developerDir: String?
   // The build.
   @Published var building = false
   @Published var step = ""
@@ -67,6 +196,16 @@ final class Engine: ObservableObject {
       Task { await self.setGame(URL(fileURLWithPath: saved)) }
     }
     if loadSavedGame { Task { await checkTools() } }
+    // Tools updated or installed outside the Builder are seen on return to it.
+    if loadSavedGame {
+      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                             queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, !self.building, self.toolsTimer == nil, self.tools != .none else { return }
+          Task { await self.checkTools() }
+        }
+      }
+    }
     // Quitting stops the compilers too.
     NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                            queue: .main) { [weak self] _ in
@@ -160,29 +299,27 @@ final class Engine: ObservableObject {
   // MARK: The developer tools
 
   func checkTools() async {
-    // Nothing that could open Apple's installer on its own until the tools
-    // are there: xcrun would, xcode-select -p does not.
-    guard await Run.line("/usr/bin/xcode-select", ["-p"]) != nil,
-          await Run.line("/usr/bin/xcrun", ["--find", "clang++"]) != nil,
-          let sdk = await Run.line("/usr/bin/xcrun", ["--show-sdk-path"]) else {
-      if tools.isBusy, let since = toolsSince, Date().timeIntervalSince(since) < 1800 { return }
-      stopWaitingForTools()
-      tools = .bad("Apple's Command Line Tools are needed to build the game (free, about 1 GB).")
-      return
-    }
-    stopWaitingForTools()
     // The recipe's sources need at least this compiler.
     let want = (try? Recipe.load().clang) ?? 0
-    let version = await Run.line("/usr/bin/xcrun", ["clang++", "--version"]) ?? ""
-    let have = Int(version.range(of: #"clang version (\d+)"#, options: .regularExpression)
-      .map { version[$0].split(separator: " ").last.map(String.init) ?? "" } ?? "") ?? 0
-    toolsOutdated = want > 0 && have > 0 && have < want
-    if toolsOutdated {
-      tools = .bad("These Command Line Tools are too old (clang \(have); \(want) or newer is needed). "
-                   + "Update them in System Settings › General › Software Update (macOS 15 or newer has them).")
-      return
+    // Nothing that could open Apple's installer on its own until the tools
+    // are there: xcrun would, xcode-select -p does not.
+    let selected = await Run.line("/usr/bin/xcode-select", ["-p"])
+    let choice = await ToolsAdvice.choose(selected: selected, want: want,
+                                          exists: { FileManager.default.fileExists(atPath: $0) }) { dir in
+      let env = ["DEVELOPER_DIR": dir]
+      guard await Run.line("/usr/bin/xcrun", ["--find", "clang++"], env: env) != nil else { return nil }
+      return ToolsAdvice.clangMajor(await Run.line("/usr/bin/xcrun", ["clang++", "--version"], env: env) ?? "")
     }
-    tools = .ok("Command Line Tools ready (\(URL(fileURLWithPath: sdk).lastPathComponent))")
+    var sdk: String?
+    if case .use(let dir, _) = choice {
+      sdk = await Run.line("/usr/bin/xcrun", ["--show-sdk-path"], env: ["DEVELOPER_DIR": dir])
+    }
+    let installing = tools.isBusy && toolsSince.map { Date().timeIntervalSince($0) < 1800 } ?? false
+    guard let state = ToolsAdvice.state(choice, sdk: sdk, selected: selected, installing: installing) else { return }
+    stopWaitingForTools()
+    developerDir = state.developerDir
+    toolsOutdated = state.toolsOutdated
+    tools = state.card
   }
 
   private func stopWaitingForTools() {
@@ -251,8 +388,15 @@ final class Engine: ObservableObject {
       .volumeAvailableCapacityForImportantUsage, free < gbNeeded * 1_000_000_000 {
       throw Failure("The build needs about \(gbNeeded) GB. \(free / 1_000_000_000) GB is free.")
     }
-    guard let sdk = await Run.line("/usr/bin/xcrun", ["--show-sdk-path"]),
-          let objdump = await Run.line("/usr/bin/xcrun", ["--find", "objdump"]) else {
+    // One developer directory for the SDK lookup, the compiler, the linker,
+    // objdump and python3 (an SDKROOT set outside the Builder is left alone).
+    // Not run when it has gone since the check: xcrun would open Apple's installer.
+    guard let developerDir, FileManager.default.fileExists(atPath: developerDir) else {
+      throw Failure("Apple's Command Line Tools are not ready.")
+    }
+    let toolchain = ["DEVELOPER_DIR": developerDir]
+    guard let sdk = await Run.line("/usr/bin/xcrun", ["--show-sdk-path"], env: toolchain),
+          let objdump = await Run.line("/usr/bin/xcrun", ["--find", "objdump"], env: toolchain) else {
       throw Failure("Apple's Command Line Tools are not ready.")
     }
 
@@ -303,7 +447,7 @@ final class Engine: ObservableObject {
     try await parallel(natives, label: "Translating the hottest functions") { n in
       let end = String(format: "%08X", (UInt32(n[1], radix: 16) ?? 0) + 1)
       let r = await Run.run("/usr/bin/python3", [Kit.path("tools/x86n.py"), n[0], end, n[2]],
-                            env: ["GTAIV_EXE": exe, "OBJDUMP": objdump],
+                            env: toolchain.merging(["GTAIV_EXE": exe, "OBJDUMP": objdump]) { $1 },
                             stdoutFile: gen.appendingPathComponent("native/\(n[0]).inc").path)
       return r.ok ? nil : "\(n[2]): \(r.output.suffix(800))"
     }
@@ -315,7 +459,8 @@ final class Engine: ObservableObject {
       let out = u.out.expanded(work: work.path, sdk: sdk)
       try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
                                                withIntermediateDirectories: true)
-      let r = await Run.run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) })
+      let r = await Run.run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) },
+                            env: toolchain)
       return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
     }
 
@@ -323,7 +468,8 @@ final class Engine: ObservableObject {
     step = "Linking"
     progress = -1
     say("== linking")
-    let link = await Run.run("/usr/bin/xcrun", ["clang++"] + recipe.link.map { $0.expanded(work: work.path, sdk: sdk) })
+    let link = await Run.run("/usr/bin/xcrun", ["clang++"] + recipe.link.map { $0.expanded(work: work.path, sdk: sdk) },
+                             env: toolchain)
     try Task.checkCancellation()
     guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
 

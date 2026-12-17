@@ -67,8 +67,8 @@ enum Run {
   }
 
   /// The first line a tool prints on stdout, or nil when it fails.
-  static func line(_ exe: String, _ args: [String]) async -> String? {
-    let r = await run(exe, args)
+  static func line(_ exe: String, _ args: [String], env: [String: String] = [:]) async -> String? {
+    let r = await run(exe, args, env: env)
     guard r.ok else { return nil }
     return r.output.split(separator: "\n").first.map(String.init)
   }

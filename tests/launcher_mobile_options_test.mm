@@ -22,8 +22,14 @@ int main() {
     check(language,"TV shares language selector");
     check(kTvResolutions[2].w == 1920 && kTvResolutions[2].h == 1080,"TV index maps to 1080p");
     for (const auto& r : kTvResolutions) check(r.w * 9 == r.h * 16,"TV modes are 16:9");
-    check(kTvResolutions.size() == 3,"TV offers only the three supported modes");
-    for (const auto& r : kTvResolutions) check(r.w <= 1920 && r.h <= 1080,"untested 4K mode is not offered");
+    const auto a19Modes = TvResolutionChoices("AppleTV18,1");
+    check(a19Modes.size() == 4 && a19Modes.back().w == 3840 &&
+          a19Modes.back().h == 2160,"the A19 Apple TV offers 4K");
+    for (const auto model : {"AppleTV14,1", "AppleTV11,1", "unknown", ""}) {
+      const auto modes = TvResolutionChoices(model);
+      check(modes.size() == 3 && modes.back().w == 1920 &&
+            modes.back().h == 1080,"older or unknown Apple TVs offer up to 1080p");
+    }
     for (NSInteger i = 0; i < MobileFixCount(true); i++)
       check(![MobileFix(i,true).key isEqual:@"SaveSync"],"no unsupported iCloud save sync on TV");
     [d setInteger:1 forKey:kTvResolutionKey];

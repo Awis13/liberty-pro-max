@@ -7,6 +7,8 @@ struct GameInput: Sendable {
   let needsPatch: Bool
 
   private static let executableName = "GTAIV.exe"
+  /// Where a built app keeps the executable it was translated from.
+  static let bundledExecutablePath = "Contents/Resources/game/GTAIV.exe"
   static let patchURL = URL(string: "https://updates.rockstargames.com/patches/gtaiv/GTA_IV_EFIGS_PATCH_8.exe")!
   private static let patchSize = 132_317_817
   private static let patchDigest =
@@ -73,6 +75,22 @@ struct GameInput: Sendable {
       throw Failure(Self.missingExtractorMessage)
     }
     return try await Self.extractPatch(patch, using: extractor, staging: staging)
+  }
+
+  /// A Complete Edition folder keeps its own newer executable, so the built
+  /// app carries the one from Patch 8 and the game starts from that copy.
+  /// Returns the copy, or nil for a folder whose own executable is used.
+  @discardableResult
+  func bundleExecutable(_ executable: URL, into app: URL) throws -> URL? {
+    guard needsPatch else { return nil }
+    let fm = FileManager.default
+    let bundled = app.appendingPathComponent(Self.bundledExecutablePath)
+    try fm.createDirectory(at: bundled.deletingLastPathComponent(),
+                           withIntermediateDirectories: true)
+    try fm.copyItem(at: executable, to: bundled)
+    // The staged file is private to the Builder; the app may serve other users.
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: bundled.path)
+    return bundled
   }
 
   private static func extractPatch(_ patch: URL, using extractor: String,

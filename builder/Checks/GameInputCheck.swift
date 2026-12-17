@@ -25,6 +25,8 @@ struct GameInputCheck {
     let input = try GameInput.inspect(root)
     try require(input.needsPatch, "Complete Edition requires Patch 8")
     print("PASS: malformed executables rejected and Complete Edition version read from PE resources")
+    try checkBundledExecutable(input, in: root)
+    print("PASS: a Complete Edition app carries the build's executable; other apps carry none")
     guard let patch = paths.first else {
       try require(GameInput.extractor == nil, "The check uses no system copy of 7-Zip")
       return
@@ -50,6 +52,12 @@ struct GameInputCheck {
                 "The build uses a staged copy")
     try require(Data(contentsOf: executable) == completeEdition,
                 "The Complete Edition executable stays intact")
+    let app = root.appendingPathComponent("Patched.app")
+    let carried = try input.bundleExecutable(extracted, into: app)
+    try require(try carried.map { try FileDigest.sha256($0, size: Kit.exeSize) } == Kit.exeSHA256,
+                "The app carries GTAIV.exe 1.0.8.0 from Patch 8")
+    try require(Data(contentsOf: executable) == completeEdition,
+                "The Complete Edition executable stays intact after the app is put together")
 
     try fm.removeItem(at: executable)
     try fm.copyItem(at: extracted, to: executable)
@@ -59,6 +67,79 @@ struct GameInputCheck {
     try require(original.path == executable.path, "The stock path is used")
     try await rejectChangedInstaller(patch, input: input, root: root)
     print("PASS: Complete Edition, verified Patch 8, and stock 1.0.8.0")
+  }
+
+  /// Stand-ins for the kit's app, the linked game and the extracted
+  /// executable: each is told apart by its bytes.
+  private static func checkBundledExecutable(_ input: GameInput, in root: URL) throws {
+    let fm = FileManager.default
+    let own = input.folder.appendingPathComponent("GTAIV.exe")
+    let ownBytes = try Data(contentsOf: own)
+    let extracted = root.appendingPathComponent("extracted.exe")
+    let first = Data("first build".utf8)
+    try first.write(to: extracted)
+    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: extracted.path)
+    try require(first != ownBytes, "The stand-in differs from the folder's executable")
+
+    let template = root.appendingPathComponent("Template.app")
+    try fm.createDirectory(at: template.appendingPathComponent("Contents/MacOS"),
+                           withIntermediateDirectories: true)
+    let plist = Data("template".utf8)
+    try plist.write(to: template.appendingPathComponent("Contents/Info.plist"))
+    let binary = root.appendingPathComponent("linked-game")
+    let linked = Data("linked game".utf8)
+    try linked.write(to: binary)
+    let fusion = root.appendingPathComponent("fusion")
+    try fm.createDirectory(at: fusion, withIntermediateDirectories: false)
+    try Data("fix".utf8).write(to: fusion.appendingPathComponent("data"))
+
+    // The app as the build puts it together, from a Complete Edition folder.
+    let app = root.appendingPathComponent("Built.app")
+    let carried = app.appendingPathComponent("Contents/Resources/game/GTAIV.exe")
+    try Engine.assembleApp(at: app, template: template, binary: binary, fusionData: fusion,
+                           input: input, executable: extracted)
+    try require(Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")) == plist
+                  && Data(contentsOf: app.appendingPathComponent("Contents/MacOS/gtaiv")) == linked,
+                "The app is the kit's bundle with the linked game")
+    try require(fm.fileExists(
+                  atPath: app.appendingPathComponent("Contents/Resources/fusionfix/data").path),
+                "The FusionFix data goes into the app")
+    try require(Data(contentsOf: carried) == first,
+                "The app's executable is the extracted one, byte for byte")
+    let mode = try fm.attributesOfItem(atPath: carried.path)[.posixPermissions] as? Int
+    try require(mode == 0o644, "Every user of the Mac can read the app's executable")
+
+    // A build that finds an earlier one's app in its work folder starts anew.
+    let second = Data("second build, longer".utf8)
+    try second.write(to: extracted)
+    try Engine.assembleApp(at: app, template: template, binary: binary, fusionData: nil,
+                           input: input, executable: extracted)
+    try require(Data(contentsOf: carried) == second, "A later build carries its own executable")
+    try require(Data(contentsOf: own) == ownBytes,
+                "The Complete Edition executable stays intact")
+
+    // From a folder with GTAIV.exe 1.0.8.0, over that same app: no copy left.
+    let stock = GameInput(folder: input.folder, needsPatch: false)
+    try Engine.assembleApp(at: app, template: template, binary: binary, fusionData: nil,
+                           input: stock, executable: own)
+    try require(Data(contentsOf: app.appendingPathComponent("Contents/MacOS/gtaiv")) == linked,
+                "The app from GTAIV.exe 1.0.8.0 has the linked game")
+    try require(try fm.contentsOfDirectory(atPath: app.appendingPathComponent("Contents").path)
+                  .sorted() == ["Info.plist", "MacOS"],
+                "Nothing is added to an app built from GTAIV.exe 1.0.8.0")
+    try require(Data(contentsOf: own) == ownBytes, "The game folder's executable stays intact")
+
+    // The copy alone: where it goes, and none for GTAIV.exe 1.0.8.0.
+    let bare = root.appendingPathComponent("Bare.app")
+    try require(try input.bundleExecutable(extracted, into: bare)
+                  == bare.appendingPathComponent("Contents/Resources/game/GTAIV.exe"),
+                "The executable goes to Contents/Resources/game")
+    let plain = root.appendingPathComponent("Plain.app")
+    try fm.createDirectory(at: plain, withIntermediateDirectories: false)
+    try require(try stock.bundleExecutable(own, into: plain) == nil,
+                "A folder with GTAIV.exe 1.0.8.0 needs no copy")
+    try require(try fm.contentsOfDirectory(atPath: plain.path).isEmpty,
+                "Nothing is added without a copy")
   }
 
   private static func checkVersionResource(_ executable: URL) throws {

@@ -9,7 +9,10 @@ to package the Builder from source.
 
 Run `builder/check_builder.sh` on macOS with Apple's Command Line Tools
 to check Complete Edition detection, rejection of malformed executables,
-the radio preset mappings and build readiness with radio disabled.
+that a Complete Edition app carries the build's executable and the game
+folder's is left unchanged,
+the radio preset mappings, build readiness with radio disabled and the
+choice of developer tools.
 The checks use test data in place of game files and radio archives.
 
 ### Complete Edition with the Builder
@@ -21,8 +24,9 @@ The checks use test data in place of game files and radio archives.
    [Rockstar Patch 8 notes](https://support.rockstargames.com/articles/4DH92vTMXDygNI5nFQGoy6/grand-theft-auto-iv-patch-8-title-update-notes-pc-only)
 3. Choose the optional radio settings before you click **Build Liberty Pro Max**.
    The Builder verifies the installer and uses its bundled 7-Zip to extract
-   `GTAIV.exe` 1.0.8.0 to a temporary folder. The launcher reads your
-   Complete Edition game data.
+   `GTAIV.exe` 1.0.8.0 to a temporary folder. It keeps that executable
+   inside the app it builds, and the game starts from it. Your game folder
+   is not changed. The launcher reads your Complete Edition game data.
 
 To play an episode, enable **Episodes** in the launcher's **Extras**. The
 game uses the 1.0.8.0 save format. See [Saves from elsewhere](using.md#saves-from-elsewhere)
@@ -48,8 +52,9 @@ for details.
 
 To change the playlist, close the game and move the existing
 `Radio Restoration` folder out of Mods before building again. The launcher's
-**Open Mods Folder** button opens its location. Set up the radio before
-running `install-ios.sh` to copy it to another Apple device.
+**Open Mods Folder** button opens its location; when a build stops on the
+folder, **Show in Finder** beside the Builder's message reveals it. Set up
+the radio before running `install-ios.sh` to copy it to another Apple device.
 
 Tomasak, ICan'tReadYourMind and the Radio Restoration contributors made
 the radio mod. [Original project and credits](https://downgraders.rockstarvision.com/)
@@ -87,12 +92,13 @@ cd liberty-pro-max
 `install.sh` installs the build tools from Homebrew, fetches the pinned
 x86recomp, checks your `GTAIV.exe`, translates the game's code, builds, and
 puts **Liberty Pro Max** in `/Applications`, with an icon made from the logo
-in your game files (the Builder's app has the standard icon for now). The first run takes about 15
+in your game files. The first run takes about 15
 minutes on an M-series Mac. Run it again after `git pull` to update.
 
 ### Offline builds and optional FusionFix data
 
-With Apple’s Command Line Tools installed and the Builder app and game files
+With Apple’s Command Line Tools 16.3 or newer installed, or Xcode 16.3 or
+newer selected as the developer tools, and the Builder app and game files
 already on disk, the Builder can build and install the Mac game offline.
 Complete Edition also needs a local Patch 8 installer. Radio Restoration
 and FusionFix are optional local inputs.

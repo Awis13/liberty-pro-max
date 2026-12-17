@@ -39,6 +39,7 @@ if(TARGET gtaiv_lifted)
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
     src/pad_feedback.cpp
+    src/now_playing.cpp
     src/spatial_audio.cpp
     src/rt_cascades.cpp
     src/rt_lights.cpp
@@ -143,6 +144,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_game_args_test tests/game_args_test.cpp src/game_args.cpp)
   target_include_directories(gtaiv_game_args_test PRIVATE src)
   add_test(NAME game_args COMMAND gtaiv_game_args_test)
+  # Now playing: the artist and song out of ZiT's line in each language.
+  add_executable(gtaiv_now_playing_title_test tests/now_playing_title_test.cpp)
+  target_include_directories(gtaiv_now_playing_title_test PRIVATE src)
+  add_test(NAME now_playing_title COMMAND gtaiv_now_playing_title_test)
   add_executable(gtaiv_first_menu_test tests/first_menu_test.cpp)
   target_include_directories(gtaiv_first_menu_test PRIVATE src)
   add_test(NAME first_menu COMMAND gtaiv_first_menu_test)
@@ -195,6 +200,28 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_episode_files_test tests/episode_files_test.cpp)
   target_include_directories(gtaiv_episode_files_test PRIVATE src)
   add_test(NAME episode_files COMMAND gtaiv_episode_files_test)
+  # Which GTAIV.exe the game starts from and whether it is the supported one
+  # (src/game_exe.h), on files made by the test; the SHA-256 read from
+  # every place it is written (install.sh, tools/lift.sh, the Builder, the
+  # manifest, the README, docs/install-mac.md). game_exe_real: the player's
+  # own GTAIV.exe, skipped without GTAIV_GAME_DIR (the install).
+  # game_exe_start: the built game given a folder without GTAIV.exe, then
+  # one with another file of that name; it says so and exits before the
+  # game is loaded (tests/game_exe_start_test.cmake).
+  add_executable(gtaiv_game_exe_test tests/game_exe_test.cpp)
+  target_include_directories(gtaiv_game_exe_test PRIVATE src)
+  if(APPLE)
+    target_link_libraries(gtaiv_game_exe_test PRIVATE "-framework CoreFoundation")
+  endif()
+  add_test(NAME game_exe COMMAND gtaiv_game_exe_test "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME game_exe_real COMMAND gtaiv_game_exe_test --real)
+  set_tests_properties(game_exe_real PROPERTIES SKIP_RETURN_CODE 77)
+  if(TARGET gtaiv)
+    add_test(NAME game_exe_start
+      COMMAND "${CMAKE_COMMAND}" "-DGTAIV=$<TARGET_FILE:gtaiv>" "-DWORK=${CMAKE_BINARY_DIR}/game_exe_start_test.tmp"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/game_exe_start_test.cmake")
+    set_tests_properties(game_exe_start PROPERTIES TIMEOUT 60)
+  endif()
   # Ray tracing: the shaders' patches, the lights, the cascades (on synthetic
   # shaders; on the game's own with GTAIV_GAME_DIR set).
   # The sun pass's patch for ray-traced shadows (src/sun_shadow_tokens.h), on
@@ -298,6 +325,14 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_launcher_mobile_options_test PRIVATE -fobjc-arc -std=c++20)
     target_link_libraries(gtaiv_launcher_mobile_options_test PRIVATE "-framework Foundation")
     add_test(NAME launcher_mobile_options COMMAND gtaiv_launcher_mobile_options_test)
+    # The reason the Mac launcher gives when macOS did not start the game
+    # (src/launch_failure.h), on errors made by the test. The alert that
+    # shows it is not opened.
+    add_executable(gtaiv_launch_failure_test tests/launch_failure_test.mm)
+    target_include_directories(gtaiv_launch_failure_test PRIVATE src)
+    target_compile_options(gtaiv_launch_failure_test PRIVATE -fobjc-arc)
+    target_link_libraries(gtaiv_launch_failure_test PRIVATE "-framework Foundation")
+    add_test(NAME launch_failure COMMAND gtaiv_launch_failure_test)
   endif()
 endif()
 

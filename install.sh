@@ -24,14 +24,14 @@ cd "$here"
 [ "$(uname -s)" = Darwin ] || die "Liberty Pro Max builds on macOS."
 [ "$(uname -m)" = arm64 ] || die "Liberty Pro Max needs a Mac with Apple silicon."
 major=$(sw_vers -productVersion | cut -d. -f1)
-[ "$major" -ge 14 ] || die "macOS 14 or newer is needed."
+[ "$major" -ge 15 ] || die "macOS 15 or newer is needed."
 
 [ -f tools/local.env ] && . tools/local.env
 if [ $# -ge 1 ]; then GTAIV_GAME_DIR=$(cd "$1" && pwd); fi
 [ -n "${GTAIV_GAME_DIR:-}" ] || die "give the game folder (the one with GTAIV.exe): ./install.sh \"/path/to/Grand Theft Auto IV\""
 [ -f "$GTAIV_GAME_DIR/GTAIV.exe" ] || die "no GTAIV.exe in $GTAIV_GAME_DIR"
 [ "$(shasum -a 256 "$GTAIV_GAME_DIR/GTAIV.exe" | cut -d' ' -f1)" = 3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f ] ||
-  die "this GTAIV.exe is not the one supported: version 1.0.8.0 as Rockstar signed it"
+  die "$GTAIV_GAME_DIR/GTAIV.exe is not Rockstar's GTAIV.exe 1.0.8.0, the only version supported"
 printf 'GTAIV_GAME_DIR=%q\n' "$GTAIV_GAME_DIR" > tools/local.env
 export GTAIV_GAME_DIR
 

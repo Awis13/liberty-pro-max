@@ -90,10 +90,11 @@ iPad's touch controls are there too, but small on a phone).
   Developer Mode and connected to the Mac by cable, with about 16 GB free;
   the same Xcode and paid account; a controller or a keyboard. Which iPhones
   have the memory for the game is not known yet.
-- **For the Apple TV** (experimental): an Apple TV 4K (3rd generation,
-  A15) with tvOS 17 or newer, paired with Xcode (Window › Devices and
-  Simulators) and in Developer Mode, on Ethernet (the game's 15 GB go over
-  the network), about 16 GB free; the same paid account; a controller.
+- **For the Apple TV** (experimental): an Apple TV 4K (3rd generation
+  with A15 or 4th generation with A19) with tvOS 17 or newer, paired with
+  Xcode (Window › Devices and Simulators) and in Developer Mode, on Ethernet
+  (the game's 15 GB go over the network), about 16 GB free; the same paid
+  account; a controller.
 
 ## Install
 

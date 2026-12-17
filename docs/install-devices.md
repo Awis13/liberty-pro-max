@@ -46,13 +46,18 @@ After the Mac install, with the Apple TV paired:
 
 The same steps as for the iPad, built for tvOS. Before gameplay, a native
 launcher offers Game, Graphics, Fixes and Extras tabs, with a shared Play
-button. Defaults remain 1920×1080 with SMAA and no software frame limit;
-Graphics also offers 1280×720 and 1600×900. The episodes are on by default
-and can be changed in Extras. Their folders are copied with the game's.
-The A15 cannot sample the game's DXT textures, so they are decoded on upload
-and take several times their size: keep texture quality at its default,
-or the Apple TV's 2.1 GB per app runs out. The log is `log.txt` in the
-app's Library/Caches (`devicectl`).
+button. The default is 1920×1080 with SMAA and no software frame limit.
+Graphics also offers 1280×720 and 1600×900. The fourth-generation Apple TV
+4K (A19) adds 3840×2160 under **Graphics → Resolution**. The episodes are on
+by default and can be changed in Extras. Their folders are copied with the
+game's.
+
+On the A15, DXT textures are decoded on upload, which increases texture
+memory use. The default texture quality helps fit the A15 model's 2.1 GB
+app memory limit. On the A19, Metal samples DXT1, DXT3 and DXT5 as BC1,
+BC2 and BC3. Keeping these textures compressed avoids CPU decompression
+and reduces texture memory use. 4K still uses larger render targets.
+The log is `log.txt` in the app's Library/Caches (`devicectl`).
 
 If a copy is interrupted, run the uploader again with the same state file
 to resume it. Play warns when the transfer marker is not ready. After the

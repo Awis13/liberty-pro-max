@@ -24,6 +24,8 @@
 #include <vector>
 
 #include "rt_cascades.h"
+#include "shadow_reuse.h"
+#include <limits>
 
 namespace {
 
@@ -357,9 +359,60 @@ void EmptyCascadeChecks() {
   }
 }
 
+void RasterChecks() {
+  using namespace gtaiv_shadows;
+  Projection p{};
+  p.texels[0] = 1.f / 4096;
+  p.texels[1] = 1.f / 1024;
+  p.texels[3] = 175;
+  p.light[2] = 1;
+  p.select[0][0] = p.select[1][0] = 1;
+  p.matrix[0][0] = p.matrix[1][1] = 1;
+  Projection q = p;
+  q.select[2][1] = p.texels[0] * .5f;
+  Check(q.CloseTo(p, 1), "half-texel translation can reuse a tile");
+  q.select[2][2] = p.texels[0] * .01f;
+  Check(q.CloseTo(p, 1) && !q.CloseTo(p, 2), "cumulative offsets are checked per cascade");
+  q = p;
+  q.matrix[1][0] = .001f;
+  Check(!q.CloseTo(p, 3), "rotation around the camera changes distant lookups");
+  q = p;
+  q.camera[2] = .025f;
+  Check(!q.CloseTo(p, 2), "depth changes over two centimetres refresh the map");
+  q = p;
+  q.light[0] = .001f;
+  Check(!q.CloseTo(p, 1), "a light direction change can exceed the depth bound");
+  q = p;
+  q.matrix[0][1] = std::numeric_limits<float>::quiet_NaN();
+  Check(!q.CloseTo(p, 2), "invalid projection forces a refresh");
+
+  Schedule schedule;
+  Schedule::Targets targets{};
+  uint64_t now = 100000000;
+  auto run = [&](uint32_t copied) {
+    schedule.Begin(p, targets, now);
+    uint32_t reused = 0;
+    for (uint32_t bit : kBits) {
+      if (schedule.Reuse(bit)) reused |= bit;
+      else if (copied & bit) schedule.Copied(bit);
+    }
+    now += 8000000;
+    return reused;
+  };
+  Check(run(15) == 0 && run(15) == 6 && run(15) == 8 && run(15) == 6,
+        "first frame in full, then alternating middle and far tiles, near always fresh");
+  ++targets.word[6];
+  Check(run(1) == 0 && run(15) == 0, "reset and missing copies both invalidate reuse");
+  now += 13000000;
+  Check(run(15) == 0, "a gap over 20 ms makes every tile fresh");
+  ++targets.word[1];
+  Check(run(15) == 0, "a recreated target cannot reuse the old map");
+}
+
 }  // namespace
 
 int main() {
+  RasterChecks();
   ModeChecks();
   EffectiveModeChecks();
   DecisionChecks();

@@ -13,6 +13,8 @@ struct IconCheck {
     if args.count == 1 {
       try checkDamaged()
       print("PASS: damaged texture dictionaries end in an error, not a crash")
+      try checkFrame()
+      print("PASS: the square on macOS 26 and later, the plate before")
       return
     }
     guard args.count == 3 || args.count == 4 else {
@@ -83,6 +85,27 @@ struct IconCheck {
   static func put16(_ b: inout [UInt8], _ o: Int, _ v: UInt16) {
     b[o] = UInt8(v & 0xFF)
     b[o + 1] = UInt8(v >> 8)
+  }
+
+  /// The plate only before macOS 26; the square is the art untouched, the
+  /// plate clear at its corners and margins and opaque in its middle.
+  static func checkFrame() throws {
+    guard AppIcon.usesPlate(major: 15), !AppIcon.usesPlate(major: 26), !AppIcon.usesPlate(major: 27) else {
+      throw Failure("The plate is chosen for the wrong macOS versions.")
+    }
+    let size = 1024
+    var art = AppIcon.Raster(width: size, height: size, pixels: [UInt8](repeating: 255, count: size * size * 4))
+    for i in stride(from: 0, to: art.pixels.count, by: 4) { art.pixels[i] = UInt8(i / 4 % 251) }
+    let square = AppIcon.framed(art, plate: false)
+    guard square.pixels == art.pixels else { throw Failure("The square is not the art itself.") }
+    let plate = AppIcon.framed(art, plate: true)
+    let alpha = { (x: Int, y: Int) in plate.pixels[(y * size + x) * 4 + 3] }
+    guard plate.width == size, plate.height == size else { throw Failure("The plate is not 1024 square.") }
+    guard alpha(0, 0) == 0, alpha(size - 1, size - 1) == 0, alpha(size / 2, 50) == 0,
+          alpha(110, 110) == 0 else { throw Failure("The plate is not clear outside its rounded square.") }
+    guard alpha(size / 2, size / 2) == 255, alpha(size / 2, 110) == 255 else {
+      throw Failure("The plate is not opaque inside.")
+    }
   }
 
   static func checkDamaged() throws {

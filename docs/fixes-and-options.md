@@ -6,13 +6,14 @@ The Mac's launcher has four tabs. **General**: the game folder, full screen
 or a window (on a display with a notch, also the whole screen), vertical sync,
 a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
-Xbox 360's or the PS3's contrast), the performance overlay,
+Xbox 360's or the PS3's contrast), Auto HDR (off, subtle, balanced or
+vivid), the performance overlay,
 skipping the logo screens, continuing the last save, the game's language,
 mods (**Open Mods Folder**) and the saves' folder (**Open Saves Folder**).
 **Extras**: this port's own additions, the episodes, turn indicators, pad
-icons, the DualSense's triggers and light bar, phone cheats and full damage,
-each off until you turn it on, and the episodes' radio songs kept to their
-own episode and Spatial Audio, on. Local achievements are off until you
+icons, the DualSense's triggers and light bar, the radio's song on screen,
+phone cheats and full damage, each off until you turn it on, and the
+episodes' radio songs kept to their own episode and Spatial Audio, on. Local achievements are off until you
 turn them on. The list and the toast style are on the **Achievements** tab.
 **Advanced**: shadow and reflection resolution, field of view, fast loading,
 **Combat** (stun punch and executions on anyone), then every fix below, each
@@ -76,6 +77,25 @@ little cool (red 0.90, blue 1.12), which balances the warm sunlight that
 `natural` leaves yellow. Nothing else changes: desaturation, gamma and the
 light's own colours stay the game's.
 
+**Auto HDR** (`RECOMP_HDR`; on the Mac, **HDR** on the launcher's General
+tab, off by default): on a display with HDR headroom (a MacBook Pro's, a Pro
+Display XDR), the finished picture's highlights (the sky, lamps, headlights,
+reflections) are lifted above SDR white, up to 2.5, 4 or 6 times it for
+subtle, balanced and vivid, or the display's headroom at the time if that is
+lower (it follows the brightness). Below a knee the picture is the SDR one
+exactly, so the game's look stays; colours keep their hue. With TAA or
+MetalFX the HUD is left at SDR white (the pixels it draws over the scene are
+not lifted), as are menus and loading screens; with SMAA or no anti-aliasing
+the whole picture is lifted.
+
+**Now playing**: in a vehicle, the song on the radio and its artist show at
+the top of the screen, under the station's name, for six seconds when you get
+in, retune, or the station moves on to another song. The name is the
+one ZiT texts you (`TM_82_` and the track's id in the language's text), so it
+comes in the game's language and font; the DJs, the adverts and the talk
+stations show nothing. `GTAIV_NOW_PLAYING_LOG=1` logs each track id read and
+its text.
+
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes
 its sound into six channels, as it does on a PC with a surround system: a
@@ -100,7 +120,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-109 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+111 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -256,11 +276,13 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators) | off |
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |
 | Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder) | off |
+| Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes | off |
 | DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted | off |
 | Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods | on |
 | Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100) | off |
 | Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5 | off |
 | Achievements (local) | off |
+| Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac) | off |
 
 <!-- fixes:end -->
 

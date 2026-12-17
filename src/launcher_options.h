@@ -50,6 +50,18 @@ inline const char* OutputCurveFor(NSInteger mode) {
 // natural with ray tracing), 1 natural, 2 cool; GTAIV_COLOUR_FILTER for each
 // (nullptr: unset).
 NSString* const kColourFilterKey = @"ColourFilter";
+// Auto HDR (the runtime's auto_hdr.h): 0 off, 1 subtle, 2 balanced, 3
+// vivid; RECOMP_HDR_PEAK, _KNEE and _SATURATION for each (the peak in SDR
+// whites, never above the screen's headroom; nullptr: off).
+NSString* const kHdrKey = @"AutoHdr";
+struct HdrPreset {
+  const char *peak, *knee, *saturation;
+};
+inline const HdrPreset* HdrPresetFor(NSInteger mode) {
+  static const HdrPreset kPresets[] = {{"2.5", "0.6", "0.95"}, {"4", "0.5", "0.95"}, {"6", "0.45", "1"}};
+  mode = std::clamp<NSInteger>(mode, 0, 3);
+  return mode ? &kPresets[mode - 1] : nullptr;
+}
 inline const char* ColourFilterFor(NSInteger mode) {
   static const char* const kFilters[] = {nullptr, "natural", "cool"};
   return kFilters[std::clamp<NSInteger>(mode, 0, 2)];
@@ -96,6 +108,7 @@ inline void ApplyLauncherLanguage(NSUserDefaults* d) {
 NSString* const kModsKey = @"Mods";
 // Network play (xlive's LAN layer): the player's name (empty: this Mac's
 // name) and the hosts to ask directly, beyond this network (empty: none).
+NSString* const kNetLanKey = @"NetworkLAN";  // off: no network play at all
 NSString* const kNetNameKey = @"NetworkName";
 NSString* const kNetHostsKey = @"NetworkHosts";
 // Advanced: 0 the game's own, 1 high.
@@ -279,11 +292,13 @@ const Fix kFixes[] = {
     {@"TurnIndicatorsManual", "GTAIV_TURN_INDICATORS_MANUAL", @"Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators)", false, true},
     {@"RouteIndicators", "GTAIV_TURN_INDICATORS_ROUTE", @"Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand)", false, true},
     {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
+    {@"NowPlaying", "GTAIV_NOW_PLAYING", @"Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes", false, true},
     {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
     {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
     {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
+    {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
 };
 
 // The options that need the extended shaders (Fix::hidden): not shown, as
@@ -301,7 +316,7 @@ inline bool AdvancedFixShown(const Fix& f) {
 // that is not in front).
 inline bool IpadFixShown(const Fix& f) {
   return AdvancedFixShown(f) && ![f.key isEqualToString:@"RunInBackground"] &&
-         ![f.key isEqualToString:@"BundledFusionFix"];
+         ![f.key isEqualToString:@"BundledFusionFix"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ShownFixCount() {
   NSInteger n = 0;
@@ -318,7 +333,7 @@ inline const Fix& ShownFix(NSInteger row) {
 // and iPhone the system spatialises the game's stereo itself; main.cpp
 // keeps it off there whatever is stored).
 inline bool IpadExtraShown(const Fix& f) {
-  return f.extra && ![f.key isEqualToString:@"SpatialAudio"];
+  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ExtraCount() {
   NSInteger n = 0;
@@ -482,6 +497,16 @@ void ApplyOptions(NSUserDefaults* d) {
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
   else
     unsetenv("RECOMP_OUTPUT_CURVE");
+  if (const HdrPreset* hdr = HdrPresetFor([d integerForKey:kHdrKey])) {
+    setenv("RECOMP_HDR", "1", 1);
+    setenv("RECOMP_HDR_PEAK", hdr->peak, 1);
+    setenv("RECOMP_HDR_KNEE", hdr->knee, 1);
+    setenv("RECOMP_HDR_SATURATION", hdr->saturation, 1);
+  } else {
+    // An earlier preset's numbers go too: nothing of it is left set.
+    for (const char* name : {"RECOMP_HDR", "RECOMP_HDR_PEAK", "RECOMP_HDR_KNEE", "RECOMP_HDR_SATURATION"})
+      unsetenv(name);
+  }
   if (const char* filter = ColourFilterFor([d integerForKey:kColourFilterKey]))
     setenv("GTAIV_COLOUR_FILTER", filter, 1);
   else
@@ -508,10 +533,17 @@ void ApplyOptions(NSUserDefaults* d) {
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);
   setenv("GTAIV_MODS", [d boolForKey:kModsKey] ? "1" : "0", 1);
+  // Network play only when switched on; the name and hosts only then, and
+  // not inherited from the environment the launcher was started in.
+  const bool lan = [d boolForKey:kNetLanKey];
+  setenv("GTAIV_NET_LAN", lan ? "1" : "0", 1);
   for (NSArray* pair in @[ @[ kNetNameKey, @"GTAIV_NET_NAME" ], @[ kNetHostsKey, @"GTAIV_NET_HOSTS" ] ]) {
     NSString* v = [[d stringForKey:pair[0]] ?: @""
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
+    if (lan && v.length)
+      setenv([pair[1] UTF8String], v.UTF8String, 1);
+    else
+      unsetenv([pair[1] UTF8String]);
   }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);

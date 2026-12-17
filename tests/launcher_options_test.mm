@@ -34,11 +34,15 @@ const Fix* Find(NSString* key) {
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
   EXPECT(spatial && !IpadExtraShown(*spatial));
+  // The trainer patches the game's code at run time: the Mac's only, off.
+  const Fix* trainer = Find(@"Trainer");
+  EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
+  EXPECT(trainer && !IpadExtraShown(*trainer) && !IpadFixShown(*trainer));
   EXPECT(ExtraCount() == NSInteger(want.count));
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);
@@ -184,6 +188,64 @@ void TestColourFilter() {
   ApplyOptions(d);
   EXPECT(std::getenv("GTAIV_COLOUR_FILTER") && std::strcmp(std::getenv("GTAIV_COLOUR_FILTER"), "cool") == 0);
   [d removePersistentDomainForName:@"launcher_options_test.colour"];
+}
+
+void TestHdr() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.hdr"];
+  [d removePersistentDomainForName:@"launcher_options_test.hdr"];
+  RegisterDefaults(d);
+  EXPECT([kHdrKey isEqualToString:@"AutoHdr"]);
+  EXPECT([d integerForKey:kHdrKey] == 0);
+  setenv("RECOMP_HDR", "1", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  const char* peaks[] = {nullptr, "2.5", "4", "6"};
+  for (NSInteger mode = 1; mode < 4; mode++) {
+    [d setInteger:mode forKey:kHdrKey];
+    ApplyOptions(d);
+    EXPECT(std::getenv("RECOMP_HDR") && std::strcmp(std::getenv("RECOMP_HDR"), "1") == 0);
+    EXPECT(std::getenv("RECOMP_HDR_PEAK") && std::strcmp(std::getenv("RECOMP_HDR_PEAK"), peaks[mode]) == 0);
+    EXPECT(std::getenv("RECOMP_HDR_KNEE") && std::getenv("RECOMP_HDR_SATURATION"));
+  }
+  [d setInteger:9 forKey:kHdrKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR_PEAK") && std::strcmp(std::getenv("RECOMP_HDR_PEAK"), "6") == 0);
+  [d setInteger:0 forKey:kHdrKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  EXPECT(std::getenv("RECOMP_HDR_PEAK") == nullptr);  // the preset before Off leaves nothing
+  EXPECT(std::getenv("RECOMP_HDR_KNEE") == nullptr);
+  EXPECT(std::getenv("RECOMP_HDR_SATURATION") == nullptr);
+  [d removePersistentDomainForName:@"launcher_options_test.hdr"];
+}
+
+// LAN multiplayer: off by default, and then no network setting reaches
+// the game, not even one inherited from the launcher's environment; on,
+// the name and hosts trimmed, and gone again when emptied.
+void TestNetwork() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.net"];
+  [d removePersistentDomainForName:@"launcher_options_test.net"];
+  RegisterDefaults(d);
+  auto env = [](const char* n) { return std::string(std::getenv(n) ?: "(unset)"); };
+  EXPECT(![d boolForKey:kNetLanKey]);
+  setenv("GTAIV_NET_NAME", "inherited", 1);
+  setenv("GTAIV_NET_HOSTS", "10.0.0.9", 1);
+  [d setObject:@"  Niko " forKey:kNetNameKey];
+  [d setObject:@"100.101.102.103, host.example" forKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "0");
+  EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
+  [d setBool:YES forKey:kNetLanKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "1");
+  EXPECT(env("GTAIV_NET_NAME") == "Niko");
+  EXPECT(env("GTAIV_NET_HOSTS") == "100.101.102.103, host.example");
+  [d setObject:@"   " forKey:kNetNameKey];
+  [d removeObjectForKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "1");
+  EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
+  [d removePersistentDomainForName:@"launcher_options_test.net"];
 }
 
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
@@ -364,6 +426,8 @@ int main() {
     TestConsoleGamma();
     TestBloomOwnership();
     TestColourFilter();
+    TestHdr();
+    TestNetwork();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();

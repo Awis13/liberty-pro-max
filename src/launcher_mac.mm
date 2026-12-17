@@ -25,7 +25,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +35,8 @@
 
 #include "achievement_overlay.h"
 #include "achievements.h"
+#include "game_exe.h"
+#include "launch_failure.h"
 #include "launcher_options.h"
 #include "save_paths.h"
 #include "runtime/gfx/prewarm.h"
@@ -44,9 +45,26 @@
 
 namespace {
 
-bool HasGame(NSString* dir) {
-  return dir.length &&
-         [NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:@"GTAIV.exe"]];
+// A folder the game can start from (game_exe.h): the game's, and with the
+// executable the game's code is from, the folder's or the app's own copy.
+game_exe::Folder GameFolder(NSString* dir) {
+  return game_exe::Check(game_exe::Resources(), dir.length ? dir.fileSystemRepresentation : "");
+}
+
+bool HasGame(NSString* dir) { return GameFolder(dir) == game_exe::Folder::kReady; }
+
+// What to tell the player of a folder the game cannot start from; nil for
+// one it can. Each sentence must fit one line of the window: its label
+// does not wrap.
+NSString* FolderProblem(game_exe::Folder folder) {
+  switch (folder) {
+    case game_exe::Folder::kReady: return nil;
+    case game_exe::Folder::kNoGame:
+      return @"Choose the folder of your Grand Theft Auto IV (PC) install: the one with GTAIV.exe.";
+    case game_exe::Folder::kUnsupported:
+      return @"This is not Rockstar's GTAIV.exe 1.0.8.0. For the Complete Edition, build the app with the Builder and Patch 8.";
+  }
+  return nil;
 }
 
 // The arguments this process was given: a game folder to start with and
@@ -85,8 +103,9 @@ NSString* const kChangesOnlyKey = @"StoredChangesOnly";
 extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 
 // Runs the game: this executable again, with the options in its
-// environment. Returns only if that failed.
-void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
+// environment. Exits once macOS has started it; returns only if it did
+// not, with the error from Launch Services (LaunchFailed shows it).
+NSError* Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
   ApplyOptions(d);
   ApplyLauncherLanguage(d);
   ApplyBloomOwner(d);
@@ -138,9 +157,25 @@ void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
                                     dispatch_semaphore_signal(done);
                                   }];
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", failed.localizedDescription.UTF8String);
+  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", launch_failure::Reason(failed).UTF8String);
   std::fflush(nullptr);
-  std::exit(failed ? 1 : 0);
+  if (!failed) std::exit(0);
+  return failed;
+}
+
+// The game was not started (Launch): says why and exits. The launcher's
+// stderr is seen only from a terminal, so the reason goes in an alert. It
+// needs the application, which Launch is also called without (with "Skip
+// this window" set).
+[[noreturn]] void LaunchFailed(NSError* error) {
+  [NSApplication sharedApplication];
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  [NSApp activateIgnoringOtherApps:YES];
+  NSAlert* a = [NSAlert new];
+  a.messageText = @"The game could not be started.";
+  a.informativeText = launch_failure::Reason(error);
+  [a runModal];
+  std::exit(1);
 }
 
 // The shaders prepared while the launcher is open (PrewarmCaches): its
@@ -424,6 +459,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSPopUpButton* sharpening;
 @property(strong) NSPopUpButton* consoleGamma;
 @property(strong) NSPopUpButton* colourFilter;
+@property(strong) NSPopUpButton* hdr;
 @property(strong) NSButton* hud;
 @property(strong) NSButton* skipIntro;
 @property(strong) NSButton* continueSave;
@@ -453,6 +489,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSTextField* preparing;
 @property(strong) NSStackView* stack;
 @property(strong) GtaivAchievementsTab* achievementsTab;
+@property(strong) NSButton* netLan;
 @property(strong) NSTextField* netName;
 @property(strong) NSTextField* netHosts;
 @property(copy) NSString* folder;
@@ -528,6 +565,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                          selected:std::clamp<NSInteger>([d integerForKey:kConsoleGammaKey], 0, 2)];
   self.colourFilter = [self popup:@[ @"Game's", @"Natural (neutral)", @"Cool (less yellow)" ]
                          selected:std::clamp<NSInteger>([d integerForKey:kColourFilterKey], 0, 2)];
+  self.hdr = [self popup:@[ @"Off", @"Subtle", @"Balanced", @"Vivid" ]
+                selected:std::clamp<NSInteger>([d integerForKey:kHdrKey], 0, 3)];
+  NSTextField* hdrNote = [NSTextField
+      wrappingLabelWithString:@"Auto HDR: lights, sky and reflections lifted into an HDR display's extra "
+                      @"brightness (MacBook Pro, Pro Display XDR); shadows and middle tones stay as they are, "
+                      @"and with TAA or MetalFX the HUD too."];
+  hdrNote.textColor = NSColor.secondaryLabelColor;
+  hdrNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
   NSTextField* aaNote = [NSTextField
       wrappingLabelWithString:@"SMAA smooths edges cheaply. TAA also steadies wires, fences and leaves at little cost; "
                       @"MetalFX does it best and, below native resolution, also raises the frame rate. "
@@ -578,6 +623,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Sharpening:"], self.sharpening ],
     @[ [self label:@"Console gamma:"], self.consoleGamma ],
     @[ [self label:@"Colour:"], self.colourFilter ],
+    @[ [self label:@"HDR:"], self.hdr ],
+    @[ NSGridCell.emptyContentView, hdrNote ],
     @[ NSGridCell.emptyContentView, self.hud ],
     @[ [self label:@"Start:"], self.skipIntro ],
     @[ NSGridCell.emptyContentView, self.continueSave ],
@@ -624,7 +671,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   // Under the episodes' option, only for a game folder with an episode's
   // folder the game will not take (showFolder).
   self.episodesNote = [NSTextField wrappingLabelWithString:@""];
-  for (NSTextField* n : @[ aaNote, self.modsNote, meleeNote, self.episodesNote, rayNote ]) n.preferredMaxLayoutWidth = kNoteWidth;
+  for (NSTextField* n : @[ aaNote, hdrNote, self.modsNote, meleeNote, self.episodesNote, rayNote ]) n.preferredMaxLayoutWidth = kNoteWidth;
   for (NSTextField* n : @[ shadowNote, reflNote, rayNote, fovNote, loadNote, meleeNote, self.episodesNote ]) {
     n.textColor = NSColor.secondaryLabelColor;
     n.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
@@ -859,6 +906,8 @@ static NSString* DefaultPlayerName() {
 
 // The Network tab: the multiplayer name and the hosts to join directly.
 - (NSGridView*)networkGrid:(NSUserDefaults*)d {
+  self.netLan = [NSButton checkboxWithTitle:@"LAN multiplayer" target:nil action:nil];
+  self.netLan.state = [d boolForKey:kNetLanKey] ? NSControlStateValueOn : NSControlStateValueOff;
   self.netName = [NSTextField textFieldWithString:[d stringForKey:kNetNameKey] ?: @""];
   self.netName.placeholderString = DefaultPlayerName();
   self.netHosts = [NSTextField textFieldWithString:[d stringForKey:kNetHostsKey] ?: @""];
@@ -881,7 +930,11 @@ static NSString* DefaultPlayerName() {
   NSTextField* addresses = [NSTextField labelWithString:OwnAddresses()];
   addresses.selectable = YES;
   NSTextField* addrNote = note(@"Give the host's address to the players who join.");
+  NSTextField* lanNote = note(@"Off: the game plays as an offline PC and opens no network port. "
+                              @"Turn it on on every Mac that plays.");
   NSGridView* g = [NSGridView gridViewWithViews:@[
+    @[ NSGridCell.emptyContentView, self.netLan ],
+    @[ NSGridCell.emptyContentView, lanNote ],
     @[ [self label:@"Player name:"], self.netName ],
     @[ NSGridCell.emptyContentView, nameNote ],
     @[ [self label:@"Join host:"], self.netHosts ],
@@ -922,8 +975,9 @@ static NSString* DefaultPlayerName() {
 
 - (void)showFolder {
   self.folderField.stringValue = self.folder.length ? self.folder.stringByAbbreviatingWithTildeInPath : @"Not chosen";
-  const bool ok = HasGame(self.folder);
-  self.problem.stringValue = ok ? @"" : @"Choose the folder of your Grand Theft Auto IV (PC) install: the one with GTAIV.exe.";
+  NSString* problem = FolderProblem(GameFolder(self.folder));
+  const bool ok = problem == nil;
+  self.problem.stringValue = problem ?: @"";
   self.problem.hidden = ok;
   self.play.enabled = ok;
   NSString* note = EpisodesNote(self.folder);
@@ -956,10 +1010,12 @@ static NSString* DefaultPlayerName() {
   Store(d, kTaaSharpeningKey, @(self.sharpening.indexOfSelectedItem));
   Store(d, kConsoleGammaKey, @(self.consoleGamma.indexOfSelectedItem));
   Store(d, kColourFilterKey, @(self.colourFilter.indexOfSelectedItem));
+  Store(d, kHdrKey, @(self.hdr.indexOfSelectedItem));
   Store(d, kHudKey, @(self.hud.state == NSControlStateValueOn));
   Store(d, kSkipIntroKey, @(self.skipIntro.state == NSControlStateValueOn));
   Store(d, kContinueKey, @(self.continueSave.state == NSControlStateValueOn));
   Store(d, kModsKey, @(self.mods.state == NSControlStateValueOn));
+  Store(d, kNetLanKey, @(self.netLan.state == NSControlStateValueOn));
   for (NSArray* pair in @[ @[ self.netName, kNetNameKey ], @[ self.netHosts, kNetHostsKey ] ]) {
     NSString* v = [[pair[0] stringValue] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (v.length) [d setObject:v forKey:pair[1]];
@@ -1075,7 +1131,8 @@ static NSString* DefaultPlayerName() {
 
 // main.cpp: before anything else. Returns if there is no launcher to show
 // (not run from the app bundle, or --no-launcher); otherwise starts the
-// game in a new process image or exits.
+// game as a new instance of the app and exits, also when the launcher is
+// quit or the game could not be started (LaunchFailed).
 void RunLauncherIfWanted(int argc, char** argv) {
   for (int i = 1; i < argc; i++)
     if (!std::strcmp(argv[i], "--no-launcher")) return;
@@ -1111,10 +1168,7 @@ void RunLauncherIfWanted(int argc, char** argv) {
     }
 
     const bool option = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
-    if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) {
-      Launch(folder, d, args);
-      std::exit(1);
-    }
+    if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) LaunchFailed(Launch(folder, d, args));
 
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -1161,10 +1215,8 @@ void RunLauncherIfWanted(int argc, char** argv) {
       }
       std::exit(0);
     }
-    if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1') {
-      Launch(l.folder, d, args);
-      std::exit(1);
-    }
+    if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1')
+      LaunchFailed(Launch(l.folder, d, args));
     [l.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [l startPrewarm];
@@ -1173,11 +1225,6 @@ void RunLauncherIfWanted(int argc, char** argv) {
     StopPrewarm();  // Play or Quit: at once
     if (l.response != NSModalResponseOK) std::exit(0);
     [l.window orderOut:nil];
-    Launch(l.folder, d, args);
-    NSAlert* a = [NSAlert new];
-    a.messageText = @"The game could not be started.";
-    a.informativeText = @(std::strerror(errno));
-    [a runModal];
-    std::exit(1);
+    LaunchFailed(Launch(l.folder, d, args));
   }
 }

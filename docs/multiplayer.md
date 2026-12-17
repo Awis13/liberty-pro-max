@@ -1,17 +1,22 @@
 # Multiplayer
 
 GTA IV's own multiplayer works between Macs running Liberty Pro Max: the
-phone's **Multiplayer > Player Match > LAN**, with all of the game's modes
-(Free Mode, Deathmatch, Race, GTA Race, Cops 'n' Crooks, ...). It is the
+phone's **Multiplayer > Player Match > LAN**. Free Mode, Deathmatch and Race
+have been played with two players; the other modes (GTA Race, Cops 'n'
+Crooks, ...) have not been tested yet. It is the
 game's system link, made to work without Games for Windows - LIVE: there is
 no online matchmaking, no ranked matches and no voice chat.
 
 Every player needs Liberty Pro Max built from this version or later; the
 game folder and saves stay as they are.
 
+It is off until you turn it on: **LAN multiplayer** on the launcher's
+**Network** tab, on every Mac that plays. Without it the game answers as an
+offline PC and opens no network port of its own.
+
 ## On the same network
 
-Nothing to set up.
+Nothing else to set up.
 
 - **Host:** phone (Up) > **Multiplayer** > **Player Match** > **LAN** >
   **Create Match**, choose a mode, **Start Game**, **Yes**.

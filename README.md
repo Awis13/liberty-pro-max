@@ -45,12 +45,12 @@ For the iPad, the iPhone and the Apple TV, see [Install](#install).
 | **Frame rate** | about 125 fps indoors, 60–100 fps outdoors at 3440×1440, maximum settings, M3 Pro; no frame rate cap unless you set the launcher's frame limit (30, 60 or 120 fps) | 60 fps indoors, 45–60 outdoors at 1792×1344, iPad Air (M4) |
 | **Anti-aliasing** | TAA (default), SMAA, MetalFX temporal and SMAA + MetalFX spatial upscaling; TAA and MetalFX sharpened (AMD RCAS, off to high) | SMAA (default), TAA (sharpened as on the Mac) |
 | **Ray tracing** (experimental) | off by default; on Macs with an M3 or newer: shadows from the sun, street lamps and headlights traced by the GPU, reflections on car paint, glass and wet streets, the sun's light bounced once, fog in the low sun; about 40 fps in the city at 3440×1440 on an M3 Pro | not available |
-| **Screens** | any resolution, ultrawide included, field of view, full screen as a macOS Space with Game Mode | 1536×1152 to 2732×2048 (iPhone: half to all of its own screen), field of view |
+| **Screens** | any resolution, ultrawide included, field of view, full screen as a macOS Space with Game Mode | half to all of the device's own screen (two thirds by default), field of view |
 | **Launcher** | a window with all options before the game | a settings screen with all options and **Play** |
 | **Language** | same as the system, English, French, German, Italian, Spanish, or Russian | the same |
 | **Fixes built in** | about 100 fixes (high frame rate physics, cameras, timers, lights, mirrors, water), each a switch in the launcher | the same |
-| **Extras** | the launcher's Extras tab, off until you turn them on: the episodes (their radio songs kept to their own episode, on), turn indicators, pad icons, DualSense triggers and light bar, Spatial Audio (on), phone cheats, full damage, local achievements | the same, in the settings screen's Extras section, but Spatial Audio |
-| **Multiplayer** | the game's own LAN multiplayer, all modes, between Macs on one network or, over a VPN such as Tailscale, anywhere; the launcher's Network tab for the player name and the host to join | not tested |
+| **Extras** | the launcher's Extras tab, off until you turn them on: the episodes (their radio songs kept to their own episode, on), turn indicators, pad icons, DualSense triggers and light bar, the radio's song on screen, Spatial Audio (on), phone cheats, full damage, local achievements | the same, in the settings screen's Extras section, but Spatial Audio |
+| **Multiplayer** | the game's own LAN multiplayer, between Macs on one network or, over a VPN such as Tailscale, anywhere; tested with two players in Free Mode, Deathmatch and Race, the other modes not yet; **LAN multiplayer** on the launcher's Network tab, off until you turn it on | not tested |
 | **More options** | stun punch and executions on anyone, fast loading, continuing the last save, a mods folder, saves shared through iCloud Drive | the same |
 | **Controls** | keyboard and mouse, controllers | touch controls, controllers, keyboard |
 
@@ -65,6 +65,8 @@ iPad's touch controls are there too, but small on a phone).
   Liberty Pro Max compiles Rockstar's signed `GTAIV.exe` version 1.0.8.0.
   Check its SHA-256 against
   `3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f`.
+  The game starts only from this exact file. A Complete Edition folder has
+  a newer one and is fine: the app the Builder makes carries this file.
 
   If you own the game on Steam, you can download this version from your own
   account with [DepotDownloader](https://github.com/SteamRE/DepotDownloader)
@@ -76,7 +78,9 @@ iPad's touch controls are there too, but small on a phone).
   shasum -a 256 GTAIV-1.0.8.0/GTAIV/GTAIV.exe   # must match the SHA-256 above
   ```
 - **A Mac with Apple silicon** (M1 or newer), macOS 15 or newer, with
-  **Apple's Command Line Tools** and about 6 GB free for the build.
+  **Apple's Command Line Tools** or Xcode at version 16.3 or newer (Apple
+  clang 17), and about 6 GB free for the build. The Builder uses new enough
+  Command Line Tools even when an older Xcode is selected.
   The Mac builds every version. The [Terminal build](docs/install-mac.md#mac-from-the-terminal)
   uses Homebrew.
 - **For the iPad**, also:
@@ -91,10 +95,11 @@ iPad's touch controls are there too, but small on a phone).
   Developer Mode and connected to the Mac by cable, with about 16 GB free;
   the same Xcode and paid account; a controller or a keyboard. Which iPhones
   have the memory for the game is not known yet.
-- **For the Apple TV** (experimental): an Apple TV 4K (3rd generation,
-  A15) with tvOS 17 or newer, paired with Xcode (Window › Devices and
-  Simulators) and in Developer Mode, on Ethernet (the game's 15 GB go over
-  the network), about 16 GB free; the same paid account; a controller.
+- **For the Apple TV** (experimental): an Apple TV 4K (3rd generation
+  with A15 or 4th generation with A19) with tvOS 17 or newer, paired with
+  Xcode (Window › Devices and Simulators) and in Developer Mode, on Ethernet
+  (the game's 15 GB go over the network), about 16 GB free; the same paid
+  account; a controller.
 
 ## Install
 

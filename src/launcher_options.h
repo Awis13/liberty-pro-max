@@ -497,7 +497,9 @@ void ApplyOptions(NSUserDefaults* d) {
     setenv("RECOMP_HDR_KNEE", hdr->knee, 1);
     setenv("RECOMP_HDR_SATURATION", hdr->saturation, 1);
   } else {
-    unsetenv("RECOMP_HDR");
+    // An earlier preset's numbers go too: nothing of it is left set.
+    for (const char* name : {"RECOMP_HDR", "RECOMP_HDR_PEAK", "RECOMP_HDR_KNEE", "RECOMP_HDR_SATURATION"})
+      unsetenv(name);
   }
   if (const char* filter = ColourFilterFor([d integerForKey:kColourFilterKey]))
     setenv("GTAIV_COLOUR_FILTER", filter, 1);

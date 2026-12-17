@@ -209,6 +209,9 @@ void TestHdr() {
   [d setInteger:0 forKey:kHdrKey];
   ApplyOptions(d);
   EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  EXPECT(std::getenv("RECOMP_HDR_PEAK") == nullptr);  // the preset before Off leaves nothing
+  EXPECT(std::getenv("RECOMP_HDR_KNEE") == nullptr);
+  EXPECT(std::getenv("RECOMP_HDR_SATURATION") == nullptr);
   [d removePersistentDomainForName:@"launcher_options_test.hdr"];
 }
 

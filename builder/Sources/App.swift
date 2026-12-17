@@ -200,6 +200,9 @@ struct ContentView: View {
           Text("The finished app goes to Applications.").foregroundStyle(.secondary)
         }
         Spacer()
+        if let folder = engine.existingRadioMod {
+          Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        }
         Button("Build Liberty Pro Max") { engine.build() }
           .keyboardShortcut(.defaultAction)
           .controlSize(.large)

@@ -49,8 +49,9 @@ for details.
 
 To change the playlist, close the game and move the existing
 `Radio Restoration` folder out of Mods before building again. The launcher's
-**Open Mods Folder** button opens its location. Set up the radio before
-running `install-ios.sh` to copy it to another Apple device.
+**Open Mods Folder** button opens its location; when a build stops on the
+folder, **Show in Finder** beside the Builder's message reveals it. Set up
+the radio before running `install-ios.sh` to copy it to another Apple device.
 
 Tomasak, ICan'tReadYourMind and the Radio Restoration contributors made
 the radio mod. [Original project and credits](https://downgraders.rockstarvision.com/)

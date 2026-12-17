@@ -51,6 +51,16 @@ struct RadioRequest: Sendable {
   let options: RadioOptions
 }
 
+/// A Radio Restoration folder is already in Mods. The first line is the
+/// message; the folder's path follows it in the details.
+struct ExistingRadioMod: LocalizedError {
+  let folder: URL
+
+  var errorDescription: String? {
+    "Move the existing Radio Restoration folder out of Mods before building.\n" + folder.path
+  }
+}
+
 struct PreparedRadio: Sendable {
   private static let name = "Radio Restoration"
   private let work: URL
@@ -71,7 +81,7 @@ struct PreparedRadio: Sendable {
     let fm = FileManager.default
     let destination = mods.appendingPathComponent(name, isDirectory: true)
     guard !fm.fileExists(atPath: destination.path) else {
-      throw Failure("Move the existing Radio Restoration folder out of Mods before building.")
+      throw ExistingRadioMod(folder: destination)
     }
     try fm.createDirectory(at: mods, withIntermediateDirectories: true)
     let work = mods.appendingPathComponent(".radio-" + UUID().uuidString, isDirectory: true)

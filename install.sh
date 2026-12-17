@@ -24,7 +24,7 @@ cd "$here"
 [ "$(uname -s)" = Darwin ] || die "Liberty Pro Max builds on macOS."
 [ "$(uname -m)" = arm64 ] || die "Liberty Pro Max needs a Mac with Apple silicon."
 major=$(sw_vers -productVersion | cut -d. -f1)
-[ "$major" -ge 14 ] || die "macOS 14 or newer is needed."
+[ "$major" -ge 15 ] || die "macOS 15 or newer is needed."
 
 [ -f tools/local.env ] && . tools/local.env
 if [ $# -ge 1 ]; then GTAIV_GAME_DIR=$(cd "$1" && pwd); fi

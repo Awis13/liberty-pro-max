@@ -11,7 +11,8 @@ Run `builder/check_builder.sh` on macOS with Apple's Command Line Tools
 to check Complete Edition detection, rejection of malformed executables,
 that a Complete Edition app carries the build's executable and the game
 folder's is left unchanged,
-the radio preset mappings and build readiness with radio disabled.
+the radio preset mappings, build readiness with radio disabled and the
+choice of developer tools.
 The checks use test data in place of game files and radio archives.
 
 ### Complete Edition with the Builder
@@ -95,7 +96,8 @@ minutes on an M-series Mac. Run it again after `git pull` to update.
 
 ### Offline builds and optional FusionFix data
 
-With Apple’s Command Line Tools installed and the Builder app and game files
+With Apple’s Command Line Tools 16.3 or newer installed, or Xcode 16.3 or
+newer selected as the developer tools, and the Builder app and game files
 already on disk, the Builder can build and install the Mac game offline.
 Complete Edition also needs a local Patch 8 installer. Radio Restoration
 and FusionFix are optional local inputs.

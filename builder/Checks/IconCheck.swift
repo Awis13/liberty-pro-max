@@ -1,4 +1,5 @@
 // Compare the Swift app icon with tools/make_ios_icon.py --mac on the same game files.
+// With no arguments: damaged texture dictionaries are refused with an error, never a trap.
 
 import CoreGraphics
 import Foundation
@@ -9,6 +10,11 @@ struct IconCheck {
   @MainActor
   static func main() async throws {
     let args = CommandLine.arguments
+    if args.count == 1 {
+      try checkDamaged()
+      print("PASS: damaged texture dictionaries end in an error, not a crash")
+      return
+    }
     guard args.count == 3 || args.count == 4 else {
       throw Failure("Pass the game folder, the Python reference folder (out/icons), and optionally where to keep the Swift output.")
     }
@@ -51,6 +57,79 @@ struct IconCheck {
     print("AppIcon.icns: \(try Data(contentsOf: icns).count) bytes")
     guard failures.isEmpty else { throw Failure(failures.joined(separator: "; ")) }
     print("PASS: the Swift icon matches tools/make_ios_icon.py --mac")
+  }
+
+  /// A .wtd with the given system part and one 4x4 DXT1 block of pixels: the RSC5 header,
+  /// two bytes of zlib header, then raw deflate.
+  static func wtd(system: [UInt8]) throws -> Data {
+    precondition(system.count == 256)
+    var file: [UInt8] = [0x52, 0x53, 0x43, 0x05, 8, 0, 0, 0, 0x01, 0, 0, 0, 0x78, 0xDA]  // 256-byte system part
+    let pixels = [UInt8](repeating: 0, count: 8)
+    file += [UInt8](try (Data(system + pixels) as NSData).compressed(using: .zlib) as Data)
+    return Data(file)
+  }
+
+  /// A system part whose texture array, texture and name are where `layout` puts them.
+  static func system(_ layout: (inout [UInt8]) -> Void) -> [UInt8] {
+    var b = [UInt8](repeating: 0, count: 256)
+    layout(&b)
+    return b
+  }
+
+  static func put32(_ b: inout [UInt8], _ o: Int, _ v: UInt32) {
+    for k in 0..<4 { b[o + k] = UInt8(v >> (8 * k) & 0xFF) }
+  }
+
+  static func put16(_ b: inout [UInt8], _ o: Int, _ v: UInt16) {
+    b[o] = UInt8(v & 0xFF)
+    b[o + 1] = UInt8(v >> 8)
+  }
+
+  static func checkDamaged() throws {
+    let fm = FileManager.default
+    let work = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: work, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: work) }
+
+    // One texture: the array at 0x40, the texture at 0x60, its name at 0xC0.
+    let good: (inout [UInt8]) -> Void = { b in
+      put32(&b, 0x18, 0x5000_0040)
+      put16(&b, 0x1C, 1)
+      put32(&b, 0x40, 0x5000_0060)
+      put32(&b, 0x60 + 0x14, 0x5000_00C0)
+      for (i, ch) in "gta.dds".utf8.enumerated() { b[0xC0 + i] = ch }
+      for (i, ch) in "DXT1".utf8.enumerated() { b[0x60 + 0x20 + i] = ch }
+      put16(&b, 0x60 + 0x1C, 4)
+      put16(&b, 0x60 + 0x1E, 4)
+      put32(&b, 0x60 + 0x48, 0x6000_0000)
+    }
+    // The undamaged file reads, so each case below fails for its own damage.
+    let goodURL = work.appendingPathComponent("good.wtd")
+    try wtd(system: system(good)).write(to: goodURL)
+    let read = try AppIcon.texture(named: "gta.dds", in: goodURL)
+    guard read.width == 4, read.height == 4 else { throw Failure("The undamaged test file did not read.") }
+
+    let cases: [(String, Data)] = [
+      ("a file shorter than its header", Data([0x52, 0x53, 0x43, 0x05, 8, 0, 0, 0, 1, 0, 0, 0, 0x78])),
+      ("the texture array past the end", try wtd(system: system { b in good(&b); put32(&b, 0x18, 0x5000_0FF0) })),
+      ("more textures than the part holds", try wtd(system: system { b in good(&b); put16(&b, 0x1C, 0xFFFF); put32(&b, 0x18, 0x5000_00F8) })),
+      ("the texture past the end", try wtd(system: system { b in good(&b); put32(&b, 0x40, 0x5000_00F0) })),
+      ("the name past the end", try wtd(system: system { b in good(&b); put32(&b, 0x60 + 0x14, 0x5000_1000) })),
+      ("the format past the end", try wtd(system: system { b in
+        good(&b); put32(&b, 0x40, 0x5000_00E0); put32(&b, 0xE0 + 0x14, 0x5000_00C0) })),
+      ("a texture too large to be real", try wtd(system: system { b in good(&b); put16(&b, 0x60 + 0x1C, 0xFFFF) })),
+      ("pixels past the end of the file", try wtd(system: system { b in good(&b); put32(&b, 0x60 + 0x48, 0x6000_0100) })),
+    ]
+    for (what, data) in cases {
+      let url = work.appendingPathComponent("loadingscreens.wtd")
+      try data.write(to: url)
+      do {
+        _ = try AppIcon.texture(named: "gta.dds", in: url)
+      } catch {
+        continue
+      }
+      throw Failure("The Builder read \(what) without an error.")
+    }
   }
 
   struct Pixels {

@@ -22,9 +22,11 @@ case "${1:-}" in
     compile_check GameInputCheck
     compile_check RadioRestorationCheck
     compile_check ToolsAdviceCheck
+    compile_check IconCheck
     "$checks/GameInputCheck"
     "$checks/RadioRestorationCheck"
     "$checks/ToolsAdviceCheck"
+    "$checks/IconCheck"
     ;;
   game)
     shift

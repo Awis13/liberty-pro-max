@@ -38,9 +38,12 @@ enum AppIcon {
   /// The texture `name` of a .wtd (RSC5 type 8), decoded to RGBA (DXT1, DXT3 or DXT5).
   static func texture(named name: String, in wtd: URL) throws -> Raster {
     let raw = [UInt8](try Data(contentsOf: wtd))
-    guard raw.count > 12, raw[0..<4] == [0x52, 0x53, 0x43, 0x05] else {
+    guard raw.count > 14, raw[0..<4] == [0x52, 0x53, 0x43, 0x05] else {
       throw Failure("\(wtd.lastPathComponent) is not a GTA IV texture dictionary.")
     }
+    // Every offset below comes from the file: a damaged or modded one must
+    // end in a thrown error (the default icon), not a trap.
+    let damaged = Failure("\(wtd.lastPathComponent) is damaged.")
     let flags = Int(u32(raw, 8))
     let systemSize = (flags & 0x7FF) << (((flags >> 11) & 0xF) + 8)
     // The stream has a 2-byte zlib header; Apple's .zlib decompressor wants raw deflate.
@@ -49,20 +52,23 @@ enum AppIcon {
     let system = Array(data[..<systemSize])
     let graphics = Array(data[systemSize...])
 
-    guard let array = pointer(u32(system, 0x18)) else {
+    guard let array = pointer(try read32(system, 0x18, or: damaged)) else {
       throw Failure("\(wtd.lastPathComponent) has no textures.")
     }
-    for i in 0..<Int(u16(system, 0x1C)) {
-      guard let t = pointer(u32(system, array.offset + 4 * i))?.offset,
-            let namePointer = pointer(u32(system, t + 0x14)) else { continue }
-      let texName = cString(system, at: namePointer.offset)
+    for i in 0..<Int(try read16(system, 0x1C, or: damaged)) {
+      guard let t = pointer(try read32(system, array.offset + 4 * i, or: damaged))?.offset,
+            let namePointer = pointer(try read32(system, t + 0x14, or: damaged)) else { continue }
+      let texName = try cString(system, at: namePointer.offset, or: damaged)
       guard texName.split(separator: "/").last.map(String.init) == name else { continue }
+      guard t + 0x24 <= system.count else { throw damaged }
       let format = String(decoding: system[(t + 0x20)..<(t + 0x24)], as: UTF8.self)
       guard ["DXT1", "DXT3", "DXT5"].contains(format),
-            let body = pointer(u32(system, t + 0x48)), body.graphics else {
+            let body = pointer(try read32(system, t + 0x48, or: damaged)), body.graphics else {
         throw Failure("\(name) is not a DXT texture.")
       }
-      let width = Int(u16(system, t + 0x1C)), height = Int(u16(system, t + 0x1E))
+      let width = Int(try read16(system, t + 0x1C, or: damaged))
+      let height = Int(try read16(system, t + 0x1E, or: damaged))
+      guard width > 0, height > 0, width <= 4096, height <= 4096 else { throw damaged }
       let size = max(1, (width + 3) / 4) * max(1, (height + 3) / 4) * (format == "DXT1" ? 8 : 16)
       guard body.offset + size <= graphics.count else { throw Failure("\(name) is damaged.") }
       return decodeDXT(graphics, start: body.offset, width: width, height: height, format: format)
@@ -335,7 +341,19 @@ enum AppIcon {
     }
   }
 
-  private static func cString(_ b: [UInt8], at o: Int) -> String {
+  /// Reads at an offset taken from the file: `failure` when it is outside `b`.
+  private static func read16(_ b: [UInt8], _ o: Int, or failure: Failure) throws -> UInt16 {
+    guard o >= 0, o + 2 <= b.count else { throw failure }
+    return u16(b, o)
+  }
+
+  private static func read32(_ b: [UInt8], _ o: Int, or failure: Failure) throws -> UInt32 {
+    guard o >= 0, o + 4 <= b.count else { throw failure }
+    return u32(b, o)
+  }
+
+  private static func cString(_ b: [UInt8], at o: Int, or failure: Failure) throws -> String {
+    guard o >= 0, o < b.count else { throw failure }
     let end = b[o...].firstIndex(of: 0) ?? b.count
     return String(decoding: b[o..<end], as: UTF8.self)
   }

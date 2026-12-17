@@ -7,9 +7,11 @@
 
 #include "save_file.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -419,6 +421,384 @@ void TestDecide() {
   EXPECT(is(Decide(true, Kind::kSealed, false, kCrc, kCrc), kCrc, Line::kNone));
 }
 
+// ---- a Complete Edition save in this game's layout ----------------------------
+
+// A save's data with blocks of these bodies, its sum right, the header's
+// size the data's (File makes it the file's).
+std::vector<uint8_t> DataOf(const std::vector<std::vector<uint8_t>>& bodies) {
+  std::vector<uint8_t> d(0x110, 0);
+  d[0] = 0x39;
+  d[8] = 0x77;  // the count of the scripts' globals: any
+  std::memcpy(&d[0xC], "SAVE", 4);
+  for (size_t i = 0; i < 0x100; i += 2) d[0x10 + i] = uint8_t('a' + i / 2 % 26);
+  for (const std::vector<uint8_t>& body : bodies) {
+    const size_t at = d.size();
+    d.resize(at + 9);
+    std::memcpy(&d[at], "BLOCK", 5);
+    Put32(d, at + 5, uint32_t(9 + body.size()));
+    d.insert(d.end(), body.begin(), body.end());
+  }
+  const size_t at = d.size();
+  d.resize(at + 8, 0);
+  std::memcpy(&d[at + 4], "END", 4);
+  Put32(d, 4, uint32_t(d.size()));
+  uint32_t sum = 0;
+  for (size_t i = 0; i < at; i++) sum += d[i];
+  Put32(d, at, sum);
+  return d;
+}
+
+// The three blocks as the two games write them (save_file.h).
+constexpr uint32_t kRadarNarrow = 9 + 16 + 150 * (31 + 30 + 39);  // 15025
+constexpr uint32_t kRadarWide = 9 + 16 + 150 * (31 + 60 + 39);    // 19525
+constexpr uint32_t kStatsRestSize = 5840;
+constexpr uint32_t kStats = 9 + 20 * 4 + kStatsRestSize;                // 5929
+constexpr uint32_t kStatsMarked = 9 + 12 + 23 * 4 + kStatsRestSize;    // 5953
+constexpr uint32_t kRadio = 9 + 3 + 20 * 144 + 3 * 41 + 256;           // 3271
+constexpr uint32_t kRadioOther = 9 + 3 + 23 * 144 + 3 * 41 + 256;      // 3703
+constexpr uint8_t kMarkers[12] = {0x23, 0x0A, 0x28, 0x02, 0xA7, 0xFB, 0x35, 0x02, 0x59, 0x29, 0x2C, 0x02};
+
+// This made-up game's 32 blocks: the three at their sizes, the scripts
+// 200 bytes, the rest small.
+std::vector<uint32_t> ConvGameBlocks(uint32_t radar = kRadarNarrow) {
+  std::vector<uint32_t> b = GameBlocks();
+  b[3] = 200;
+  b[9] = radar;
+  b[13] = kStats;
+  b[16] = kRadio;
+  return b;
+}
+
+// The blips: 140 saved, the last 10 missing (index -1). Their names in
+// UTF-16 (the Complete Edition's), and what is in each wide name's slot
+// after its terminator.
+constexpr uint32_t kSavedBlips = 140;
+const std::u16string kThirty = u"ABCDEFGHIJKLMNOPQRSTUVWXYZabcd";  // no room for a terminator
+const std::u16string kTwentyNine = u"ABCDEFGHIJKLMNOPQRSTUVWXYZabc";
+std::u16string BlipName(uint32_t r) {
+  switch (r) {
+    case 1: return kThirty;
+    case 2: return kTwentyNine;
+    case 3: return u"Pay 'n' Spray";
+    case 4: return u"Łódź";  // characters above FFh: their low bytes
+    default: return r % 5 == 0 ? u"" : u"Blip " + std::u16string(1, char16_t(u'A' + r % 26));
+  }
+}
+constexpr char16_t kJunk = 0x4A4A;  // 'J' 'J' after the terminator of every third name
+
+std::vector<uint8_t> RadarBody(bool wide) {
+  std::vector<uint8_t> b;
+  for (uint32_t i = 0; i < 12; i++) b.push_back(uint8_t(0x70 + i));  // 3 words
+  b.push_back(uint8_t(kSavedBlips)), b.push_back(0), b.push_back(0), b.push_back(0);
+  for (uint32_t r = 0; r < 150; r++) {
+    const uint32_t index = r < kSavedBlips ? r * 3 : 0xFFFFFFFFu;
+    for (int i = 0; i < 4; i++) b.push_back(uint8_t(index >> (8 * i)));
+    for (uint32_t k = 4; k < 31; k++) b.push_back(uint8_t(0xC0 + (r * 31 + k) % 50));
+    const std::u16string name = BlipName(r);
+    if (wide) {
+      for (uint32_t c = 0; c < 30; c++) {
+        const char16_t ch = c < name.size() ? name[c] : c > name.size() && r % 3 == 0 ? kJunk : 0;
+        b.push_back(uint8_t(ch)), b.push_back(uint8_t(ch >> 8));
+      }
+    } else {
+      // The game's narrow name: low bytes, at most 29 of them, then zeros.
+      for (uint32_t c = 0; c < 30; c++) b.push_back(c < 29 && c < name.size() ? uint8_t(name[c]) : 0);
+    }
+    for (uint32_t k = 0; k < 39; k++) b.push_back(uint8_t(0x60 + (r + k) % 32));
+  }
+  return b;
+}
+
+// Stats: the markers or none, the values, one per station, each 4 bytes
+// found nowhere else in the save, then the rest.
+uint32_t StationValue(uint32_t k) { return 0x3F5A00E1u | k << 8; }
+std::vector<uint8_t> StatsBody(bool markers, uint32_t values) {
+  std::vector<uint8_t> b;
+  if (markers) b.insert(b.end(), kMarkers, kMarkers + 12);
+  for (uint32_t k = 0; k < values; k++)
+    for (int i = 0; i < 4; i++) b.push_back(uint8_t(StationValue(k) >> (8 * i)));
+  for (uint32_t k = 0; k < kStatsRestSize; k++) b.push_back(uint8_t(k % 199));
+  return b;
+}
+
+// Radio: 3 bytes, a slot per station each starting with D0h + its number,
+// the rest.
+std::vector<uint8_t> StationSlot(uint32_t s) {
+  std::vector<uint8_t> b = {uint8_t(0xD0 + s), 0x5C};
+  for (uint32_t k = 2; k < 144; k++) b.push_back(uint8_t(k + s));
+  return b;
+}
+std::vector<uint8_t> RadioBody(uint32_t stations) {
+  std::vector<uint8_t> b = {0x31, 0x32, 0x33};
+  for (uint32_t s = 0; s < stations; s++) {
+    const std::vector<uint8_t> slot = StationSlot(s);
+    b.insert(b.end(), slot.begin(), slot.end());
+  }
+  for (uint32_t k = 0; k < 3 * 41 + 256; k++) b.push_back(uint8_t(0x90 + k % 7));
+  return b;
+}
+
+// The bodies of a save with these three blocks; every other block the
+// made-up game's size, its bytes its number's. scripts_more: bytes more in
+// block 3.
+std::vector<std::vector<uint8_t>> Bodies(bool wide, bool markers, uint32_t values, uint32_t stations,
+                                         uint32_t scripts_more = 0) {
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  std::vector<std::vector<uint8_t>> bodies;
+  for (uint32_t i = 0; i < 32; i++) {
+    if (i == 9) bodies.push_back(RadarBody(wide));
+    else if (i == 13) bodies.push_back(StatsBody(markers, values));
+    else if (i == 16) bodies.push_back(RadioBody(stations));
+    else bodies.emplace_back(game[i] - 9 + (i == 3 ? scripts_more : 0), uint8_t(i * 5 + 1));
+  }
+  return bodies;
+}
+std::vector<uint8_t> SaveData(bool wide, bool markers, uint32_t values, uint32_t stations, uint32_t scripts_more = 0) {
+  return DataOf(Bodies(wide, markers, values, stations, scripts_more));
+}
+// As the Complete Edition writes it with the markers, without them, and as
+// this game writes it.
+std::vector<uint8_t> Complete() { return SaveData(true, true, 23, 23); }
+std::vector<uint8_t> CompleteFirst() { return SaveData(true, false, 20, 20); }
+std::vector<uint8_t> ThisGame(bool wide = false) { return SaveData(wide, false, 20, 20); }
+
+struct Conversion {
+  bool ok;
+  std::vector<uint8_t> out;
+  save_file::Converted what;
+};
+Conversion Convert(const std::vector<uint8_t>& file, const std::vector<uint32_t>& game) {
+  Conversion c;
+  c.ok = save_file::ConvertOtherVersion(Exact(file.data(), file.size()).get(), uint32_t(file.size()), game.data(),
+                                        c.out, c.what);
+  return c;
+}
+bool Contains(const std::vector<uint8_t>& d, const uint8_t* p, size_t n) {
+  return std::search(d.begin(), d.end(), p, p + n) != d.end();
+}
+bool Contains(const std::vector<uint8_t>& d, const std::vector<uint8_t>& p) { return Contains(d, p.data(), p.size()); }
+std::vector<uint8_t> Word(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}; }
+// Where block i starts in a save with these block sizes.
+size_t BlockAt(const std::vector<uint32_t>& sizes, uint32_t i) {
+  size_t at = 0x110;
+  for (uint32_t k = 0; k < i; k++) at += sizes[k];
+  return at;
+}
+
+// A Complete Edition save with the markers: all three blocks converted,
+// and the result is byte for byte the save this game writes, with the
+// trailer it had.
+void TestConvertComplete() {
+  using save_file::Kind;
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  const std::vector<uint8_t> ce = Complete();
+  save_file::Blocks blocks;
+  EXPECT(save_file::Walk(ce.data(), uint32_t(ce.size()), blocks));
+  EXPECT(blocks.size[9] == kRadarWide && blocks.size[13] == kStatsMarked && blocks.size[16] == kRadioOther);
+  for (const std::vector<uint8_t>& trailer : {PlainTrailer(), SealedTrailer()}) {
+    const std::vector<uint8_t> file = File(ce, trailer);
+    // The case is reached: the game would refuse this save, at the Radar.
+    const save_file::Save before = ClassifyFile(file, game);
+    EXPECT(before.kind == Kind::kOtherVersion && before.block == 9);
+    const Conversion c = Convert(file, game);
+    EXPECT(c.ok && c.what.radar && c.what.stats && c.what.radio);
+    EXPECT(c.out == File(ThisGame(), trailer));
+    // What the load checks: this game's blocks, the header's size the
+    // file's, the sum the data's, the trailer's bytes the same.
+    const uint32_t end = save_file::DataEnd(c.out.data(), uint32_t(c.out.size()));
+    EXPECT(end == ThisGame().size());
+    EXPECT(save_file::Le32(c.out.data() + 4) == c.out.size());
+    EXPECT(save_file::BodySumMatches(c.out.data(), end));
+    EXPECT(std::equal(c.out.begin() + end, c.out.end(), trailer.begin(), trailer.end()));
+    const save_file::Save after = ClassifyFile(c.out, game);
+    EXPECT(after.kind == (trailer.size() == 12 ? Kind::kPlain : Kind::kSealed));
+    if (trailer.size() != 12) EXPECT(after.sum_ok);
+  }
+  // What was dropped is gone, not only what was kept there: the markers,
+  // the values and the slots of stations 20 to 22. Each is in the input.
+  const Conversion c = Convert(File(ce, PlainTrailer()), game);
+  EXPECT(Contains(ce, kMarkers, 12) && !Contains(c.out, kMarkers, 12));
+  for (uint32_t k = 0; k < 23; k++) {
+    EXPECT(Contains(ce, Word(StationValue(k))));
+    EXPECT(Contains(c.out, Word(StationValue(k))) == (k < 20));
+    EXPECT(Contains(ce, StationSlot(k)));
+    EXPECT(Contains(c.out, StationSlot(k)) == (k < 20));
+  }
+  // The wide names' junk is in the input and not in the result.
+  const uint8_t junk[2] = {0x4A, 0x4A};
+  EXPECT(Contains(ce, junk, 2) && !Contains(c.out, junk, 2));
+}
+
+// The narrow names, record by record: the low byte of each character to
+// the terminator, at most 29, then zeros; missing blips converted alike.
+void TestConvertBlipNames() {
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  const std::vector<uint8_t> ce = Complete();
+  const Conversion c = Convert(File(ce, PlainTrailer()), game);
+  EXPECT(c.ok);
+  if (!c.ok) return;
+  const size_t radar = BlockAt(game, 9);
+  EXPECT(save_file::Le32(c.out.data() + radar + 5) == kRadarNarrow);
+  const auto record = [&](uint32_t r) { return c.out.data() + radar + 9 + 16 + r * 100; };
+  const auto name = [&](uint32_t r) { return std::string(reinterpret_cast<const char*>(record(r) + 31), 30); };
+  // 30 characters and no terminator: the first 29 and a zero.
+  EXPECT(name(1) == std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZabc") + std::string(1, '\0'));
+  // 29: all of them.
+  EXPECT(name(2) == std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZabc") + std::string(1, '\0'));
+  // Junk after the terminator in the input (record 3), none in the name.
+  const size_t ce_radar = BlockAt(ConvGameBlocks(kRadarWide), 9);
+  const uint8_t* ce_name3 = ce.data() + ce_radar + 9 + 16 + 3 * 130 + 31;
+  EXPECT(ce_name3[2 * 14] == 0x4A && ce_name3[2 * 14 + 1] == 0x4A);
+  EXPECT(name(3) == std::string("Pay 'n' Spray") + std::string(30 - 13, '\0'));
+  // Characters above FFh: their low bytes.
+  EXPECT(name(4) == std::string("\x41\xF3\x64\x7A") + std::string(26, '\0'));
+  // An empty name: zeros.
+  EXPECT(name(10) == std::string(30, '\0'));
+  // Missing blips: 10 in the input, still index -1, their records whole.
+  uint32_t missing = 0;
+  for (uint32_t r = 0; r < 150; r++)
+    if (save_file::Le32(ce.data() + ce_radar + 9 + 16 + r * 130) == 0xFFFFFFFFu) missing++;
+  EXPECT(missing == 150 - kSavedBlips && missing > 0);
+  for (uint32_t r = kSavedBlips; r < 150; r++) {
+    EXPECT(save_file::Le32(record(r)) == 0xFFFFFFFFu);
+    EXPECT(name(r) == (r % 5 == 0 ? std::string(30, '\0') : std::string("Blip ") + char('A' + r % 26) + std::string(24, '\0')));
+  }
+  // The bytes around each name are the record's own: its head and tail.
+  const std::vector<uint8_t> want = ThisGame();
+  EXPECT(std::equal(want.begin() + radar, want.begin() + radar + kRadarNarrow, c.out.begin() + radar));
+}
+
+// A Complete Edition save without the markers: the Stats block is this
+// game's, as is the Radio block with 20 stations; only the Radar.
+void TestConvertCompleteFirst() {
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  const std::vector<uint8_t> ce = CompleteFirst();
+  save_file::Blocks blocks;
+  EXPECT(save_file::Walk(ce.data(), uint32_t(ce.size()), blocks));
+  EXPECT(blocks.size[9] == kRadarWide && blocks.size[13] == kStats && blocks.size[16] == kRadio);
+  EXPECT(ClassifyFile(File(ce, PlainTrailer()), game).kind == save_file::Kind::kOtherVersion);
+  const Conversion c = Convert(File(ce, PlainTrailer()), game);
+  EXPECT(c.ok && c.what.radar && !c.what.stats && !c.what.radio);
+  EXPECT(c.out == File(ThisGame(), PlainTrailer()));
+}
+
+// The Japanese game writes the wide names itself: the Radar block is left
+// as it is, junk and all; the other two are converted.
+void TestConvertJapanese() {
+  const std::vector<uint32_t> game = ConvGameBlocks(kRadarWide);
+  const std::vector<uint8_t> ce = Complete();
+  const save_file::Save before = ClassifyFile(File(ce, PlainTrailer()), game);
+  EXPECT(before.kind == save_file::Kind::kOtherVersion && before.block == 13);
+  const Conversion c = Convert(File(ce, PlainTrailer()), game);
+  EXPECT(c.ok && !c.what.radar && c.what.stats && c.what.radio);
+  EXPECT(c.out == File(ThisGame(true), PlainTrailer()));
+  const size_t radar = BlockAt(game, 9);
+  EXPECT(std::equal(ce.begin() + radar, ce.begin() + radar + kRadarWide, c.out.begin() + radar));
+  EXPECT(ClassifyFile(c.out, game).kind == save_file::Kind::kPlain);
+}
+
+// Not converted, the caller keeps saying another version: a block other
+// than the three of another size, one of the three of a size neither
+// game's, Stats without its markers at the marked size, this game's Stats
+// too small to hold the values, this game's own save.
+void TestConvertRefused() {
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  const auto refused = [&](const std::vector<uint8_t>& data, const std::vector<uint32_t>& g) {
+    const Conversion c = Convert(File(data, PlainTrailer()), g);
+    return !c.ok && c.out.empty() && !c.what.radar && !c.what.stats && !c.what.radio;
+  };
+  const auto block_size = [](const std::vector<uint8_t>& data, uint32_t i) {
+    save_file::Blocks blocks;
+    return save_file::Walk(data.data(), uint32_t(data.size()), blocks) ? blocks.size[i] : 0;
+  };
+  // An episode's save, or a script's stack below zero: block 3 larger,
+  // the three blocks the Complete Edition's.
+  const std::vector<uint8_t> episode = SaveData(true, true, 23, 23, 16);
+  EXPECT(ClassifyFile(File(episode, PlainTrailer()), game).block == 3);
+  EXPECT(refused(episode, game));
+  // Block 0 and block 31 of another size.
+  for (uint32_t i : {0u, 31u}) {
+    std::vector<uint32_t> g = game;
+    g[i] += 4;
+    EXPECT(refused(Complete(), g));
+  }
+  // Radar: the file's wide, and this game's neither narrow nor wide; the
+  // file's neither, and this game's narrow; the file's narrow, and this
+  // game's wide.
+  EXPECT(refused(Complete(), ConvGameBlocks(kRadarNarrow + 100)));
+  std::vector<std::vector<uint8_t>> bodies = Bodies(true, true, 23, 23);
+  bodies[9].resize(bodies[9].size() + 4, 0x4A);
+  const std::vector<uint8_t> radar_other = DataOf(bodies);
+  EXPECT(block_size(radar_other, 9) == kRadarWide + 4);
+  EXPECT(refused(radar_other, game));
+  EXPECT(refused(SaveData(false, true, 23, 23), ConvGameBlocks(kRadarWide)));
+  EXPECT(Convert(File(SaveData(false, true, 23, 23), PlainTrailer()), game).ok);  // the Radar refused it
+  // Stats: the markers' size with a marker byte other, each one; 24 values.
+  for (size_t i = 0; i < 12; i++) {
+    std::vector<uint8_t> bad = Complete();
+    bad[BlockAt(ConvGameBlocks(kRadarWide), 13) + 9 + i] ^= 0x10;
+    // (the sum is not looked at here)
+    EXPECT(refused(bad, game));
+  }
+  EXPECT(refused(SaveData(true, true, 24, 23), game));
+  // Stats without the markers: 23 values, and 26, which is the marked
+  // size, the first 12 bytes values and not the markers.
+  EXPECT(refused(SaveData(false, false, 23, 20), game));
+  const std::vector<uint8_t> unmarked = SaveData(true, false, 26, 23);
+  EXPECT(block_size(unmarked, 13) == kStatsMarked);
+  EXPECT(refused(unmarked, game));
+  // This game's Stats smaller than its 20 values (9 + 80 bytes), the
+  // file's the markers and 3 values more: nothing is read past the
+  // block. At 9 + 80 it is converted, the values all there is.
+  for (uint32_t stats : {9u, 9u + 79u, 9u + 80u}) {
+    std::vector<uint32_t> g = ConvGameBlocks(kRadarWide);
+    g[13] = stats;
+    bodies = Bodies(true, true, 23, 20);
+    bodies[13].resize(stats - 9 + 12 + 12);
+    const std::vector<uint8_t> small = DataOf(bodies);
+    EXPECT(block_size(small, 13) == stats + 24);
+    if (stats < 9 + 80) {
+      EXPECT(refused(small, g));
+    } else {
+      const Conversion c = Convert(File(small, PlainTrailer()), g);
+      EXPECT(c.ok && !c.what.radar && c.what.stats && !c.what.radio);
+    }
+  }
+  // Radio: 22 and 24 stations.
+  EXPECT(refused(SaveData(true, true, 23, 22), game));
+  EXPECT(refused(SaveData(true, true, 23, 24), game));
+  // This game's own save: nothing to change.
+  EXPECT(refused(ThisGame(), game));
+}
+
+// Cut short, in memory of just that size, or garbled: not converted, and
+// nothing read past the end. Cut in the trailer: the data is whole and is
+// converted, the trailer carried over as short as it is.
+void TestConvertCut() {
+  const std::vector<uint32_t> game = ConvGameBlocks();
+  const std::vector<uint32_t> ce_sizes = ConvGameBlocks(kRadarWide);
+  const std::vector<uint8_t> data = Complete();
+  const std::vector<uint8_t> file = File(data, PlainTrailer());
+  const size_t radar = BlockAt(ce_sizes, 9), stats = radar + kRadarWide, radio = BlockAt(ce_sizes, 16);
+  std::vector<size_t> cuts = {0, 4, 0xF, 0x10F, 0x110, 0x115, radar + 8, radar + 9 + 15, radar + 9 + 16 + 75 * 130 + 40,
+                              stats - 1, stats + 9 + 5, radio + 9 + 3 + 21 * 144, data.size() - 9};
+  for (size_t back = 1; back <= 8; back++) cuts.push_back(data.size() - back);
+  for (size_t n = 0; n < data.size(); n += 997) cuts.push_back(n);
+  for (size_t n : cuts) {
+    const Conversion c = Convert(std::vector<uint8_t>(file.begin(), file.begin() + n), game);
+    EXPECT(!c.ok && c.out.empty());
+  }
+  const Conversion c = Convert(std::vector<uint8_t>(file.begin(), file.begin() + data.size() + 5), game);
+  EXPECT(c.ok && c.out.size() == ThisGame().size() + 5);
+  EXPECT(std::equal(c.out.end() - 5, c.out.end(), PlainTrailer().begin()));
+  // Garbled: a block's size past the end, a BLOCK, END.
+  for (size_t at : {radar + 5, radar + 8, radar, data.size() - 3}) {
+    std::vector<uint8_t> bad = file;
+    bad[at] ^= 0x40;
+    EXPECT(!Convert(bad, game).ok);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -430,6 +810,12 @@ int main() {
   TestSealedTrailer();
   TestClassify();
   TestDecide();
+  TestConvertComplete();
+  TestConvertBlipNames();
+  TestConvertCompleteFirst();
+  TestConvertJapanese();
+  TestConvertRefused();
+  TestConvertCut();
   if (g_failures) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

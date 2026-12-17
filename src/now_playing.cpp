@@ -26,6 +26,7 @@
 #include <string>
 
 #include "hook_util.h"
+#include "now_playing_title.h"
 #include "option.h"
 #include "runtime/lifted.h"
 #include "runtime/log.h"
@@ -151,17 +152,6 @@ void PutString(uint32_t at, const std::string& s, uint32_t max) {
   Wr8(at + n, 0);
 }
 
-// "ZiT! Spotted THE WHO: The Seeker" (or a translation's "ZiT! Localizou
-// ...") -> "THE WHO: The Seeker": ZiT's two first words left out. Empty
-// for a text that is not ZiT's (a key the language does not have).
-std::string Title(const std::string& zit) {
-  if (zit.rfind("ZiT", 0) != 0) return {};
-  size_t at = zit.find(' ');
-  if (at != std::string::npos) at = zit.find(' ', at + 1);
-  if (at == std::string::npos || at + 1 >= zit.size()) return {};
-  return zit.substr(at + 1);
-}
-
 struct Shown {
   std::string text;
   Clock::time_point since{};
@@ -172,7 +162,9 @@ bool g_listening = false;  // read from the main loop
 
 // What is read a few times a second.
 struct Read {
-  bool listening = false;  // playing, in a vehicle, nothing over the game
+  bool in_vehicle = false;  // playing, in a vehicle
+  bool listening = false;   // and nothing over the game: no pause menu,
+                            // faded screen or cutscene
   bool retuning = false;
   uint32_t track = 0;
 };
@@ -181,9 +173,9 @@ Read ReadGame(Ctx& c, uint32_t base) {
   Read r;
   const uint32_t player = Native(c, base, CONVERT_INT_TO_PLAYERINDEX, {Native(c, base, GET_PLAYER_ID, {})});
   const uint32_t ped = Out(c, base, GET_PLAYER_CHAR, player);
-  r.listening = ped && Flag(c, base, IS_PLAYER_PLAYING, {player}) && !Flag(c, base, IS_PAUSE_MENU_ACTIVE, {}) &&
-                !Flag(c, base, IS_SCREEN_FADED_OUT, {}) && !uint8_t(CallGuest(c, natives::kCutsceneRunning, {})) &&
-                Flag(c, base, IS_CHAR_IN_ANY_CAR, {ped});
+  r.in_vehicle = ped && Flag(c, base, IS_PLAYER_PLAYING, {player}) && Flag(c, base, IS_CHAR_IN_ANY_CAR, {ped});
+  r.listening = r.in_vehicle && !Flag(c, base, IS_PAUSE_MENU_ACTIVE, {}) && !Flag(c, base, IS_SCREEN_FADED_OUT, {}) &&
+                !uint8_t(CallGuest(c, natives::kCutsceneRunning, {}));
   if (r.listening) {
     r.retuning = Flag(c, base, IS_RADIO_RETUNING, {});
     r.track = Native(c, base, GET_AUDIBLE_MUSIC_TRACK_TEXT_ID, {});
@@ -234,16 +226,19 @@ void GtaivNowPlayingFrame(Ctx& c) {
     next_read = now + kReadEvery;
     const Read r = ReadGame(c, base);
     listening = r.listening;
-    if (!r.listening) {
+    if (!r.in_vehicle) {
       last_track = 0;  // getting in again shows the song again
       shown.text.clear();
+    } else if (!r.listening) {
+      // Paused, faded or a cutscene: not drawn, and the same song is not
+      // shown again when the game comes back.
     } else if (!r.retuning && r.track != last_track) {
       last_track = r.track;
       if (r.track > 1) {
         const uint32_t key = LabelKey("TM_82_" + std::to_string(r.track));
         const uint32_t at = Native(c, base, GET_STRING_FROM_HASH_KEY, {key});
         const std::string zit = GuestString(at, 0x200);
-        const std::string title = Title(zit);
+        const std::string title = now_playing::Title(zit);
         if (LogOn()) WarnF("gtaiv: now playing: track %08X \"%s\"\n", r.track, zit.c_str());
         if (!title.empty()) shown = {title, now};
       }

@@ -75,6 +75,32 @@ bool Down(uint32_t io) { return uint8_t(Rd8(io + 6) ^ Rd8(io + 4)) > 0x7F; }
 
 }  // namespace
 
+// GTAIV_TLAD_BIKE_CAMERA (off): a higher bike camera in The Lost and
+// Damned. The game picks camera preset 7 for a bike only in that episode
+// (cmp [episode], 1 just before this line, and the same test in 00A79AC0);
+// IV and TBoGT bikes use preset 1. The three pitch values written
+// here, one per camera distance, are preset 7's and are read nowhere else
+// (00A79C24, 00A79C42, 00A79C60 index the tables by preset). Restore the
+// stock values with the option off, including when the player's EXE has
+// our earlier 0.28 data patch. Leave unfamiliar values alone to avoid
+// overriding other camera modifications.
+void hook_00A79B88(Ctx& c) {
+  static const bool on = OptionOn("GTAIV_TLAD_BIKE_CAMERA", false);
+  static const bool configured = [] {
+    constexpr uint32_t addresses[] = {0xDB4508, 0xDB452C, 0xDB4550};
+    constexpr float stock[] = {-0.05f, -0.06f, -0.0475f};
+    constexpr float higher[] = {0.115f, 0.11f, 0.11625f};
+    for (unsigned i = 0; i < 3; ++i) {
+      const uint32_t value = Rd32(addresses[i]);
+      if (value != Bits(stock[i]) && value != Bits(0.28f) && value != Bits(higher[i])) return false;
+    }
+    for (unsigned i = 0; i < 3; ++i) WrF32(addresses[i], on ? higher[i] : stock[i]);
+    return true;
+  }();
+  (void)configured;
+  Wr32(c.eax, 7);
+}
+
 // CCamFollowPed: how strongly the camera swings back behind the player
 // this frame, (target - current heading) / time (divss xmm0, xmm1; stored
 // next by the mouse delay's hook). With a gamepad held at 0 for 2 s after

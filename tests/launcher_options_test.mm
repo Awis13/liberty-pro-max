@@ -43,6 +43,9 @@ void TestExtras() {
   const Fix* trainer = Find(@"Trainer");
   EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
   EXPECT(trainer && !IpadExtraShown(*trainer) && !IpadFixShown(*trainer));
+  // The higher TLAD bike camera changes the stock camera: off.
+  const Fix* bike = Find(@"TladBikeCamera");
+  EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
   EXPECT(ExtraCount() == NSInteger(want.count));
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);

@@ -1,5 +1,5 @@
 // The trainer: an on-screen menu, run once a frame from inside the game's
-// scripts (see WaitNative at the end).
+// scripts (see the WAIT handler at the end).
 //
 //   F4         open / close the menu
 //   Up / Down  move (held: repeats)
@@ -11,8 +11,13 @@
 // wanted star, F7 wanted cleared, F8 the next car of a short list,
 // F9 healed and car fixed.
 //
+// Off unless GTAIV_TRAINER is on (the launcher's Extras); Mac only: iPad,
+// iPhone and Apple TV have no F keys, and there it is never on. While it is
+// on, local achievements are not recorded (achievements.cpp).
+//
 // Natives are called the way bench.cpp calls them (script_natives.h).
-// Hashes are the 1.0.8.0 ones (gtac_sco natives32.h).
+// Hashes are the 1.0.8.0 ones (gtac_sco natives32.h). The handlers below are
+// the manifest's (replace lines), each calling the lifted original first.
 
 #include <algorithm>
 #include <atomic>
@@ -27,33 +32,42 @@
 #include <unordered_map>
 #include <vector>
 
-#include <sys/mman.h>
-#include <unistd.h>
+#include <TargetConditionals.h>
 
 #include "runtime/hle/input_state.h"
 #include "runtime/lifted.h"
 #include "runtime/log.h"
+#include "option.h"
 #include "runtime/runtime.h"
 #include "script_natives.h"
 
 namespace recomp::gen {
 
-void f_00625750(Ctx& c);  // WAIT's handler (lifted)
+void f_00625750_lifted(Ctx& c);  // WAIT's handler
 // The handlers of the natives scripts read buttons and keys with (lifted).
-void f_00B4D910(Ctx& c);  // IS_BUTTON_PRESSED
-void f_00B4DC60(Ctx& c);  // IS_BUTTON_JUST_PRESSED
-void f_00B4DA90(Ctx& c);  // IS_CONTROL_PRESSED
-void f_00B4DC90(Ctx& c);  // IS_CONTROL_JUST_PRESSED
-void f_00B4DB50(Ctx& c);  // IS_GAME_KEYBOARD_KEY_PRESSED
-void f_00B4DC20(Ctx& c);  // IS_GAME_KEYBOARD_KEY_JUST_PRESSED
-void f_00B4DAE0(Ctx& c);  // IS_GAME_KEYBOARD_NAV_UP_PRESSED
-void f_00B4DBD0(Ctx& c);  // IS_GAME_KEYBOARD_NAV_DOWN_PRESSED
-void f_00B4D980(Ctx& c);  // IS_GAME_KEYBOARD_NAV_LEFT_PRESSED
-void f_00B4DAB0(Ctx& c);  // IS_GAME_KEYBOARD_NAV_RIGHT_PRESSED
-void f_00B4D930(Ctx& c);  // IS_KEYBOARD_KEY_PRESSED
-void f_00B4D9F0(Ctx& c);  // IS_KEYBOARD_KEY_JUST_PRESSED
+void f_00B4D910_lifted(Ctx& c);  // IS_BUTTON_PRESSED
+void f_00B4DC60_lifted(Ctx& c);  // IS_BUTTON_JUST_PRESSED
+void f_00B4DA90_lifted(Ctx& c);  // IS_CONTROL_PRESSED
+void f_00B4DC90_lifted(Ctx& c);  // IS_CONTROL_JUST_PRESSED
+void f_00B4DB50_lifted(Ctx& c);  // IS_GAME_KEYBOARD_KEY_PRESSED
+void f_00B4DC20_lifted(Ctx& c);  // IS_GAME_KEYBOARD_KEY_JUST_PRESSED
+void f_00B4DAE0_lifted(Ctx& c);  // IS_GAME_KEYBOARD_NAV_UP_PRESSED
+void f_00B4DBD0_lifted(Ctx& c);  // IS_GAME_KEYBOARD_NAV_DOWN_PRESSED
+void f_00B4D980_lifted(Ctx& c);  // IS_GAME_KEYBOARD_NAV_LEFT_PRESSED
+void f_00B4DAB0_lifted(Ctx& c);  // IS_GAME_KEYBOARD_NAV_RIGHT_PRESSED
+void f_00B4D930_lifted(Ctx& c);  // IS_KEYBOARD_KEY_PRESSED
+void f_00B4D9F0_lifted(Ctx& c);  // IS_KEYBOARD_KEY_JUST_PRESSED
 
 namespace {
+
+bool On() {
+#if TARGET_OS_IPHONE
+  return false;
+#else
+  static const bool on = OptionOn("GTAIV_TRAINER", false);
+  return on;
+#endif
+}
 
 using natives::kFindPlayerPed;
 using natives::kOut;
@@ -795,24 +809,6 @@ void RunTrainer(Ctx& c) {
   c.esp = esp;
 }
 
-// WAIT (native 0x266716AC, handler 00625750): every script calls it once a
-// frame. The trainer runs right after the first WAIT of each frame, inside
-// a real script thread. That is where the game's own scripts draw (the
-// menu's DRAW_RECT / DISPLAY_TEXT only show when called from there) and
-// create cars (CREATE_CAR checks the spot against the current viewport,
-// which is only set while scripts run: outside, it crashed).
-void WaitNative(Ctx& c) {
-  f_00625750(c);
-  if (g_ran_frame == g_main_frame || !Rd32(kCurrentThread)) return;
-  g_ran_frame = g_main_frame;
-  static bool said = false;
-  if (!said) {
-    said = true;
-    WarnF("trainer: running from WAIT (thread %08X)", Rd32(kCurrentThread));
-  }
-  RunTrainer(c);
-}
-
 // While the menu is open, the natives scripts read buttons and keys with
 // say nothing is pressed, so its arrows, Enter and Backspace do not also
 // work the game's scripts (the up arrow brought the phone up). The
@@ -822,59 +818,47 @@ template <void (*Original)(Ctx&)>
 void NoInputWhileMenu(Ctx& c) {
   const uint32_t ctx = Rd32(c.esp + 4);
   Original(c);
-  if (g.menu) Wr32(Rd32(ctx), 0);
+  if (On() && g.menu) Wr32(Rd32(ctx), 0);
 }
-
-// The VM calls a native's handler through Dispatch, which looks the
-// address up in the table of lifted functions (kLiftedFunctions) that the
-// runtime indexes when the game starts, after every static initializer.
-// The entries of the handlers above are changed in place. (Handing the
-// runtime a copy does not work: lifted_table.cpp's initializer runs after
-// this one and hands it the original.)
-struct Patch {
-  uint32_t va;
-  GuestFn fn;
-};
-
-int PatchHandlers(std::initializer_list<Patch> patches) {
-  const long page = sysconf(_SC_PAGESIZE);
-  int done = 0;
-  for (uint32_t i = 0; i < kLiftedFunctionCount; i++)
-    for (const Patch& p : patches) {
-      if (kLiftedFunctions[i].va != p.va) continue;
-      auto* entry = const_cast<LiftedFn*>(&kLiftedFunctions[i]);
-      const uintptr_t lo = uintptr_t(entry) & ~uintptr_t(page - 1);
-      const size_t len = (uintptr_t(entry + 1) - lo + size_t(page) - 1) & ~size_t(page - 1);
-      if (mprotect(reinterpret_cast<void*>(lo), len, PROT_READ | PROT_WRITE) != 0) continue;
-      entry->fn = p.fn;
-      mprotect(reinterpret_cast<void*>(lo), len, PROT_READ);
-      done++;
-    }
-  return done;
-}
-
-const int kPatched = PatchHandlers({
-    {0x00625750u, &WaitNative},  // WAIT
-    {0x00B4D910u, &NoInputWhileMenu<f_00B4D910>},  // IS_BUTTON_PRESSED
-    {0x00B4DC60u, &NoInputWhileMenu<f_00B4DC60>},  // IS_BUTTON_JUST_PRESSED
-    {0x00B4DA90u, &NoInputWhileMenu<f_00B4DA90>},  // IS_CONTROL_PRESSED
-    {0x00B4DC90u, &NoInputWhileMenu<f_00B4DC90>},  // IS_CONTROL_JUST_PRESSED
-    {0x00B4DB50u, &NoInputWhileMenu<f_00B4DB50>},  // IS_GAME_KEYBOARD_KEY_PRESSED
-    {0x00B4DC20u, &NoInputWhileMenu<f_00B4DC20>},  // IS_GAME_KEYBOARD_KEY_JUST_PRESSED
-    {0x00B4DAE0u, &NoInputWhileMenu<f_00B4DAE0>},  // IS_GAME_KEYBOARD_NAV_UP_PRESSED
-    {0x00B4DBD0u, &NoInputWhileMenu<f_00B4DBD0>},  // IS_GAME_KEYBOARD_NAV_DOWN_PRESSED
-    {0x00B4D980u, &NoInputWhileMenu<f_00B4D980>},  // IS_GAME_KEYBOARD_NAV_LEFT_PRESSED
-    {0x00B4DAB0u, &NoInputWhileMenu<f_00B4DAB0>},  // IS_GAME_KEYBOARD_NAV_RIGHT_PRESSED
-    {0x00B4D930u, &NoInputWhileMenu<f_00B4D930>},  // IS_KEYBOARD_KEY_PRESSED
-    {0x00B4D9F0u, &NoInputWhileMenu<f_00B4D9F0>},  // IS_KEYBOARD_KEY_JUST_PRESSED
-});
 
 }  // namespace
+
+// WAIT (native 0x266716AC, handler 00625750): every script calls it once a
+// frame. The trainer runs right after the first WAIT of each frame, inside
+// a real script thread. That is where the game's own scripts draw (the
+// menu's DRAW_RECT / DISPLAY_TEXT only show when called from there) and
+// create cars (CREATE_CAR checks the spot against the current viewport,
+// which is only set while scripts run: outside, it crashed).
+void f_00625750(Ctx& c) {
+  f_00625750_lifted(c);
+  if (!On() || g_ran_frame == g_main_frame || !Rd32(kCurrentThread)) return;
+  g_ran_frame = g_main_frame;
+  static bool said = false;
+  if (!said) {
+    said = true;
+    WarnF("gtaiv: trainer: running from WAIT (thread %08X)\n", Rd32(kCurrentThread));
+  }
+  RunTrainer(c);
+}
+
+void f_00B4D910(Ctx& c) { NoInputWhileMenu<f_00B4D910_lifted>(c); }  // IS_BUTTON_PRESSED
+void f_00B4DC60(Ctx& c) { NoInputWhileMenu<f_00B4DC60_lifted>(c); }  // IS_BUTTON_JUST_PRESSED
+void f_00B4DA90(Ctx& c) { NoInputWhileMenu<f_00B4DA90_lifted>(c); }  // IS_CONTROL_PRESSED
+void f_00B4DC90(Ctx& c) { NoInputWhileMenu<f_00B4DC90_lifted>(c); }  // IS_CONTROL_JUST_PRESSED
+void f_00B4DB50(Ctx& c) { NoInputWhileMenu<f_00B4DB50_lifted>(c); }  // IS_GAME_KEYBOARD_KEY_PRESSED
+void f_00B4DC20(Ctx& c) { NoInputWhileMenu<f_00B4DC20_lifted>(c); }  // IS_GAME_KEYBOARD_KEY_JUST_PRESSED
+void f_00B4DAE0(Ctx& c) { NoInputWhileMenu<f_00B4DAE0_lifted>(c); }  // IS_GAME_KEYBOARD_NAV_UP_PRESSED
+void f_00B4DBD0(Ctx& c) { NoInputWhileMenu<f_00B4DBD0_lifted>(c); }  // IS_GAME_KEYBOARD_NAV_DOWN_PRESSED
+void f_00B4D980(Ctx& c) { NoInputWhileMenu<f_00B4D980_lifted>(c); }  // IS_GAME_KEYBOARD_NAV_LEFT_PRESSED
+void f_00B4DAB0(Ctx& c) { NoInputWhileMenu<f_00B4DAB0_lifted>(c); }  // IS_GAME_KEYBOARD_NAV_RIGHT_PRESSED
+void f_00B4D930(Ctx& c) { NoInputWhileMenu<f_00B4D930_lifted>(c); }  // IS_KEYBOARD_KEY_PRESSED
+void f_00B4D9F0(Ctx& c) { NoInputWhileMenu<f_00B4D9F0_lifted>(c); }  // IS_KEYBOARD_KEY_JUST_PRESSED
 
 // Called once a frame from the main loop (bench.cpp): only counts frames,
 // so the trainer runs once a frame from WAIT.
 void GtaivTrainerFrame(Ctx&) {
-  if (++g_main_frame == 1) WarnF("trainer: %d of 13 native hooks installed", kPatched);
+  if (!On()) return;
+  if (++g_main_frame == 1) WarnF("gtaiv: trainer: on (F4 for the menu)\n");
 }
 
 }  // namespace recomp::gen

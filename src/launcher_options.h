@@ -295,6 +295,7 @@ const Fix kFixes[] = {
     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
     {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
+    {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
 };
 
 // The options that need the extended shaders (Fix::hidden): not shown, as
@@ -312,7 +313,7 @@ inline bool AdvancedFixShown(const Fix& f) {
 // that is not in front).
 inline bool IpadFixShown(const Fix& f) {
   return AdvancedFixShown(f) && ![f.key isEqualToString:@"RunInBackground"] &&
-         ![f.key isEqualToString:@"BundledFusionFix"];
+         ![f.key isEqualToString:@"BundledFusionFix"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ShownFixCount() {
   NSInteger n = 0;
@@ -329,7 +330,7 @@ inline const Fix& ShownFix(NSInteger row) {
 // and iPhone the system spatialises the game's stereo itself; main.cpp
 // keeps it off there whatever is stored).
 inline bool IpadExtraShown(const Fix& f) {
-  return f.extra && ![f.key isEqualToString:@"SpatialAudio"];
+  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ExtraCount() {
   NSInteger n = 0;

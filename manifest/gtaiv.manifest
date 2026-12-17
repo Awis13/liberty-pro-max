@@ -871,6 +871,20 @@ hook 0088798D 0088798E   # the game's button textures loaded (push ebp): the oth
 replace 00887E80 MenuManager_ReleaseButtonTextures   # the other pad sets released, the game's own given back
 hook 007BC38E 007BC393   # the speaker setting the game mixes by: a surround placement for headphones or stereo while its output is 5.1 (GTAIV_SPATIAL_AUDIO)
 replace 008B07C0 ScriptTexts_NewFrame   # the scripts' texts emptied for the frame; then the radio's song (GTAIV_NOW_PLAYING, now_playing.cpp)
+# The trainer (src/trainer.cpp, GTAIV_TRAINER, off by default).
+replace 00625750 Native_Wait   # WAIT: the trainer runs after the first of each frame, inside a script thread
+replace 00B4D910 Native_IsButtonPressed   # IS_BUTTON_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DC60 Native_IsButtonJustPressed   # IS_BUTTON_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DA90 Native_IsControlPressed   # IS_CONTROL_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DC90 Native_IsControlJustPressed   # IS_CONTROL_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DB50 Native_IsGameKeyboardKeyPressed   # IS_GAME_KEYBOARD_KEY_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DC20 Native_IsGameKeyboardKeyJustPressed   # IS_GAME_KEYBOARD_KEY_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DAE0 Native_IsGameKeyboardNavUpPressed   # IS_GAME_KEYBOARD_NAV_UP_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DBD0 Native_IsGameKeyboardNavDownPressed   # IS_GAME_KEYBOARD_NAV_DOWN_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4D980 Native_IsGameKeyboardNavLeftPressed   # IS_GAME_KEYBOARD_NAV_LEFT_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DAB0 Native_IsGameKeyboardNavRightPressed   # IS_GAME_KEYBOARD_NAV_RIGHT_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4D930 Native_IsKeyboardKeyPressed   # IS_KEYBOARD_KEY_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4D9F0 Native_IsKeyboardKeyJustPressed   # IS_KEYBOARD_KEY_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
 
 # The optional Bloom preference (src/bloom_menu.cpp). Custom values live
 # outside the game's stock preference and scaler arrays.

@@ -39,6 +39,10 @@ void TestExtras() {
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
   EXPECT(spatial && !IpadExtraShown(*spatial));
+  // The trainer patches the game's code at run time: the Mac's only, off.
+  const Fix* trainer = Find(@"Trainer");
+  EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
+  EXPECT(trainer && !IpadExtraShown(*trainer) && !IpadFixShown(*trainer));
   EXPECT(ExtraCount() == NSInteger(want.count));
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);

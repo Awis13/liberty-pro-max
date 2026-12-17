@@ -17,11 +17,14 @@
 
 #import <AppKit/AppKit.h>
 
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,15 +33,38 @@
 #include <utility>
 #include <vector>
 
+#include "achievement_overlay.h"
+#include "achievements.h"
+#include "game_exe.h"
+#include "launch_failure.h"
 #include "launcher_options.h"
 #include "save_paths.h"
 #include "runtime/gfx/prewarm.h"
+#include "runtime/gfx/rt_denoise.h"
+#include "runtime/gfx/rt_support.h"
 
 namespace {
 
-bool HasGame(NSString* dir) {
-  return dir.length &&
-         [NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:@"GTAIV.exe"]];
+// A folder the game can start from (game_exe.h): the game's, and with the
+// executable the game's code is from, the folder's or the app's own copy.
+game_exe::Folder GameFolder(NSString* dir) {
+  return game_exe::Check(game_exe::Resources(), dir.length ? dir.fileSystemRepresentation : "");
+}
+
+bool HasGame(NSString* dir) { return GameFolder(dir) == game_exe::Folder::kReady; }
+
+// What to tell the player of a folder the game cannot start from; nil for
+// one it can. Each sentence must fit one line of the window: its label
+// does not wrap.
+NSString* FolderProblem(game_exe::Folder folder) {
+  switch (folder) {
+    case game_exe::Folder::kReady: return nil;
+    case game_exe::Folder::kNoGame:
+      return @"Choose the folder of your Grand Theft Auto IV (PC) install: the one with GTAIV.exe.";
+    case game_exe::Folder::kUnsupported:
+      return @"This is not Rockstar's GTAIV.exe 1.0.8.0. For the Complete Edition, build the app with the Builder and Patch 8.";
+  }
+  return nil;
 }
 
 // The arguments this process was given: a game folder to start with and
@@ -77,9 +103,12 @@ NSString* const kChangesOnlyKey = @"StoredChangesOnly";
 extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 
 // Runs the game: this executable again, with the options in its
-// environment. Returns only if that failed.
-void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
+// environment. Exits once macOS has started it; returns only if it did
+// not, with the error from Launch Services (LaunchFailed shows it).
+NSError* Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
   ApplyOptions(d);
+  ApplyLauncherLanguage(d);
+  ApplyBloomOwner(d);
   // The newest saves from the player's iPad and Apple TV first.
   GtaivSyncSaves("before the game");
 
@@ -128,9 +157,25 @@ void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
                                     dispatch_semaphore_signal(done);
                                   }];
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", failed.localizedDescription.UTF8String);
+  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", launch_failure::Reason(failed).UTF8String);
   std::fflush(nullptr);
-  std::exit(failed ? 1 : 0);
+  if (!failed) std::exit(0);
+  return failed;
+}
+
+// The game was not started (Launch): says why and exits. The launcher's
+// stderr is seen only from a terminal, so the reason goes in an alert. It
+// needs the application, which Launch is also called without (with "Skip
+// this window" set).
+[[noreturn]] void LaunchFailed(NSError* error) {
+  [NSApplication sharedApplication];
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  [NSApp activateIgnoringOtherApps:YES];
+  NSAlert* a = [NSAlert new];
+  a.messageText = @"The game could not be started.";
+  a.informativeText = launch_failure::Reason(error);
+  [a runModal];
+  std::exit(1);
 }
 
 // The shaders prepared while the launcher is open (PrewarmCaches): its
@@ -148,7 +193,260 @@ void StopPrewarm() {
 
 }  // namespace
 
-@interface GtaivLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate>
+// The Achievements tab: all 65, grouped by game, plus the toast style.
+// The on/off switch stays on Extras.
+@interface GtaivAchievementsTab : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property(strong) NSView* view;
+@property(strong) NSPopUpButton* style;
+@property(strong) NSPopUpButton* place;
+@property(strong) NSImageView* preview;
+@property(strong) NSSegmentedControl* filter;
+@property(strong) NSTextField* summary;
+@property(strong) NSTableView* table;
+@property(strong) NSMutableArray<NSDictionary<NSString*, NSString*>*>* rows;
+@property int64_t seenMs;
+@end
+
+static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
+  switch (game) {
+    case gtaiv::achievements::Game::iv: return @"GTA IV";
+    case gtaiv::achievements::Game::tlad: return @"The Lost and Damned";
+    case gtaiv::achievements::Game::tbogt: return @"The Ballad of Gay Tony";
+    case gtaiv::achievements::Game::unknown: return @"Other";
+  }
+  return @"Other";
+}
+
+@implementation GtaivAchievementsTab
+
+- (void)buildWithDefaults:(NSUserDefaults*)d {
+  self.rows = [NSMutableArray new];
+  NSTextField* styleLabel = [NSTextField labelWithString:@"Achievement style:"];
+  self.style = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+  [self.style addItemsWithTitles:AchievementStyleTitles()];
+  [self.style selectItemAtIndex:AchievementStyleIndex([d stringForKey:kAchievementStyleKey])];
+  self.style.target = self;
+  self.style.action = @selector(styleChanged:);
+  NSStackView* styleRow = [NSStackView stackViewWithViews:@[ styleLabel, self.style ]];
+  NSTextField* placeLabel = [NSTextField labelWithString:@"Achievement position:"];
+  self.place = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+  [self.place addItemsWithTitles:AchievementPositionTitles()];
+  [self.place selectItemAtIndex:AchievementPositionIndex([d stringForKey:kAchievementPositionKey])];
+  self.place.target = self;
+  self.place.action = @selector(placeChanged:);
+  NSStackView* placeRow = [NSStackView stackViewWithViews:@[ placeLabel, self.place ]];
+  self.preview = [NSImageView new];
+  self.preview.imageScaling = NSImageScaleProportionallyUpOrDown;
+  self.preview.imageAlignment = NSImageAlignCenter;
+  [self.preview setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+  [self.preview.heightAnchor constraintEqualToConstant:82].active = YES;
+  [self.preview.widthAnchor constraintEqualToConstant:432].active = YES;
+  self.filter = [NSSegmentedControl segmentedControlWithLabels:@[ @"All", @"Unlocked", @"Locked" ]
+                                                  trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                        target:self
+                                                        action:@selector(reload)];
+  self.filter.selectedSegment = 0;
+  self.summary = [NSTextField wrappingLabelWithString:@""];
+  self.summary.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+  self.table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+  self.table.usesAlternatingRowBackgroundColors = YES;
+  self.table.rowHeight = 36;
+  self.table.dataSource = self;
+  self.table.delegate = self;
+  NSTextFieldCell* wrapping = [NSTextFieldCell new];
+  wrapping.wraps = YES;
+  wrapping.scrollable = NO;
+  wrapping.lineBreakMode = NSLineBreakByWordWrapping;
+  wrapping.truncatesLastVisibleLine = YES;
+  for (NSArray* col in @[
+         @[ @"state", @"", @78 ],
+         @[ @"points", @"G", @36 ],
+         @[ @"name", @"Achievement", @170 ],
+         @[ @"detail", @"How", @250 ],
+         @[ @"when", @"Unlocked", @130 ],
+       ]) {
+    NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:col[0]];
+    column.title = col[1];
+    column.width = [col[2] doubleValue];
+    column.dataCell = [wrapping copy];
+    [self.table addTableColumn:column];
+  }
+  NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+  scroll.hasVerticalScroller = YES;
+  scroll.documentView = self.table;
+  scroll.translatesAutoresizingMaskIntoConstraints = NO;
+  [scroll setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+  [scroll.heightAnchor constraintGreaterThanOrEqualToConstant:220].active = YES;
+  NSButton* reset = [NSButton buttonWithTitle:@"Reset…" target:self action:@selector(reset:)];
+  NSMutableArray<NSView*>* parts = [NSMutableArray arrayWithObjects:styleRow, placeRow, self.preview, nil];
+  [parts addObjectsFromArray:@[ self.filter, self.summary, scroll, reset ]];
+  NSStackView* all = [NSStackView stackViewWithViews:parts];
+  all.orientation = NSUserInterfaceLayoutOrientationVertical;
+  all.alignment = NSLayoutAttributeLeading;
+  all.spacing = 8;
+  all.edgeInsets = NSEdgeInsetsMake(4, 4, 4, 4);
+  all.translatesAutoresizingMaskIntoConstraints = NO;
+  [all setCustomSpacing:4 afterView:self.summary];
+  NSView* page = [NSView new];
+  [page addSubview:all];
+  [NSLayoutConstraint activateConstraints:@[
+    [all.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+    [all.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
+    [all.topAnchor constraintEqualToAnchor:page.topAnchor],
+    [all.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
+    [self.summary.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-16],
+    [scroll.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-16],
+  ]];
+  self.view = page;
+  [self showPreview];
+  [self reload];
+}
+
+- (int64_t)fileMs {
+  NSString* path = @(gtaiv::achievements::DefaultPath().c_str());
+  NSDate* modified = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate];
+  return modified ? int64_t(modified.timeIntervalSince1970 * 1000.0) : 0;
+}
+
+- (void)showPreview {
+  GtaivToastBitmap bitmap{};
+  NSString* key = AchievementStyleKeys()[self.style.indexOfSelectedItem];
+  if (!gtaiv_achievement_preview(key.UTF8String, &bitmap) || !bitmap.rgba || bitmap.width < 1 || bitmap.height < 1) {
+    self.preview.image = nil;
+    return;
+  }
+  const int w = bitmap.width, h = bitmap.height;
+  std::vector<uint8_t> raw(size_t(w * h * 4));
+  const size_t stride = size_t(w) * 4;
+  // Same order as the in-game texture: the first row is the top.
+  gtaiv::achievements::CopyToastRows(bitmap.rgba, raw.data(), w, h);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(raw.data(), size_t(w), size_t(h), 8, stride, space,
+                                           kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(space);
+  if (!ctx) return;
+  CGImageRef image = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  if (!image) return;
+  self.preview.image = [[NSImage alloc] initWithCGImage:image size:NSMakeSize(w, h)];
+  CGImageRelease(image);
+}
+
+- (void)styleChanged:(id)sender {
+  NSString* key = AchievementStyleKeys()[self.style.indexOfSelectedItem];
+  [NSUserDefaults.standardUserDefaults setObject:key forKey:kAchievementStyleKey];
+  [self showPreview];
+}
+
+- (void)placeChanged:(id)sender {
+  NSString* key = AchievementPositionKeys()[self.place.indexOfSelectedItem];
+  [NSUserDefaults.standardUserDefaults setObject:key forKey:kAchievementPositionKey];
+}
+
+- (void)reload {
+  const auto store = gtaiv::achievements::Store::Load(gtaiv::achievements::DefaultPath());
+  const auto all = gtaiv::achievements::Rows(store);
+  const NSInteger filter = self.filter.selectedSegment;
+  NSMutableString* summary = [NSMutableString string];
+  [self.rows removeAllObjects];
+  const gtaiv::achievements::Game order[] = {gtaiv::achievements::Game::iv, gtaiv::achievements::Game::tlad,
+                                             gtaiv::achievements::Game::tbogt, gtaiv::achievements::Game::unknown};
+  for (auto game : order) {
+    int total = 0, open = 0, points = 0, earned = 0;
+    NSMutableArray<NSDictionary<NSString*, NSString*>*>* items = [NSMutableArray new];
+    for (const auto& row : all) {
+      if (row.game != game) continue;
+      total++;
+      if (row.points > 0) points += row.points;
+      if (row.unlocked) {
+        open++;
+        if (row.points > 0) earned += row.points;
+      }
+      if (filter == 1 && !row.unlocked) continue;
+      if (filter == 2 && row.unlocked) continue;
+      NSString* when = @"—";
+      if (row.unlocked && row.unlocked_at > 0)
+        when = [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:row.unlocked_at]
+                                               dateStyle:NSDateFormatterMediumStyle
+                                               timeStyle:NSDateFormatterShortStyle];
+      [items addObject:@{
+        @"kind" : @"item",
+        @"state" : row.unlocked ? @"Unlocked" : @"Locked",
+        @"points" : row.points < 0 ? @"—" : [NSString stringWithFormat:@"%d", row.points],
+        @"name" : @(row.name.c_str()),
+        @"detail" : @(row.description.c_str()),
+        @"when" : when,
+      }];
+    }
+    if (total == 0) continue;
+    [summary appendFormat:@"%@: %d/%d unlocked, %d/%d G\n", AchievementGameTitle(game), open, total, earned, points];
+    if (items.count == 0) continue;
+    [self.rows addObject:@{
+      @"kind" : @"header",
+      @"state" : @"",
+      @"points" : @"",
+      @"name" : [NSString stringWithFormat:@"%@    %d/%d unlocked, %d/%d G", AchievementGameTitle(game), open, total,
+                                          earned, points],
+      @"detail" : @"",
+      @"when" : @"",
+    }];
+    [self.rows addObjectsFromArray:items];
+  }
+  self.summary.stringValue = summary.length ? summary : @"No achievements in the table.";
+  self.seenMs = [self fileMs];
+  [self.table reloadData];
+}
+
+- (void)refreshIfChanged {
+  const int64_t now = [self fileMs];
+  if (now != self.seenMs) [self reload];
+}
+
+- (void)reset:(id)sender {
+  NSAlert* alert = [NSAlert new];
+  alert.messageText = @"Reset local achievements?";
+  alert.informativeText = @"This clears the list stored on this Mac. Save files are not changed. "
+                          @"Achievements already earned in a save are not added back here until the game awards them again.";
+  [alert addButtonWithTitle:@"Reset"];
+  [alert addButtonWithTitle:@"Cancel"];
+  alert.alertStyle = NSAlertStyleWarning;
+  NSWindow* window = self.view.window;
+  void (^apply)(NSModalResponse) = ^(NSModalResponse response) {
+    if (response != NSAlertFirstButtonReturn) return;
+    auto store = gtaiv::achievements::Store::Load(gtaiv::achievements::DefaultPath());
+    store.Clear();
+    if (!store.Save()) {
+      std::fprintf(stderr, "achievement: could not reset %s\n", store.path.c_str());
+      return;
+    }
+    [self reload];
+  };
+  if (window)
+    [alert beginSheetModalForWindow:window completionHandler:apply];
+  else
+    apply([alert runModal]);
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)table {
+  return NSInteger(self.rows.count);
+}
+
+- (id)tableView:(NSTableView*)table objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
+  return self.rows[NSUInteger(row)][column.identifier];
+}
+
+- (BOOL)tableView:(NSTableView*)table shouldSelectRow:(NSInteger)row {
+  return ![self.rows[NSUInteger(row)][@"kind"] isEqualToString:@"header"];
+}
+
+- (void)tableView:(NSTableView*)table willDisplayCell:(id)cell forTableColumn:(NSTableColumn*)column row:(NSInteger)row {
+  const BOOL header = [self.rows[NSUInteger(row)][@"kind"] isEqualToString:@"header"];
+  [cell setFont:header ? [NSFont boldSystemFontOfSize:NSFont.systemFontSize] : [NSFont systemFontOfSize:NSFont.smallSystemFontSize]];
+}
+
+@end
+
+@interface GtaivLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTabViewDelegate>
 @property(strong) NSWindow* window;
 @property(strong) NSTextField* folderField;
 @property(strong) NSTextField* problem;
@@ -160,6 +458,8 @@ void StopPrewarm() {
 @property(strong) NSPopUpButton* metalfxScale;
 @property(strong) NSPopUpButton* sharpening;
 @property(strong) NSPopUpButton* consoleGamma;
+@property(strong) NSPopUpButton* colourFilter;
+@property(strong) NSPopUpButton* hdr;
 @property(strong) NSButton* hud;
 @property(strong) NSButton* skipIntro;
 @property(strong) NSButton* continueSave;
@@ -171,7 +471,14 @@ void StopPrewarm() {
 @property(strong) NSTabView* tabs;
 @property(strong) NSPopUpButton* shadows;
 @property(strong) NSPopUpButton* reflections;
+@property(strong) NSPopUpButton* rayTracing;
+// The anti-aliasing row's note while ray tracing on a GPU with MetalFX's
+// denoiser: the denoiser replaces it (rayTracingChanged:).
+@property(strong) NSTextField* denoiseNote;
+@property(strong) NSGridView* generalGrid;
+@property BOOL denoiser;
 @property(strong) NSPopUpButton* fov;
+@property(strong) NSPopUpButton* bloom;
 @property(strong) NSButton* fastLoading;
 @property(strong) NSButton* stunPunch;
 @property(strong) NSButton* executions;
@@ -181,6 +488,10 @@ void StopPrewarm() {
 @property(strong) NSButton* play;
 @property(strong) NSTextField* preparing;
 @property(strong) NSStackView* stack;
+@property(strong) GtaivAchievementsTab* achievementsTab;
+@property(strong) NSButton* netLan;
+@property(strong) NSTextField* netName;
+@property(strong) NSTextField* netHosts;
 @property(copy) NSString* folder;
 @property NSModalResponse response;
 @end
@@ -238,7 +549,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                   selected:std::clamp<NSInteger>([d integerForKey:kVsyncKey], 0, 2)];
   self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"60 fps", @"120 fps" ]
                        selected:std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)];
-  self.language = [self popup:@[ @"Same as the system", @"English" ] selected:[d boolForKey:kSystemLanguageKey] ? 0 : 1];
+  self.language = [self popup:LauncherLanguageTitles() selected:LauncherLanguageIndex(d)];
   self.antialiasing = [self popup:@[
     @"Off", @"SMAA (light)", @"MetalFX (temporal)", @"TAA (temporal, light)", @"SMAA + MetalFX spatial (fast)"
   ]
@@ -252,6 +563,16 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [self antialiasingChanged:nil];
   self.consoleGamma = [self popup:@[ @"Off", @"Xbox 360", @"PS3" ]
                          selected:std::clamp<NSInteger>([d integerForKey:kConsoleGammaKey], 0, 2)];
+  self.colourFilter = [self popup:@[ @"Game's", @"Natural (neutral)", @"Cool (less yellow)" ]
+                         selected:std::clamp<NSInteger>([d integerForKey:kColourFilterKey], 0, 2)];
+  self.hdr = [self popup:@[ @"Off", @"Subtle", @"Balanced", @"Vivid" ]
+                selected:std::clamp<NSInteger>([d integerForKey:kHdrKey], 0, 3)];
+  NSTextField* hdrNote = [NSTextField
+      wrappingLabelWithString:@"Auto HDR: lights, sky and reflections lifted into an HDR display's extra "
+                      @"brightness (MacBook Pro, Pro Display XDR); shadows and middle tones stay as they are, "
+                      @"and with TAA or MetalFX the HUD too."];
+  hdrNote.textColor = NSColor.secondaryLabelColor;
+  hdrNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
   NSTextField* aaNote = [NSTextField
       wrappingLabelWithString:@"SMAA smooths edges cheaply. TAA also steadies wires, fences and leaves at little cost; "
                       @"MetalFX does it best and, below native resolution, also raises the frame rate. "
@@ -286,6 +607,9 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   // The folder the game reads its saves from (SGTA400 to SGTA414).
   NSButton* savesFolder = [NSButton buttonWithTitle:@"Open Saves Folder" target:self action:@selector(openSaves:)];
 
+  self.denoiseNote = [NSTextField labelWithString:@"Ray tracing uses the GPU's denoiser in its place."];
+  self.denoiseNote.textColor = NSColor.secondaryLabelColor;
+  self.denoiseNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
   NSGridView* grid = [NSGridView gridViewWithViews:@[
     @[ [self label:@"Game folder:"], folderRow ],
     @[ [self label:@"Display:"], self.display ],
@@ -293,10 +617,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Vertical sync:"], self.vsync ],
     @[ [self label:@"Frame limit:"], self.frameLimit ],
     @[ [self label:@"Anti-aliasing:"], self.antialiasing ],
+    @[ NSGridCell.emptyContentView, self.denoiseNote ],
     @[ [self label:@"MetalFX resolution:"], self.metalfxScale ],
     @[ NSGridCell.emptyContentView, aaNote ],
     @[ [self label:@"Sharpening:"], self.sharpening ],
     @[ [self label:@"Console gamma:"], self.consoleGamma ],
+    @[ [self label:@"Colour:"], self.colourFilter ],
+    @[ [self label:@"HDR:"], self.hdr ],
+    @[ NSGridCell.emptyContentView, hdrNote ],
     @[ NSGridCell.emptyContentView, self.hud ],
     @[ [self label:@"Start:"], self.skipIntro ],
     @[ NSGridCell.emptyContentView, self.continueSave ],
@@ -321,6 +649,13 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   self.reflections = [self popup:@[ @"As in the game", @"High (twice the resolution)" ]
                         selected:std::clamp<NSInteger>([d integerForKey:kReflectionsKey], 0, 1)];
   NSTextField* reflNote = [NSTextField labelWithString:@"Sharper reflections on water and cars."];
+  // (Shown only where the GPU traces rays in hardware, below.)
+  self.rayTracing = [self popup:@[ @"Off", @"Shadows", @"Shadows and reflections" ] selected:RayTracingIndex(d)];
+  NSTextField* rayNote = [NSTextField
+      wrappingLabelWithString:@"Shadows: sun, street-light and headlight shadows traced by the GPU. Shadows and "
+                              @"reflections: also reflections on wet streets, windows and car glass. "
+                              @"Experimental and heavy: off by default, shown on Macs whose GPU traces rays "
+                              @"(M3 and newer); best with TAA."];
   self.fov = [self popup:@[ @"As in the game", @"+5°", @"+10°", @"+15°", @"+20°" ]
                 selected:std::clamp<NSInteger>([d integerForKey:kFovKey], 0, 4)];
   NSTextField* fovNote = [NSTextField labelWithString:@"A wider view for wide and ultrawide screens."];
@@ -336,8 +671,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   // Under the episodes' option, only for a game folder with an episode's
   // folder the game will not take (showFolder).
   self.episodesNote = [NSTextField wrappingLabelWithString:@""];
-  for (NSTextField* n : @[ aaNote, self.modsNote, meleeNote, self.episodesNote ]) n.preferredMaxLayoutWidth = kNoteWidth;
-  for (NSTextField* n : @[ shadowNote, reflNote, fovNote, loadNote, meleeNote, self.episodesNote ]) {
+  for (NSTextField* n : @[ aaNote, hdrNote, self.modsNote, meleeNote, self.episodesNote, rayNote ]) n.preferredMaxLayoutWidth = kNoteWidth;
+  for (NSTextField* n : @[ shadowNote, reflNote, rayNote, fovNote, loadNote, meleeNote, self.episodesNote ]) {
     n.textColor = NSColor.secondaryLabelColor;
     n.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
   }
@@ -346,6 +681,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ NSGridCell.emptyContentView, shadowNote ],
     @[ [self label:@"Reflections:"], self.reflections ],
     @[ NSGridCell.emptyContentView, reflNote ],
+    @[ [self label:@"Ray tracing (experimental):"], self.rayTracing ],
+    @[ NSGridCell.emptyContentView, rayNote ],
     @[ [self label:@"Field of view:"], self.fov ],
     @[ NSGridCell.emptyContentView, fovNote ],
     @[ [self label:@"Loading:"], self.fastLoading ],
@@ -368,11 +705,24 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     NSButton* b = [NSButton checkboxWithTitle:f.title target:nil action:nil];
     b.state = [d boolForKey:f.key] ? NSControlStateValueOn : NSControlStateValueOff;
     [self.fixes addObject:b];
+    if ([f.key isEqual:kBloomKey]) {
+      self.bloom = [self popup:@[@"Off", @"On", @"Use in-game setting (Display)"] selected:BloomSelection(d)];
+      [rows addObject:@[[self label:@"Bloom:"], self.bloom]];
+      continue;
+    }
     if (f.extra) {
       // The tab's width: longer titles wrap rather than end in "...".
       b.lineBreakMode = NSLineBreakByWordWrapping;
       [b.widthAnchor constraintLessThanOrEqualToConstant:kWindowWidth - 100].active = YES;
       [extraRows addObject:@[ b ]];
+      if ([f.key isEqualToString:@"Achievements"]) {
+        NSTextField* where = [NSTextField wrappingLabelWithString:
+            @"The list and the toast style are on the Achievements tab."];
+        where.textColor = NSColor.secondaryLabelColor;
+        where.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        where.preferredMaxLayoutWidth = kNoteWidth;
+        [extraRows addObject:@[ where ]];
+      }
       if ([f.key isEqualToString:@"Episodes"]) [extraRows addObject:@[ self.episodesNote ]];
     } else if (AdvancedFixShown(f)) {
       [rows addObject:@[ fixesLabelled ? NSGridCell.emptyContentView : [self label:@"Fixes:"], b ]];
@@ -392,6 +742,17 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   adv.columnSpacing = 10;
   [adv columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
   adv.rowAlignment = NSGridRowAlignmentFirstBaseline;
+  const bool rays = recomp::gfx::RtSupportedHere();
+  [adv cellForView:self.rayTracing].row.hidden = !rays;
+  [adv cellForView:rayNote].row.hidden = !rays;
+  self.generalGrid = grid;
+  // The lit scene's denoiser is off unless asked for (GTAIV_RT_DENOISE=1):
+  // without it ray tracing keeps the anti-aliasing and resolution chosen.
+  const char* dn = std::getenv("GTAIV_RT_DENOISE");
+  self.denoiser = rays && dn && *dn == '1' && recomp::gfx::RtDenoiseSupported(MTLCreateSystemDefaultDevice());
+  self.rayTracing.target = self;
+  self.rayTracing.action = @selector(rayTracingChanged:);
+  [self rayTracingChanged:nil];
 
   // The Advanced grid scrolls: it outgrows the tab.
   NSScrollView* advScroll = [NSScrollView new];
@@ -410,8 +771,19 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     [advDoc.widthAnchor constraintEqualToAnchor:advScroll.contentView.widthAnchor],
   ]];
 
+  self.achievementsTab = [GtaivAchievementsTab new];
+  [self.achievementsTab buildWithDefaults:d];
+  __weak GtaivAchievementsTab* achievementsPane = self.achievementsTab;
+  [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) {
+    [achievementsPane refreshIfChanged];
+  }];
+
+  NSGridView* network = [self networkGrid:d];
+
   self.tabs = [NSTabView new];
-  for (NSArray* tab in @[ @[ @"General", grid ], @[ @"Extras", extras ], @[ @"Advanced", advScroll ] ]) {
+  self.tabs.delegate = self;
+  for (NSArray* tab in @[ @[ @"General", grid ], @[ @"Extras", extras ], @[ @"Achievements", self.achievementsTab.view ],
+                          @[ @"Network", network ], @[ @"Advanced", advScroll ] ]) {
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:tab[0]];
     item.label = tab[0];
     NSView* page = [NSView new];
@@ -422,7 +794,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
       [g.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:14],
       [g.topAnchor constraintEqualToAnchor:page.topAnchor constant:14],
     ]];
-    if (g == advScroll)  // fills the page, scrolls inside
+    if (g == advScroll || g == self.achievementsTab.view)  // fills the page, scrolls inside
       [NSLayoutConstraint activateConstraints:@[
         [g.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-4],
         [g.bottomAnchor constraintEqualToAnchor:page.bottomAnchor constant:-4],
@@ -488,6 +860,103 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [self.window center];
 }
 
+// This Mac's IPv4 addresses for the Network tab: the LAN's first, then a
+// VPN's (Tailscale's 100.64.0.0/10, ZeroTier and the like).
+static NSString* OwnAddresses() {
+  NSMutableArray<NSString*>* lan = [NSMutableArray new];
+  NSMutableArray<NSString*>* vpn = [NSMutableArray new];
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) == 0) {
+    for (ifaddrs* i = list; i; i = i->ifa_next) {
+      if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
+      if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
+      const in_addr a = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr;
+      char s[INET_ADDRSTRLEN];
+      if (!inet_ntop(AF_INET, &a, s, sizeof s)) continue;
+      NSString* addr = @(s);
+      const bool cgnat = (ntohl(a.s_addr) & 0xFFC00000u) == 0x64400000u;
+      if (cgnat || strncmp(i->ifa_name, "en", 2)) {
+        if (cgnat || !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
+            !strncmp(i->ifa_name, "feth", 4))
+          if (![vpn containsObject:addr]) [vpn addObject:addr];
+      } else if (![lan containsObject:addr]) {
+        [lan addObject:addr];
+      }
+    }
+    freeifaddrs(list);
+  }
+  NSMutableArray<NSString*>* parts = [NSMutableArray new];
+  if (lan.count) [parts addObject:[NSString stringWithFormat:@"%@ (this network)", [lan componentsJoinedByString:@", "]]];
+  if (vpn.count) [parts addObject:[NSString stringWithFormat:@"%@ (VPN)", [vpn componentsJoinedByString:@", "]]];
+  return parts.count ? [parts componentsJoinedByString:@"\n"] : @"No network";
+}
+
+// The name the game gives the player when none is set (xlive.cpp's
+// PlayerName): the host name, dashes as spaces, 15 letters at most.
+static NSString* DefaultPlayerName() {
+  char h[256] = {};
+  gethostname(h, sizeof h - 1);
+  NSString* s = [[@(h) componentsSeparatedByString:@"."] firstObject] ?: @"";
+  s = [[s stringByReplacingOccurrencesOfString:@"-" withString:@" "] stringByReplacingOccurrencesOfString:@"_"
+                                                                                               withString:@" "];
+  if (s.length > 15) s = [s substringToIndex:15];
+  s = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  return s.length ? s : @"Player";
+}
+
+// The Network tab: the multiplayer name and the hosts to join directly.
+- (NSGridView*)networkGrid:(NSUserDefaults*)d {
+  self.netLan = [NSButton checkboxWithTitle:@"LAN multiplayer" target:nil action:nil];
+  self.netLan.state = [d boolForKey:kNetLanKey] ? NSControlStateValueOn : NSControlStateValueOff;
+  self.netName = [NSTextField textFieldWithString:[d stringForKey:kNetNameKey] ?: @""];
+  self.netName.placeholderString = DefaultPlayerName();
+  self.netHosts = [NSTextField textFieldWithString:[d stringForKey:kNetHostsKey] ?: @""];
+  self.netHosts.placeholderString = @"For example 100.101.102.103";
+  for (NSTextField* f in @[ self.netName, self.netHosts ])
+    [f.widthAnchor constraintEqualToConstant:320].active = YES;
+  auto note = [](NSString* text) {
+    NSTextField* t = [NSTextField wrappingLabelWithString:text];
+    t.textColor = NSColor.secondaryLabelColor;
+    t.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    t.preferredMaxLayoutWidth = kNoteWidth;
+    [t.widthAnchor constraintEqualToConstant:kNoteWidth].active = YES;
+    return t;
+  };
+  NSTextField* nameNote = note(@"The name other players see, up to 15 letters. Empty: the one shown, from this Mac's name.");
+  NSTextField* hostsNote = note(
+      @"On the same Wi-Fi leave this empty: the phone's Multiplayer > Player Match > LAN finds the games "
+      @"by itself. For a friend elsewhere, install Tailscale (or ZeroTier) on both Macs, then enter the "
+      @"host's address there; separate several with commas. The host leaves it empty.");
+  NSTextField* addresses = [NSTextField labelWithString:OwnAddresses()];
+  addresses.selectable = YES;
+  NSTextField* addrNote = note(@"Give the host's address to the players who join.");
+  NSTextField* lanNote = note(@"Off: the game plays as an offline PC and opens no network port. "
+                              @"Turn it on on every Mac that plays.");
+  NSGridView* g = [NSGridView gridViewWithViews:@[
+    @[ NSGridCell.emptyContentView, self.netLan ],
+    @[ NSGridCell.emptyContentView, lanNote ],
+    @[ [self label:@"Player name:"], self.netName ],
+    @[ NSGridCell.emptyContentView, nameNote ],
+    @[ [self label:@"Join host:"], self.netHosts ],
+    @[ NSGridCell.emptyContentView, hostsNote ],
+    @[ [self label:@"This Mac:"], addresses ],
+    @[ NSGridCell.emptyContentView, addrNote ],
+  ]];
+  g.rowSpacing = 10;
+  g.columnSpacing = 10;
+  [g columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+  g.rowAlignment = NSGridRowAlignmentFirstBaseline;
+  return g;
+}
+
+// Ray tracing on a GPU with MetalFX's denoiser: the denoiser takes the
+// anti-aliasing's place (the renderer replaces it), so its choices are off
+// and the note says why.
+- (void)rayTracingChanged:(id)sender {
+  const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
+  for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
+  [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
+}
 // The line under the buttons: `text`, or none (nil). The window grows or
 // shrinks by its height, its top staying where it is.
 - (void)showPreparing:(NSString*)text {
@@ -506,8 +975,9 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 
 - (void)showFolder {
   self.folderField.stringValue = self.folder.length ? self.folder.stringByAbbreviatingWithTildeInPath : @"Not chosen";
-  const bool ok = HasGame(self.folder);
-  self.problem.stringValue = ok ? @"" : @"Choose the folder of your Grand Theft Auto IV (PC) install: the one with GTAIV.exe.";
+  NSString* problem = FolderProblem(GameFolder(self.folder));
+  const bool ok = problem == nil;
+  self.problem.stringValue = problem ?: @"";
   self.problem.hidden = ok;
   self.play.enabled = ok;
   NSString* note = EpisodesNote(self.folder);
@@ -534,23 +1004,40 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
-  Store(d, kSystemLanguageKey, @(self.language.indexOfSelectedItem == 0));
+  [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
   Store(d, kMetalFXScaleKey, @(self.metalfxScale.indexOfSelectedItem));
   Store(d, kTaaSharpeningKey, @(self.sharpening.indexOfSelectedItem));
   Store(d, kConsoleGammaKey, @(self.consoleGamma.indexOfSelectedItem));
+  Store(d, kColourFilterKey, @(self.colourFilter.indexOfSelectedItem));
+  Store(d, kHdrKey, @(self.hdr.indexOfSelectedItem));
   Store(d, kHudKey, @(self.hud.state == NSControlStateValueOn));
   Store(d, kSkipIntroKey, @(self.skipIntro.state == NSControlStateValueOn));
   Store(d, kContinueKey, @(self.continueSave.state == NSControlStateValueOn));
   Store(d, kModsKey, @(self.mods.state == NSControlStateValueOn));
+  Store(d, kNetLanKey, @(self.netLan.state == NSControlStateValueOn));
+  for (NSArray* pair in @[ @[ self.netName, kNetNameKey ], @[ self.netHosts, kNetHostsKey ] ]) {
+    NSString* v = [[pair[0] stringValue] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (v.length) [d setObject:v forKey:pair[1]];
+    else [d removeObjectForKey:pair[1]];
+  }
   Store(d, kShadowsKey, @(self.shadows.indexOfSelectedItem));
   Store(d, kReflectionsKey, @(self.reflections.indexOfSelectedItem));
+  Store(d, kRayTracingKey, @(self.rayTracing.indexOfSelectedItem));
   Store(d, kFovKey, @(self.fov.indexOfSelectedItem));
   Store(d, kFastLoadingKey, @(self.fastLoading.state == NSControlStateValueOn));
   Store(d, kStunPunchKey, @(self.stunPunch.state == NSControlStateValueOn));
   Store(d, kExecutionsKey, @(self.executions.state == NSControlStateValueOn));
   for (NSUInteger i = 0; i < self.fixes.count; i++)
-    Store(d, kFixes[i].key, @(self.fixes[i].state == NSControlStateValueOn));
+    if (![kFixes[i].key isEqual:kBloomKey])
+      Store(d, kFixes[i].key, @(self.fixes[i].state == NSControlStateValueOn));
+  const NSInteger bloom = self.bloom.indexOfSelectedItem;
+  Store(d, kBloomInGameKey, @(bloom == 2));
+  if (bloom < 2) Store(d, kBloomKey, @(bloom == 1));
+  if (self.achievementsTab.style)
+    Store(d, kAchievementStyleKey, AchievementStyleKeys()[self.achievementsTab.style.indexOfSelectedItem]);
+  if (self.achievementsTab.place)
+    Store(d, kAchievementPositionKey, AchievementPositionKeys()[self.achievementsTab.place.indexOfSelectedItem]);
   for (NSUInteger i = 0; i < self.shaderChoices.count; i++)
     Store(d, kShaderChoices[i].key, @(self.shaderChoices[i].indexOfSelectedItem));
   Store(d, kSkipKey, @(self.skip.state == NSControlStateValueOn));
@@ -561,6 +1048,10 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 // Sharpening follows TAA and MetalFX only: greyed with the others.
 - (void)antialiasingChanged:(id)sender {
   self.sharpening.enabled = SharpeningApplies(self.antialiasing.indexOfSelectedItem);
+}
+
+- (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {
+  if ([item.identifier isEqual:@"Achievements"]) [self.achievementsTab reload];
 }
 
 - (void)openMods:(id)sender {
@@ -640,7 +1131,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 
 // main.cpp: before anything else. Returns if there is no launcher to show
 // (not run from the app bundle, or --no-launcher); otherwise starts the
-// game in a new process image or exits.
+// game as a new instance of the app and exits, also when the launcher is
+// quit or the game could not be started (LaunchFailed).
 void RunLauncherIfWanted(int argc, char** argv) {
   for (int i = 1; i < argc; i++)
     if (!std::strcmp(argv[i], "--no-launcher")) return;
@@ -676,10 +1168,7 @@ void RunLauncherIfWanted(int argc, char** argv) {
     }
 
     const bool option = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
-    if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) {
-      Launch(folder, d, args);
-      std::exit(1);
-    }
+    if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) LaunchFailed(Launch(folder, d, args));
 
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -697,20 +1186,22 @@ void RunLauncherIfWanted(int argc, char** argv) {
     l.folder = folder;
     [l build:d];
     // Dev aids: GTAIV_LAUNCHER_SNAPSHOT=file.png draws the window there
-    // (unshown) and exits, GTAIV_LAUNCHER_SNAPSHOT_EXTRAS and
-    // GTAIV_LAUNCHER_SNAPSHOT_ADVANCED its other tabs to their files;
+    // (unshown) and exits, GTAIV_LAUNCHER_SNAPSHOT_EXTRAS,
+    // GTAIV_LAUNCHER_SNAPSHOT_NETWORK and GTAIV_LAUNCHER_SNAPSHOT_ADVANCED
+    // its other tabs to their files;
     // GTAIV_LAUNCHER_AUTOPLAY=1 presses Play.
     if (const char* snap = std::getenv("GTAIV_LAUNCHER_SNAPSHOT")) {
       NSView* v = l.window.contentView;
       v.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-      const std::pair<int, const char*> shots[] = {
-          {0, snap},
-          {1, std::getenv("GTAIV_LAUNCHER_SNAPSHOT_EXTRAS")},
-          {2, std::getenv("GTAIV_LAUNCHER_SNAPSHOT_ADVANCED")},
+      const std::pair<NSString*, const char*> shots[] = {
+          {@"General", snap},
+          {@"Extras", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_EXTRAS")},
+          {@"Network", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_NETWORK")},
+          {@"Advanced", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_ADVANCED")},
       };
       for (const auto& [tab, file] : shots) {
         if (!file) continue;
-        [l.tabs selectTabViewItemAtIndex:tab];
+        [l.tabs selectTabViewItemWithIdentifier:tab];
         [l.window layoutIfNeeded];
         NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
@@ -724,10 +1215,8 @@ void RunLauncherIfWanted(int argc, char** argv) {
       }
       std::exit(0);
     }
-    if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1') {
-      Launch(l.folder, d, args);
-      std::exit(1);
-    }
+    if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1')
+      LaunchFailed(Launch(l.folder, d, args));
     [l.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [l startPrewarm];
@@ -736,11 +1225,6 @@ void RunLauncherIfWanted(int argc, char** argv) {
     StopPrewarm();  // Play or Quit: at once
     if (l.response != NSModalResponseOK) std::exit(0);
     [l.window orderOut:nil];
-    Launch(l.folder, d, args);
-    NSAlert* a = [NSAlert new];
-    a.messageText = @"The game could not be started.";
-    a.informativeText = @(std::strerror(errno));
-    [a runModal];
-    std::exit(1);
+    LaunchFailed(Launch(l.folder, d, args));
   }
 }

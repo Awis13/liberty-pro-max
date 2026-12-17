@@ -12,17 +12,23 @@
 // Run from "Liberty Pro Max.app", a launcher window comes first
 // (launcher_mac.mm); --no-launcher skips it.
 
-#include <sys/stat.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "game_args.h"
+#include "game_exe.h"
 #include "language.h"
+#include "light_volume_tokens.h"
+#include "occlusion_tokens.h"
 #include "option.h"
+#include "rt_cascades.h"
+#include "title_artwork.h"
+#include "runtime/lifted.h"
+#include "runtime/hle/kernel32_state.h"
 #include "runtime/log.h"
 #include "runtime/runtime.h"
 
@@ -73,19 +79,61 @@ void GtaivTouchStart();  // touch_ios.mm
 namespace recomp::gen {
 // update_folder.cpp: FusionFix's files from the game's update folder.
 std::string UpdateFolderRedirect(const std::string& guest_path);
+// language.cpp: with Chinese on, the Japanese font and title screen read
+// from the Chinese files.
+std::string ChineseRedirect(const std::string& guest_path);
 // ff_shaders.cpp: the current viewport's near and far planes.
 bool GtaivDepthPlanes(float* near_plane, float* far_plane);
 // pad_feedback.cpp: a DualSense's triggers freed as the game exits.
 void GtaivPadFeedbackExit();
+// bloom_menu.cpp: the Display row when the player gives control to the game.
+std::string BloomMenuRedirect(const std::string& guest_path, const std::string& redirected);
 }  // namespace recomp::gen
 
-// shadows_lights.cpp: the game's own wrong shader bytecode corrected.
+// shadows_lights.cpp: the game's own wrong shader bytecode corrected; the
+// sun pass's shaders that read the traced shadow mask, the lighting's that
+// read the traced reflections, the vehicle glass's that trace their own,
+// the forward ones that trace their sun's shadow;
+// the shaders that take part in denoising the lit scene.
 void GtaivShaderTokens(std::vector<uint32_t>& tokens);
+bool GtaivRayShadowConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayShadow* out);
+bool GtaivRayForwardShadowConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayForwardShadow* out);
+bool GtaivRayReflectionConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayReflection* out);
+bool GtaivRayForwardReflectionConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayForwardReflection* out);
+bool GtaivRayDenoiseConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayDenoise* out);
+bool GtaivRayLightVolumeConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayLightVolume* out);
+bool GtaivRayOcclusionConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayOcclusion* out);
 
 namespace {
-std::string ReadRedirect(const std::string& guest_path) {
-  std::string r = GtaivModsRedirect(guest_path);
+std::string ReadOverride(const std::string& guest_path) {
+  std::string r = recomp::gen::ChineseRedirect(guest_path);
+  if (r.empty()) r = GtaivModsRedirect(guest_path);
   if (r.empty()) r = recomp::gen::UpdateFolderRedirect(guest_path);
+  if (auto menu = recomp::gen::BloomMenuRedirect(guest_path, r); !menu.empty()) return menu;
+  return r;
+}
+
+// Probe the install/overlay without re-entering read_redirect. HostDirs
+// resolves parent components with the runtime's case-insensitive rules.
+bool GuestFileExists(const std::string& path) {
+  const size_t slash = path.find_last_of("/\\");
+  if (slash == std::string::npos) return false;
+  const std::string name = language::ArtworkPathKey(path.substr(slash + 1));
+  for (const std::string& dir : recomp::HostDirs(path.substr(0, slash))) {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+      if (language::ArtworkPathKey(it->path().filename().string()) == name && it->is_regular_file(ec))
+        return true;
+    }
+  }
+  return false;
+}
+
+std::string ReadRedirect(const std::string& guest_path) {
+  std::string r = ReadOverride(guest_path);
+  if (!r.empty()) return r;
+  r = language::TitleArtworkRedirect(guest_path, recomp::Game().guest_dir, GuestFileExists, ReadOverride);
+  if (!r.empty()) recomp::WarnF("gtaiv: missing localized title artwork: %s; using %s\n", guest_path.c_str(), r.c_str());
   return r;
 }
 
@@ -117,6 +165,10 @@ extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 extern "C" void GtaivCloudSavesStart();  // save_cloud.mm
 extern "C" void GtaivCloudSavesFlush();
 #endif
+
+// Registers the local achievement store with xlive and, on Apple, the
+// toast bitmap with the Metal present. Inert until GTAIV_ACHIEVEMENTS=1.
+extern void GtaivInstallAchievements();
 
 #ifdef GTAIV_PGO_GENERATE
 // An instrumented build (RECOMP_PGO=generate): the counts, written on
@@ -188,6 +240,9 @@ int main(int argc, char** argv) {
   GtaivTouchStart();
 #endif
 #endif
+  // After the launcher has set GTAIV_ACHIEVEMENTS. enabled() is read when
+  // the game writes, so a start without the launcher stays off.
+  GtaivInstallAchievements();
   if (const char* e = std::getenv("GTAIV_GAME_DIR")) game_dir = e;
   for (int i = 1; i < argc; i++) {
     if (!std::strcmp(argv[i], "--game-dir") && i + 1 < argc) {
@@ -228,11 +283,18 @@ int main(int argc, char** argv) {
   if (!command_line.empty()) std::fprintf(stderr, "gtaiv: the game's arguments: %s\n", command_line.c_str());
   if (const char* t = std::getenv("GTAIV_TRACE")) recomp::g_trace = *t && *t != '0';
 
-  std::string exe = game_dir + "/GTAIV.exe";
-  struct stat st;
-  if (stat(exe.c_str(), &st) != 0) {
-    std::fprintf(stderr, "gtaiv: %s not found\n", exe.c_str());
-    return 2;
+  // The app's own copy of the executable when it has one (game_exe.h), else
+  // the game folder's; and only the version the game's code is from.
+  const std::string resources = game_exe::Resources();
+  const std::string exe = game_exe::Path(resources, game_dir);
+  switch (game_exe::Check(resources, game_dir)) {
+    case game_exe::Folder::kReady: break;
+    case game_exe::Folder::kNoGame:
+      std::fprintf(stderr, "gtaiv: %s/%s not found\n", game_dir.c_str(), game_exe::kName);
+      return 2;
+    case game_exe::Folder::kUnsupported:
+      std::fprintf(stderr, "gtaiv: %s\n", game_exe::Refusal(resources, game_dir).c_str());
+      return 2;
   }
 
   recomp::GameConfig game;
@@ -246,6 +308,9 @@ int main(int argc, char** argv) {
   // setting whose budget exceeds it (it beeps and reverts). The most a
   // signed 32-bit byte count holds.
   game.video_memory_mb = 2047;
+  // Ray tracing: the game's vertex shaders keep each draw's object-to-world
+  // matrix (gWorld) in c0-c3.
+  game.world_register = 0;
   // Full screen as macOS does it: Game Mode turns on (Liberty Pro Max.app).
 #if !GTAIV_IOS
   // (A Space stays below a display's notch: the launcher's choice of a
@@ -265,9 +330,9 @@ int main(int argc, char** argv) {
 #else
   setenv("GTAIV_SPATIAL_AUDIO", "0", 1);
 #endif
-  // The game in the system's language, unless the launcher's choice is
-  // English (GTAIV_SYSTEM_LANGUAGE=0). GTAIV_LANG_ID=0x0419 (the runtime's
-  // switch, for test runs) overrides both.
+  // The game in the system's language unless disabled by the launcher.
+  // GTAIV_LANG_ID (the launcher's explicit choice, or a diagnostic
+  // override such as 0x0419 for Russian) takes priority in the runtime.
   if (OptionOn("GTAIV_SYSTEM_LANGUAGE", true)) {
     std::string code;
     game.user_lang_id = SystemLangId(&code);
@@ -283,8 +348,67 @@ int main(int argc, char** argv) {
   // (mods.cpp), then the update folder (update_folder.cpp: FusionFix's data),
   // then the install itself.
   if (const char* m = std::getenv("GTAIV_MODS"); !m || *m != '0') GtaivModsInit();
+  // Volumetric fog lit by the sun through ray-traced shadows (x86recomp's
+  // RtFog: shafts between buildings, the air in the low sun), only while
+  // rays are traced. No sky light in it (sky=0): that lifts every distant
+  // black to the sky's colour, a milky veil at night. RECOMP_FOG= (empty)
+  // for none.
+  setenv("RECOMP_FOG", "density=0.0015;height=80;anisotropy=0.6;sun=0.6;sky=0", 0);
   game.read_redirect = ReadRedirect;
   game.shader_tokens = GtaivShaderTokens;
+  // Ray-traced shadows: the sun pass's shaders read the traced mask; the
+  // static meshes of passes that write depth and no colour (the cascades'
+  // casters, by the same world register) in the ray-traced scene, so that
+  // what the camera does not see still casts shadows; not passes that
+  // write colour (reflections, the phone's and TV's pictures).
+  game.ray_shadow_consumer = GtaivRayShadowConsumer;
+  // A pixel shader that still samples the game's cascade maps (one the
+  // consumer marks own_map) reads one lit everywhere while the cascades are
+  // not all drawn every frame, so that it does not flicker
+  // (rt_cascades.h, GameShadowsDefault, of the mode in force: EffectiveMode,
+  // All with GTAIV_RT_CASCADE_HYBRID=1); GTAIV_RT_GAME_SHADOWS set by hand
+  // wins.
+  if (const char* own = gtaiv_rt_cascades::GameShadowsDefault(
+          gtaiv_rt_cascades::EffectiveMode(std::getenv("GTAIV_RT_CASCADES"), std::getenv("GTAIV_RT_CASCADE_HYBRID"))))
+    setenv("GTAIV_RT_GAME_SHADOWS", own, 0);
+  // Ray-traced reflections: the lighting's reflection term reads them (the
+  // albedo of what they hit: the G-buffer shaders' diffuse at s0 and
+  // TEXCOORD0, x86recomp's default, so no ray_albedo_source).
+  game.ray_reflection_consumer = GtaivRayReflectionConsumer;
+  // Vehicle glass, drawn after the lighting, traces its reflections itself
+  // (ray queries in its pixel shaders, where the GPU has them from render
+  // pipelines).
+  game.ray_forward_reflection_consumer = GtaivRayForwardReflectionConsumer;
+  // The forward shaders (decals, glass, fences, people, vehicles...) trace
+  // their sun's shadow themselves in place of the cascades (lit where the
+  // GPU cannot).
+  game.ray_forward_shadow_consumer = GtaivRayForwardShadowConsumer;
+  // MetalFX's denoiser on the lit scene before the post-processing, where
+  // the system and GPU have it: the sun pass draws the lit scene from the
+  // G-buffer, the post-processing reads it (denoise_tokens.h).
+  game.ray_denoise_consumer = GtaivRayDenoiseConsumer;
+  // The local lights lit by the renderer with ray-traced shadows (in place
+  // of the game's light volumes; GTAIV_RT_MANY_LIGHTS=add|off): the deferred
+  // lighting's G-buffer and light volumes, and how those light a pixel
+  // (light_volume_tokens.h).
+  game.ray_light_volume_consumer = GtaivRayLightVolumeConsumer;
+  static const recomp::gfx::RayManyLights many_lights = gtaiv_light_volume::ManyLights();
+  game.ray_many_lights = &many_lights;
+  // The sun pass's flat ambient times a ray-traced ambient occlusion
+  // (occlusion_tokens.h; GTAIV_RT_OCCLUSION=0 off).
+  // Off unless GTAIV_RT_OCCLUSION=1 (shadows_lights.cpp, OcclusionOn).
+  if (OptionOn("GTAIV_RT_OCCLUSION", false)) {
+    game.ray_occlusion_consumer = GtaivRayOcclusionConsumer;
+    game.ray_occlusion_radius = gtaiv_occlusion::kRadius;
+  }
+  // The sun's light bounced once, added to that ambient (in the occlusion's
+  // place while reflections are traced; GTAIV_RT_BOUNCE=0 off).
+  if (OptionOn("GTAIV_RT_BOUNCE", true)) {
+    game.ray_occlusion_consumer = GtaivRayOcclusionConsumer;
+    game.ray_bounce_distance = 40.0f;
+  }
+  game.ray_other_pass_casters = true;
+  game.ray_other_color_passes = false;
   // Depth from w (x86recomp's gfx/reversed_z.h): the map's layers a few
   // millimetres apart (posters on walls) keep their order. rage's shaders
   // transform with gWorldViewProj in c8-c11; the exact planes come from

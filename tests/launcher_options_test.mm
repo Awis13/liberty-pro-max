@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace {
 
@@ -29,15 +30,19 @@ const Fix* Find(NSString* key) {
 
 // The iPad's and iPhone's Extras, in the order shown: off, but the
 // episodes' own radio songs. Spatial Audio is an extra of the Mac's only,
-// on by default.
+// on by default. Local achievements are off until turned on.
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage"
+    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
   EXPECT(spatial && !IpadExtraShown(*spatial));
+  // The trainer patches the game's code at run time: the Mac's only, off.
+  const Fix* trainer = Find(@"Trainer");
+  EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
+  EXPECT(trainer && !IpadExtraShown(*trainer) && !IpadFixShown(*trainer));
   EXPECT(ExtraCount() == NSInteger(want.count));
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);
@@ -59,7 +64,7 @@ void TestListsApart() {
     ipad += IpadFixShown(f);
   }
   EXPECT(ShownFixCount() == ipad);
-  EXPECT(ipad == advanced - 1);  // the Mac's RunInBackground
+  EXPECT(ipad == advanced - 2);  // the Mac's RunInBackground and BundledFusionFix
   for (NSInteger i = 0; i < ShownFixCount(); i++) EXPECT(!ShownFix(i).extra);
   // Each key once.
   NSMutableSet* keys = [NSMutableSet set];
@@ -78,6 +83,20 @@ void TestDefaults() {
   EXPECT([defaults[@"PhoneCheats"] isEqual:@NO]);
   EXPECT([defaults[@"PlayerFullDamage"] isEqual:@NO]);
   EXPECT([defaults[@"EpisodeRadioOwn"] isEqual:@YES]);
+  EXPECT([defaults[@"HighDetailReflections"] isEqual:@NO]);
+  EXPECT([defaults[@"ShadowReuse"] isEqual:@NO]);
+  EXPECT([defaults[@"ReflectionCulling"] isEqual:@NO]);
+  [d setVolatileDomain:@{@"HighDetailReflections":@YES} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_HIGH_DETAIL_REFLECTIONS") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_REFLECTION_CULLING") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_SHADOW_REUSE") ?: "") == "0");
+  [d setVolatileDomain:@{@"ReflectionCulling":@YES, @"ShadowReuse":@YES}
+               forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_REFLECTION_CULLING") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_SHADOW_REUSE") ?: "") == "1");
+  [d removeVolatileDomainForName:NSArgumentDomain];
   EXPECT([defaults[kModsKey] isEqual:@YES]);
   EXPECT([defaults[kSystemLanguageKey] isEqual:@YES]);  // the game in the system's language
   for (NSString* k in DefaultsTurnedOff()) {
@@ -163,7 +182,161 @@ void TestConsoleGamma() {
   [d removePersistentDomainForName:@"launcher_options_test.gamma"];
 }
 
+// The colour filter: unset by default (the game's, or natural with ray
+// tracing, the game decides), natural and cool when chosen.
+void TestColourFilter() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.colour"];
+  [d removePersistentDomainForName:@"launcher_options_test.colour"];
+  RegisterDefaults(d);
+  EXPECT([kColourFilterKey isEqualToString:@"ColourFilter"]);
+  EXPECT([d integerForKey:kColourFilterKey] == 0);
+  const char* want[] = {nullptr, "natural", "cool"};
+  for (NSInteger mode = 0; mode < 3; mode++) {
+    [d setInteger:mode forKey:kColourFilterKey];
+    setenv("GTAIV_COLOUR_FILTER", "stale", 1);
+    ApplyOptions(d);
+    const char* got = std::getenv("GTAIV_COLOUR_FILTER");
+    EXPECT(want[mode] ? got && std::strcmp(got, want[mode]) == 0 : got == nullptr);
+  }
+  [d setInteger:9 forKey:kColourFilterKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_COLOUR_FILTER") && std::strcmp(std::getenv("GTAIV_COLOUR_FILTER"), "cool") == 0);
+  [d removePersistentDomainForName:@"launcher_options_test.colour"];
+}
+
+void TestHdr() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.hdr"];
+  [d removePersistentDomainForName:@"launcher_options_test.hdr"];
+  RegisterDefaults(d);
+  EXPECT([kHdrKey isEqualToString:@"AutoHdr"]);
+  EXPECT([d integerForKey:kHdrKey] == 0);
+  setenv("RECOMP_HDR", "1", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  const char* peaks[] = {nullptr, "2.5", "4", "6"};
+  for (NSInteger mode = 1; mode < 4; mode++) {
+    [d setInteger:mode forKey:kHdrKey];
+    ApplyOptions(d);
+    EXPECT(std::getenv("RECOMP_HDR") && std::strcmp(std::getenv("RECOMP_HDR"), "1") == 0);
+    EXPECT(std::getenv("RECOMP_HDR_PEAK") && std::strcmp(std::getenv("RECOMP_HDR_PEAK"), peaks[mode]) == 0);
+    EXPECT(std::getenv("RECOMP_HDR_KNEE") && std::getenv("RECOMP_HDR_SATURATION"));
+  }
+  [d setInteger:9 forKey:kHdrKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR_PEAK") && std::strcmp(std::getenv("RECOMP_HDR_PEAK"), "6") == 0);
+  [d setInteger:0 forKey:kHdrKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_HDR") == nullptr);
+  EXPECT(std::getenv("RECOMP_HDR_PEAK") == nullptr);  // the preset before Off leaves nothing
+  EXPECT(std::getenv("RECOMP_HDR_KNEE") == nullptr);
+  EXPECT(std::getenv("RECOMP_HDR_SATURATION") == nullptr);
+  [d removePersistentDomainForName:@"launcher_options_test.hdr"];
+}
+
+// LAN multiplayer: off by default, and then no network setting reaches
+// the game, not even one inherited from the launcher's environment; on,
+// the name and hosts trimmed, and gone again when emptied.
+void TestNetwork() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.net"];
+  [d removePersistentDomainForName:@"launcher_options_test.net"];
+  RegisterDefaults(d);
+  auto env = [](const char* n) { return std::string(std::getenv(n) ?: "(unset)"); };
+  EXPECT(![d boolForKey:kNetLanKey]);
+  setenv("GTAIV_NET_NAME", "inherited", 1);
+  setenv("GTAIV_NET_HOSTS", "10.0.0.9", 1);
+  [d setObject:@"  Niko " forKey:kNetNameKey];
+  [d setObject:@"100.101.102.103, host.example" forKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "0");
+  EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
+  [d setBool:YES forKey:kNetLanKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "1");
+  EXPECT(env("GTAIV_NET_NAME") == "Niko");
+  EXPECT(env("GTAIV_NET_HOSTS") == "100.101.102.103, host.example");
+  [d setObject:@"   " forKey:kNetNameKey];
+  [d removeObjectForKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_NET_LAN") == "1");
+  EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
+  [d removePersistentDomainForName:@"launcher_options_test.net"];
+}
+
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
+
+void TestLauncherLanguage() {
+  NSString* suite = [@"launcher_options_test.language." stringByAppendingString:NSUUID.UUID.UUIDString];
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
+  RegisterDefaults(d);
+  EXPECT(LauncherLanguageIndex(d) == 0);
+  [d setBool:NO forKey:kSystemLanguageKey];
+  EXPECT(LauncherLanguageIndex(d) == 1);  // migrate the old English-only preference
+  [d setObject:@"system" forKey:kGameLanguageKey];
+  EXPECT(LauncherLanguageIndex(d) == 0);  // a new choice supersedes the legacy boolean
+
+  auto envIs = [](const char* key, const char* value) {
+    const char* got = std::getenv(key);
+    return got && std::strcmp(got, value) == 0;
+  };
+  const char* ids[] = {"", "0x0409", "0x040C", "0x0407", "0x0410", "0x0C0A", "0x0419"};
+  NSArray<NSString*>* titles = @[
+    @"Same as the system", @"English", @"French", @"German", @"Italian", @"Spanish", @"Russian"
+  ];
+  EXPECT([LauncherLanguageTitles() isEqualToArray:titles]);
+  for (NSInteger i = 1; i < 7; ++i) {
+    [d setObject:LauncherLanguageCode(i) forKey:kGameLanguageKey];
+    ApplyOptions(d);
+    ApplyLauncherLanguage(d);
+    EXPECT(LauncherLanguageIndex(d) == i);
+    EXPECT(envIs("GTAIV_LANG_ID", ids[i]));
+    EXPECT(envIs("GTAIV_SYSTEM_LANGUAGE", "0"));
+    EXPECT(envIs("GTAIV_LAUNCHER_LANGUAGE", "1"));
+  }
+  EXPECT([LauncherLanguageCode(6) isEqualToString:@"ru"]);
+  // Returning from a manual choice must not leave Russian forced in the
+  // environment passed to the next game process.
+  [d setObject:@"system" forKey:kGameLanguageKey];
+  ApplyLauncherLanguage(d);
+  EXPECT(std::getenv("GTAIV_LANG_ID") == nullptr);
+  EXPECT(std::getenv("GTAIV_LAUNCHER_LANGUAGE") == nullptr);
+  EXPECT(envIs("GTAIV_SYSTEM_LANGUAGE", "1"));
+  // An external diagnostic override remains supported in automatic mode.
+  setenv("GTAIV_LANG_ID", "0x040C", 1);
+  ApplyLauncherLanguage(d);
+  EXPECT(envIs("GTAIV_LANG_ID", "0x040C"));
+  for (id invalid in @[ @"unknown", @42 ]) {
+    [d setObject:invalid forKey:kGameLanguageKey];
+    EXPECT(LauncherLanguageIndex(d) == 0);
+  }
+  unsetenv("GTAIV_LANG_ID");
+  [d removePersistentDomainForName:suite];
+}
+
+// Ray tracing: off unless the launcher's choice says otherwise, whatever a
+// shell's GTAIV_RT says; a stored value that is no choice is off.
+void TestRayTracing() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.rays"];
+  [d removePersistentDomainForName:@"launcher_options_test.rays"];
+  RegisterDefaults(d);
+  auto applied = [&] {
+    ApplyOptions(d);
+    const char* e = std::getenv("GTAIV_RT");
+    return std::string(e ? e : "(unset)");
+  };
+  setenv("GTAIV_RT", "reflections", 1);
+  EXPECT(RayTracingIndex(d) == 0);
+  EXPECT(applied() == "off");
+  const struct {
+    NSInteger stored;
+    const char* want;
+  } kCases[] = {{0, "off"}, {1, "shadows"}, {2, "reflections"}, {3, "off"}, {-1, "off"}, {5, "off"}};
+  for (const auto& c : kCases) {
+    setenv("GTAIV_RT", "shadows", 1);
+    [d setInteger:c.stored forKey:kRayTracingKey];
+    EXPECT(applied() == c.want);
+  }
+  [d removePersistentDomainForName:@"launcher_options_test.rays"];
+}
 
 // The one move to storing only changes: what earlier versions stored on
 // Play, the old defaults among it.
@@ -227,18 +400,52 @@ void TestEpisodesNote() {
   [fm removeItemAtPath:game error:nil];
 }
 
+void TestBloomOwnership() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.bloom"];
+  RegisterDefaults(d);
+  EXPECT(BloomSelection(d) == 1);
+  [d setVolatileDomain:@{kBloomKey:@NO, kBloomInGameKey:@YES} forName:NSArgumentDomain];
+  EXPECT(BloomSelection(d) == 2);
+  ApplyOptions(d);
+  ApplyBloomOwner(d);
+  EXPECT(std::string(std::getenv("GTAIV_BLOOM") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_BLOOM_OWNER") ?: "") == "menu");
+  [d setVolatileDomain:@{kBloomKey:@NO, kBloomInGameKey:@NO} forName:NSArgumentDomain];
+  EXPECT(BloomSelection(d) == 0);
+  ApplyOptions(d);
+  ApplyBloomOwner(d);
+  EXPECT(std::getenv("GTAIV_BLOOM_OWNER") == nullptr);
+  EXPECT(std::string(std::getenv("GTAIV_BLOOM") ?: "") == "0");
+  [d removeVolatileDomainForName:NSArgumentDomain];
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
+    NSUserDefaults* hud = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.hud"];
+    [hud setVolatileDomain:@{kHudKey:@NO} forName:NSArgumentDomain];
+    setenv("MTL_HUD_ENABLED", "1", 1);
+    ApplyLauncherHud(hud);
+    EXPECT(std::getenv("MTL_HUD_ENABLED") == nullptr);
+    [hud setVolatileDomain:@{kHudKey:@YES} forName:NSArgumentDomain];
+    ApplyLauncherHud(hud);
+    EXPECT(std::getenv("MTL_HUD_ENABLED") && std::string(std::getenv("MTL_HUD_ENABLED")) == "1");
+    [hud removeVolatileDomainForName:NSArgumentDomain];
     TestExtras();
     TestListsApart();
     TestDefaults();
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();
+    TestBloomOwnership();
+    TestColourFilter();
+    TestHdr();
+    TestNetwork();
     TestEpisodesNote();
     TestTvDefaults();
+    TestLauncherLanguage();
+    TestRayTracing();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");

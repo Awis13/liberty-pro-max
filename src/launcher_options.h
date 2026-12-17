@@ -46,27 +46,126 @@ inline const char* OutputCurveFor(NSInteger mode) {
   static const char* const kCurves[] = {nullptr, "bt709", "1.2"};
   return kCurves[std::clamp<NSInteger>(mode, 0, 2)];
 }
+// The timecycle's colour filter (colour_filter.h): 0 unset (the game's own,
+// natural with ray tracing), 1 natural, 2 cool; GTAIV_COLOUR_FILTER for each
+// (nullptr: unset).
+NSString* const kColourFilterKey = @"ColourFilter";
+// Auto HDR (the runtime's auto_hdr.h): 0 off, 1 subtle, 2 balanced, 3
+// vivid; RECOMP_HDR_PEAK, _KNEE and _SATURATION for each (the peak in SDR
+// whites, never above the screen's headroom; nullptr: off).
+NSString* const kHdrKey = @"AutoHdr";
+struct HdrPreset {
+  const char *peak, *knee, *saturation;
+};
+inline const HdrPreset* HdrPresetFor(NSInteger mode) {
+  static const HdrPreset kPresets[] = {{"2.5", "0.6", "0.95"}, {"4", "0.5", "0.95"}, {"6", "0.45", "1"}};
+  mode = std::clamp<NSInteger>(mode, 0, 3);
+  return mode ? &kPresets[mode - 1] : nullptr;
+}
+inline const char* ColourFilterFor(NSInteger mode) {
+  static const char* const kFilters[] = {nullptr, "natural", "cool"};
+  return kFilters[std::clamp<NSInteger>(mode, 0, 2)];
+}
 NSString* const kHudKey = @"PerformanceOverlay";
 NSString* const kSkipKey = @"SkipLauncher";
 NSString* const kSkipIntroKey = @"SkipIntro";
 NSString* const kContinueKey = @"ContinueLastSave";
 // The game in the system's language (YES) or always in English (NO).
 NSString* const kSystemLanguageKey = @"SystemLanguage";
+// The Mac, iPhone and iPad launchers' explicit choice; absent in older versions.
+NSString* const kGameLanguageKey = @"GameLanguage";
+inline NSArray<NSString*>* LauncherLanguageTitles() {
+  return @[ @"Same as the system", @"English", @"French", @"German", @"Italian", @"Spanish", @"Russian" ];
+}
+inline NSString* LauncherLanguageCode(NSInteger index) {
+  return @[ @"system", @"en", @"fr", @"de", @"it", @"es", @"ru" ][std::clamp<NSInteger>(index, 0, 6)];
+}
+inline NSInteger LauncherLanguageIndex(NSUserDefaults* d) {
+  id saved = [d objectForKey:kGameLanguageKey];
+  if (!saved) return [d boolForKey:kSystemLanguageKey] ? 0 : 1;
+  for (NSInteger i = 0; i < 7; ++i)
+    if ([LauncherLanguageCode(i) isEqual:saved]) return i;
+  return 0;
+}
+// Called by the Mac, iPhone and iPad launchers after ApplyOptions. The marker lets an
+// explicit choice win over SETTINGS.CFG, and identifies an override to clear
+// if a relaunched launcher returns to following the system.
+inline void ApplyLauncherLanguage(NSUserDefaults* d) {
+  const NSInteger index = LauncherLanguageIndex(d);
+  if (index == 0) {
+    const char* previous = std::getenv("GTAIV_LAUNCHER_LANGUAGE");
+    if (previous && std::string(previous) == "1") unsetenv("GTAIV_LANG_ID");
+    unsetenv("GTAIV_LAUNCHER_LANGUAGE");
+    setenv("GTAIV_SYSTEM_LANGUAGE", "1", 1);
+    return;
+  }
+  static const char* const ids[] = {"", "0x0409", "0x040C", "0x0407", "0x0410", "0x0C0A", "0x0419"};
+  setenv("GTAIV_LANG_ID", ids[index], 1);
+  setenv("GTAIV_SYSTEM_LANGUAGE", "0", 1);
+  setenv("GTAIV_LAUNCHER_LANGUAGE", "1", 1);
+}
 // The player's mods (mods.cpp).
 NSString* const kModsKey = @"Mods";
+// Network play (xlive's LAN layer): the player's name (empty: this Mac's
+// name) and the hosts to ask directly, beyond this network (empty: none).
+NSString* const kNetLanKey = @"NetworkLAN";  // off: no network play at all
+NSString* const kNetNameKey = @"NetworkName";
+NSString* const kNetHostsKey = @"NetworkHosts";
 // Advanced: 0 the game's own, 1 high.
 NSString* const kShadowsKey = @"ShadowResolution";
 NSString* const kReflectionsKey = @"ReflectionResolution";
+// 0 off, 1 shadows, 2 reflections (and shadows); shown where the GPU
+// traces rays in hardware: x86recomp's RtSupported, runtime/gfx/
+// rt_support.h.
+NSString* const kRayTracingKey = @"RayTracing";
 NSString* const kFastLoadingKey = @"FastLoading";
 NSString* const kFovKey = @"ExtraFieldOfView";  // 0-4: +0, +5, +10, +15, +20 degrees
 NSString* const kStunPunchKey = @"StunPunchAnywhere";
 NSString* const kExecutionsKey = @"ExecutionsAnywhere";
+// GTAIV_ACHIEVEMENT_STYLE. The titles are the launcher's; the keys are the env.
+NSString* const kAchievementStyleKey = @"AchievementStyle";
+inline NSArray<NSString*>* AchievementStyleTitles() {
+  return @[ @"Classic", @"Silver", @"Minimal", @"Glass", @"Gold", @"Crest", @"Card" ];
+}
+inline NSArray<NSString*>* AchievementStyleKeys() {
+  return @[ @"classic", @"silver", @"minimal", @"glass", @"gold", @"crest", @"card" ];
+}
+inline NSInteger AchievementStyleIndex(NSString* key) {
+  const NSUInteger i = [AchievementStyleKeys() indexOfObject:key.lowercaseString ?: @""];
+  return i == NSNotFound ? 0 : NSInteger(i);
+}
+// GTAIV_ACHIEVEMENT_POSITION. Default keeps each style's own corner.
+NSString* const kAchievementPositionKey = @"AchievementPosition";
+inline NSArray<NSString*>* AchievementPositionTitles() {
+  return @[ @"Default", @"Top left", @"Top right", @"Bottom left", @"Bottom right", @"Top centre", @"Bottom centre" ];
+}
+inline NSArray<NSString*>* AchievementPositionKeys() {
+  return @[ @"default", @"top_left", @"top_right", @"bottom_left", @"bottom_right", @"top", @"bottom" ];
+}
+inline NSInteger AchievementPositionIndex(NSString* key) {
+  const NSUInteger i = [AchievementPositionKeys() indexOfObject:key.lowercaseString ?: @""];
+  return i == NSNotFound ? 0 : NSInteger(i);
+}
+
+// Keep the existing Bloom checkbox value for users upgrading the launcher.
+NSString* const kBloomKey = @"Bloom";
+NSString* const kBloomInGameKey = @"BloomInGame";
+
+inline NSInteger BloomSelection(NSUserDefaults* d) {
+  if ([d boolForKey:kBloomInGameKey]) return 2;
+  return [d boolForKey:kBloomKey] ? 1 : 0;
+}
+
+inline void ApplyBloomOwner(NSUserDefaults* d) {
+  if ([d boolForKey:kBloomInGameKey]) setenv("GTAIV_BLOOM_OWNER", "menu", 1);
+  else unsetenv("GTAIV_BLOOM_OWNER");
+}
 
 // Advanced, the community's fixes (community_fixes.cpp, widescreen.cpp):
 // each a checkbox, on unless the player turns it off. Extras, the port's
 // own additions: a tab (Mac) and a section (iPad, iPhone) of their own,
 // off until the player turns them on (but for the episodes' own radio
-// songs, which only matter with the episodes on).
+// songs and Spatial Audio, which are on).
 struct Fix {
   NSString* key;
   const char* env;
@@ -117,6 +216,7 @@ const Fix kFixes[] = {
     {@"CarCameraReturn", "GTAIV_CAR_CAMERA_RETURN", @"Car camera swings back faster with keyboard and mouse"},
     {@"TladBikeCamera", "GTAIV_TLAD_BIKE_CAMERA", @"TLAD: higher bike camera"},
     {@"FusionFixData", "GTAIV_FF_DATA", @"Use FusionFix's mission and model fixes if installed (update folder)"},
+    {@"BundledFusionFix", "GTAIV_FF_BUNDLE", @"Use FusionFix data imported by the Builder", false},
     {@"RunInBackground", "GTAIV_RUN_IN_BACKGROUND", @"Keep running when the window is not in front", false},
     {@"MenuRightClick", "GTAIV_MENU_RIGHT_CLICK", @"Right click goes back in menus and steps an option down"},
     {@"ActionCamera", "GTAIV_ACTION_CAMERA", @"Cinematic camera when vaulting walls and jacking cars"},
@@ -133,6 +233,7 @@ const Fix kFixes[] = {
     {@"SniperMovement", "GTAIV_SNIPER_MOVEMENT", @"Walk while zoomed in with a sniper rifle"},
     {@"RainLighting", "GTAIV_RAIN_LIGHTING", @"Rain lit as on consoles (visible at night)"},
     {@"HeliSearchlights", "GTAIV_HELI_SEARCHLIGHTS", @"Police helicopter searchlights do not flicker"},
+    {@"ShadowReuse", "GTAIV_SHADOW_REUSE", @"Reuse distant sun shadows for one frame at high FPS", false},
     {@"NightShadowResolution", "GTAIV_NIGHT_SHADOW_RESOLUTION", @"The Night Shadows setting changes how sharp night shadows are"},
     {@"NightShadowStable", "GTAIV_NIGHT_SHADOW_STABLE", @"Street lamps keep the shadows of people and cars when the camera turns or cars drive by"},
     {@"CenteredCarCamera", "GTAIV_CENTERED_CAR_CAMERA", @"Car camera centred behind the car", false},
@@ -154,6 +255,7 @@ const Fix kFixes[] = {
     {@"NoStaticCarShadows", "GTAIV_NO_STATIC_CAR_SHADOWS", @"No shadow patch under cars", false},
     {@"NoCutsceneStaticCarShadows", "GTAIV_NO_CUTSCENE_STATIC_CAR_SHADOWS", @"No shadow patch under cars in cutscenes", false},
     {@"HighDetailReflections", "GTAIV_HIGH_DETAIL_REFLECTIONS", @"High detail reflections (heavy for the GPU)", false},
+    {@"ReflectionCulling", "GTAIV_REFLECTION_CULLING", @"Reduce distant scenery in high detail reflections", false},
     {@"ShakeBlurFix", "GTAIV_SHAKE_BLUR_FIX", @"No motion blur flicker while the camera shakes (drunk)"},
     {@"ExtraStreamingMemory", "GTAIV_EXTRA_STREAMING_MEMORY", @"More memory for loading the city", false},
     {@"MenuExtraInfo", "GTAIV_MENU_EXTRA_INFO", @"Pause menu shows the game's version, the archives open and memory use", false},
@@ -193,10 +295,13 @@ const Fix kFixes[] = {
     {@"TurnIndicatorsManual", "GTAIV_TURN_INDICATORS_MANUAL", @"Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators)", false, true},
     {@"RouteIndicators", "GTAIV_TURN_INDICATORS_ROUTE", @"Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand)", false, true},
     {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
+    {@"NowPlaying", "GTAIV_NOW_PLAYING", @"Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes", false, true},
     {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
     {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
+    {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
+    {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
 };
 
 // The options that need the extended shaders (Fix::hidden): not shown, as
@@ -213,7 +318,8 @@ inline bool AdvancedFixShown(const Fix& f) {
 // Mac's own, keeping running behind other windows (iOS suspends an app
 // that is not in front).
 inline bool IpadFixShown(const Fix& f) {
-  return AdvancedFixShown(f) && ![f.key isEqualToString:@"RunInBackground"];
+  return AdvancedFixShown(f) && ![f.key isEqualToString:@"RunInBackground"] &&
+         ![f.key isEqualToString:@"BundledFusionFix"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ShownFixCount() {
   NSInteger n = 0;
@@ -230,7 +336,7 @@ inline const Fix& ShownFix(NSInteger row) {
 // and iPhone the system spatialises the game's stereo itself; main.cpp
 // keeps it off there whatever is stored).
 inline bool IpadExtraShown(const Fix& f) {
-  return f.extra && ![f.key isEqualToString:@"SpatialAudio"];
+  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ExtraCount() {
   NSInteger n = 0;
@@ -329,19 +435,34 @@ NSString* ModsFolder() {
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
 }
 
-// The Apple TV's defaults over those (launcher_ios.mm): it has no settings
-// screen yet, so they are what it plays with. 1920x1080 with SMAA, no
+// The Apple TV's defaults over those (launcher_tvos.mm): its settings
+// screen preserves these earlier defaults: 1920x1080 with SMAA, no
 // performance overlay, the graphics menu's settings applied from the start,
 // and the episodes on, as before they were off by default elsewhere: off,
 // nothing there could turn them on. The phone cheats stay off.
 inline NSDictionary* TvDefaults() {
   return @{kAntiAliasingKey : @1, kHudKey : @NO, @"FixDrawDistance" : @YES, @"Episodes" : @YES};
+}
+
+// Apply before cache inspection can create the first Metal device. Opt in
+// only when requested; turning the option off removes our environment flag.
+inline void ApplyLauncherHud(NSUserDefaults* d) {
+  if ([d boolForKey:kHudKey]) setenv("MTL_HUD_ENABLED", "1", 1);
+  else unsetenv("MTL_HUD_ENABLED");
+}
+
+// The ray tracing choice (kRayTracingKey) as the game gets it and the
+// launchers show it (Off, Shadows, Reflections): the stored value if it is
+// one of 0 (off), 1 (shadows) and 2 (reflections), else 0.
+inline NSInteger RayTracingIndex(NSUserDefaults* d) {
+  const NSInteger v = [d integerForKey:kRayTracingKey];
+  return v >= 0 && v <= 2 ? v : 0;
 }
 
 // The options as the game reads them: environment variables of this process.
@@ -379,6 +500,20 @@ void ApplyOptions(NSUserDefaults* d) {
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
   else
     unsetenv("RECOMP_OUTPUT_CURVE");
+  if (const HdrPreset* hdr = HdrPresetFor([d integerForKey:kHdrKey])) {
+    setenv("RECOMP_HDR", "1", 1);
+    setenv("RECOMP_HDR_PEAK", hdr->peak, 1);
+    setenv("RECOMP_HDR_KNEE", hdr->knee, 1);
+    setenv("RECOMP_HDR_SATURATION", hdr->saturation, 1);
+  } else {
+    // An earlier preset's numbers go too: nothing of it is left set.
+    for (const char* name : {"RECOMP_HDR", "RECOMP_HDR_PEAK", "RECOMP_HDR_KNEE", "RECOMP_HDR_SATURATION"})
+      unsetenv(name);
+  }
+  if (const char* filter = ColourFilterFor([d integerForKey:kColourFilterKey]))
+    setenv("GTAIV_COLOUR_FILTER", filter, 1);
+  else
+    unsetenv("GTAIV_COLOUR_FILTER");
   setenv("MTL_HUD_ENABLED", [d boolForKey:kHudKey] ? "1" : "0", 1);
   setenv("GTAIV_SKIP_INTRO", [d boolForKey:kSkipIntroKey] ? "1" : "0", 1);
   // Render targets made larger (RECOMP_RT_BOOST): the shadow maps (the
@@ -393,13 +528,33 @@ void ApplyOptions(NSUserDefaults* d) {
   else unsetenv("GTAIV_FOV");
   if (boost.empty()) unsetenv("RECOMP_RT_BOOST");
   else setenv("RECOMP_RT_BOOST", boost.substr(0, boost.size() - 1).c_str(), 1);
+  // Ray tracing (GTAIV_RT; RECOMP_RT_BOOST above is render targets): always
+  // written, so that with Off a value from the shell does not reach the game.
+  static const char* const kRayTracing[] = {"off", "shadows", "reflections"};
+  setenv("GTAIV_RT", kRayTracing[RayTracingIndex(d)], 1);
   setenv("GTAIV_CONTINUE", [d boolForKey:kContinueKey] ? "1" : "0", 1);
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);
   setenv("GTAIV_MODS", [d boolForKey:kModsKey] ? "1" : "0", 1);
+  // Network play only when switched on; the name and hosts only then, and
+  // not inherited from the environment the launcher was started in.
+  const bool lan = [d boolForKey:kNetLanKey];
+  setenv("GTAIV_NET_LAN", lan ? "1" : "0", 1);
+  for (NSArray* pair in @[ @[ kNetNameKey, @"GTAIV_NET_NAME" ], @[ kNetHostsKey, @"GTAIV_NET_HOSTS" ] ]) {
+    NSString* v = [[d stringForKey:pair[0]] ?: @""
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (lan && v.length)
+      setenv([pair[1] UTF8String], v.UTF8String, 1);
+    else
+      unsetenv([pair[1] UTF8String]);
+  }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
+  setenv("GTAIV_ACHIEVEMENT_STYLE",
+         AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
+  setenv("GTAIV_ACHIEVEMENT_POSITION",
+         AchievementPositionKeys()[AchievementPositionIndex([d stringForKey:kAchievementPositionKey])].UTF8String, 1);
   for (const ShaderChoice& sc : kShaderChoices) {
     const NSInteger v = std::clamp<NSInteger>([d integerForKey:sc.key], 0, NSInteger(sc.items.count) - 1);
     setenv(sc.env, std::to_string(v).c_str(), 1);

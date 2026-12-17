@@ -29,9 +29,13 @@ enum Run {
     var out: Drain?
     var file: FileHandle?
     if let stdoutFile {
-      FileManager.default.createFile(atPath: stdoutFile, contents: nil)
-      file = FileHandle(forWritingAtPath: stdoutFile)
-      p.standardOutput = file
+      guard FileManager.default.createFile(atPath: stdoutFile, contents: nil),
+            let handle = FileHandle(forWritingAtPath: stdoutFile) else {
+        err.close()
+        return RunResult(status: -1, output: "Could not write \(stdoutFile).")
+      }
+      file = handle
+      p.standardOutput = handle
     } else {
       out = Drain(done)
       p.standardOutput = out!.pipe
@@ -63,8 +67,8 @@ enum Run {
   }
 
   /// The first line a tool prints on stdout, or nil when it fails.
-  static func line(_ exe: String, _ args: [String]) async -> String? {
-    let r = await run(exe, args)
+  static func line(_ exe: String, _ args: [String], env: [String: String] = [:]) async -> String? {
+    let r = await run(exe, args, env: env)
     guard r.ok else { return nil }
     return r.output.split(separator: "\n").first.map(String.init)
   }

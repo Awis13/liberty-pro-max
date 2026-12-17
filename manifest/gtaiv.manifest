@@ -184,6 +184,7 @@ replace 005198E0 Native_005198E0
 replace 0044D930 Native_0044D930
 replace 00A55530 Native_00A55530
 replace 004151B0 Native_004151B0
+replace 00C51E30 Anticull_MarkSections   # the main view's map cells, and those around the camera with RT (src/rt_anticull.h)
 replace 006A0960 Native_006A0960
 replace 00413A60 Native_00413A60
 replace 00414C20 Native_00414C20
@@ -756,7 +757,8 @@ hook 00A700CA 00A700D1   # model lights: dynamic shadows for all (option, off)
 hook 008FB168 008FB170   # car bottom shadow: no 80 m fade (option, on)
 hook 008FB380 008FB387   # car bottom shadow: none / none in cutscenes (options, off)
 # Reflections, motion blur, streaming, menu info (src/render_misc.cpp).
-hook 00C5131F 00C51324   # reflection draw list: every phase's list (high detail reflections)
+hook 00C5131F 00C51324   # high detail reflections: build the reflection's draw list
+hook 00959B55 00959B5B   # use the local list only during the reflection pass
 hook 0096ABCF 0096ABD4   # motion blur mask not set up while the camera shakes
 replace 0040EA20 grcResourceCache_GetAvailableFreeMemory   # extra streaming memory: share by address space used
 hook 00488EE6 00488EEA   # pause menu info line: version / IMG files and streaming memory
@@ -820,9 +822,21 @@ hook 00A60463 00A60468   # player wants to aim: Jump toggles the scope; no aimin
 hook 00A607AC 00A607B1   # the same, second call
 # Tree shadows (src/tree_shadows.cpp).
 hook 00AC68D2 00AC68D7   # tree shadows: IDE instance models (trees, bushes) made base models
+# The lights' shadow atlas not drawn while ray-traced shadows replace it (src/shadows_lights.cpp).
+replace 00C532F0 CRenderPhaseWarpShadow_BuildDrawList   # the lights' shadow atlas's draw list
 # Impostors and cascaded shadows (src/render_misc2.cpp).
 hook 00CA057A 00CA0582   # vehicle impostors by day: no 75 m height cutoff for the second road list (GTAIV_NO_IMPOSTOR_HEIGHT_CUTOFF)
 hook 00CA117B 00CA1183   # vehicle impostors by night: no 75 m height cutoff for the second road list (GTAIV_NO_IMPOSTOR_HEIGHT_CUTOFF)
+hook 008CC106 008CC10B   # ray-traced sun shadows: only the far cascade's casters are drawn (src/rt_cascades.cpp)
+replace 00959FF0 ShadowEntityList   # ray-traced sun shadows: the far cascade's entity lists 0 and 1 left out (src/rt_cascades.cpp)
+hook 008CC0F7 008CC0FC   # ray-traced sun shadows: a nearer cascade's clear of the cascade map not enqueued while its quarter of the atlas holds the empty result (GTAIV_RT_CASCADE_CLEAR_SKIP; src/rt_cascades.cpp)
+hook 008CC1BD 008CC1C2   # the same: the map's copy into the cascade's quarter of the atlas
+replace 008CB160 CascadeDeviceReset   # the same: the cascades' callback after a device reset counted, the nearer cascades drawn in full again
+replace 00A2E9D0 SetRenderLights   # ray tracing: the frame's light list handed to the renderer (src/rt_lights.cpp)
+replace 008FABD0 SirenLights   # ray tracing: a light a turning siren bulb (src/siren_lights.cpp)
+replace 008FA670 SirenLightsOther   # the same, the seventh siren function
+replace 00A6F7B0 AddCorona   # a siren's coronas noted for their lights (src/siren_lights.cpp)
+replace 00A2E5F0 AddLight   # a siren's light above the roof replaced by its bulbs' (src/siren_lights.cpp)
 hook 008C896D 008C896F   # cascade targets: no add esi, esi with FusionFix's cascade fixes unless high resolution shadows (src/ff_shaders.cpp)
 hook 008C89FB 008C8A09   # shadow atlas creation: twice the size with GTAIV_FF_HIGH_RES_SHADOWS (src/ff_shaders.cpp)
 # FusionFix's timecycext and volumetric fog (src/ff_timecycext.cpp).
@@ -856,3 +870,46 @@ replace 008906B0 ExtraContent_LoadAudio   #   the same, the audio lists alone
 hook 0088798D 0088798E   # the game's button textures loaded (push ebp): the other pads' sets beside them (GTAIV_PAD_ICONS)
 replace 00887E80 MenuManager_ReleaseButtonTextures   # the other pad sets released, the game's own given back
 hook 007BC38E 007BC393   # the speaker setting the game mixes by: a surround placement for headphones or stereo while its output is 5.1 (GTAIV_SPATIAL_AUDIO)
+replace 008B07C0 ScriptTexts_NewFrame   # the scripts' texts emptied for the frame; then the radio's song (GTAIV_NOW_PLAYING, now_playing.cpp)
+# The trainer (src/trainer.cpp, GTAIV_TRAINER, off by default).
+replace 00625750 Native_Wait   # WAIT: the trainer runs after the first of each frame, inside a script thread
+replace 00B4D910 Native_IsButtonPressed   # IS_BUTTON_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DC60 Native_IsButtonJustPressed   # IS_BUTTON_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DA90 Native_IsControlPressed   # IS_CONTROL_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DC90 Native_IsControlJustPressed   # IS_CONTROL_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DB50 Native_IsGameKeyboardKeyPressed   # IS_GAME_KEYBOARD_KEY_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DC20 Native_IsGameKeyboardKeyJustPressed   # IS_GAME_KEYBOARD_KEY_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DAE0 Native_IsGameKeyboardNavUpPressed   # IS_GAME_KEYBOARD_NAV_UP_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DBD0 Native_IsGameKeyboardNavDownPressed   # IS_GAME_KEYBOARD_NAV_DOWN_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4D980 Native_IsGameKeyboardNavLeftPressed   # IS_GAME_KEYBOARD_NAV_LEFT_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4DAB0 Native_IsGameKeyboardNavRightPressed   # IS_GAME_KEYBOARD_NAV_RIGHT_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4D930 Native_IsKeyboardKeyPressed   # IS_KEYBOARD_KEY_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+replace 00B4D9F0 Native_IsKeyboardKeyJustPressed   # IS_KEYBOARD_KEY_JUST_PRESSED: nothing pressed for the scripts while the trainer's menu is open
+
+# The optional Bloom preference (src/bloom_menu.cpp). Custom values live
+# outside the game's stock preference and scaler arrays.
+replace 0049BD90 BloomPreferenceName
+hook 0048DB56 0048DB5D
+hook 0048E4B7 0048E4BE
+hook 0049BD38 0049BD3F
+hook 007BEF34 007BEF3B
+hook 007C3F0F 007C3F16
+hook 007C4785 007C478E
+hook 007C9CE4 007C9CEB
+hook 007C9DDB 007C9DE3
+hook 007C9E47 007C9E4E
+hook 007CA193 007CA19A
+hook 007CA1A0 007CA1A7
+
+# A larger CJK glyph atlas for the Japanese font (src/cjk_font.cpp):
+# 4096x4096 with 99 cells to a row, the cell unchanged; Chinese only (language.cpp).
+hook 00884853 00884858   # mov edi, 0x31: the idiv's divisor, the columns
+hook 0088486A 00884872   # movss xmm5, [41/2048]: the cell in u and v
+hook 00884876 0088487E   # mulss xmm1, [1/49]: the value in rows
+hook 008848B5 008848BD   # mulss xmm0, [1/2048]: the row's offset in v
+hook 008848C5 008848CD   #   its 41.0, done by the hook above
+hook 00886506 0088650E   # movss xmm0, [2048.0]: font 2's atlas width
+hook 0088A1ED 0088A1F3   # mov cl,[font]: a CJK string drawn with font 2, before its texture is bound
+hook 00884BC0 00884BC3   # sub esp,0x24: the string-width function, the same font
+hook 00884121 00884128   # mov cl,[slot font]: the menus' per-character width, font 2 for CJK
+hook 00858DE6 00858DF7   # the loading screen's save name: copied wide in Chinese, not through bytes

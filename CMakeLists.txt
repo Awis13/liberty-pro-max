@@ -39,8 +39,15 @@ if(TARGET gtaiv_lifted)
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
     src/pad_feedback.cpp
+    src/now_playing.cpp
     src/spatial_audio.cpp
+    src/rt_cascades.cpp
+    src/rt_lights.cpp
+    src/siren_lights.cpp
     src/community_fixes.cpp
+    src/bloom_menu.cpp
+    src/trainer.cpp
+    src/cjk_font.cpp
     src/high_fps_fixes.cpp
     src/update_folder.cpp
     src/ff_shaders.cpp
@@ -59,6 +66,12 @@ if(TARGET gtaiv_lifted)
   # The game's hot functions translated to C++ by tools/x86n.py from the
   # player's GTAIV.exe (tools/lift.sh writes them to generated/native/).
   target_include_directories(gtaiv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+  target_sources(gtaiv PRIVATE src/achievements.cpp src/achievement_runtime.cpp)
+  if(APPLE)
+    target_sources(gtaiv PRIVATE src/achievement_overlay.mm)
+    target_link_libraries(gtaiv PRIVATE
+      "-framework CoreText" "-framework CoreGraphics" "-framework AudioToolbox")
+  endif()
   target_link_libraries(gtaiv PRIVATE recomp_runtime recomp_dsound recomp_bink
                         recomp_dinput8 recomp_xinput recomp_d3d9 recomp_xlive
                         recomp_dbghelp recomp_wmvcore
@@ -83,8 +96,13 @@ if(TARGET gtaiv_lifted)
       INSTALL_RPATH "@executable_path/Frameworks"
       BUILD_WITH_INSTALL_RPATH ON)
     # The settings screen before the game (Objective-C++, ARC).
-    target_sources(gtaiv PRIVATE src/launcher_ios.mm)
-    set_source_files_properties(src/launcher_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+      target_sources(gtaiv PRIVATE src/launcher_tvos.mm)
+      set_source_files_properties(src/launcher_tvos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    else()
+      target_sources(gtaiv PRIVATE src/launcher_ios.mm)
+      set_source_files_properties(src/launcher_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    endif()
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "tvOS")  # saves through iCloud Drive (tvOS has none)
       target_sources(gtaiv PRIVATE src/save_cloud.mm src/touch_ios.mm)
       set_source_files_properties(src/save_cloud.mm src/touch_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -96,7 +114,7 @@ if(TARGET gtaiv_lifted)
     target_sources(gtaiv PRIVATE src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm)
     set_source_files_properties(src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm
                                 PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(gtaiv PRIVATE "-framework AppKit")
+    target_link_libraries(gtaiv PRIVATE "-framework AppKit" "-framework Metal")  # Metal: runtime/gfx/rt_support.h
     # "Liberty Pro Max.app" next to the plain executable: a bundle that says
     # it is a game (macos/Info.plist), so that macOS turns Game Mode on
     # while it runs full screen in front. Its executable is the same build;
@@ -127,9 +145,21 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_game_args_test tests/game_args_test.cpp src/game_args.cpp)
   target_include_directories(gtaiv_game_args_test PRIVATE src)
   add_test(NAME game_args COMMAND gtaiv_game_args_test)
+  # Now playing: the artist and song out of ZiT's line in each language.
+  add_executable(gtaiv_now_playing_title_test tests/now_playing_title_test.cpp)
+  target_include_directories(gtaiv_now_playing_title_test PRIVATE src)
+  add_test(NAME now_playing_title COMMAND gtaiv_now_playing_title_test)
   add_executable(gtaiv_first_menu_test tests/first_menu_test.cpp)
   target_include_directories(gtaiv_first_menu_test PRIVATE src)
   add_test(NAME first_menu COMMAND gtaiv_first_menu_test)
+  if(APPLE)
+    add_executable(gtaiv_launcher_shader_preparation_test tests/launcher_shader_preparation_test.mm)
+    target_include_directories(gtaiv_launcher_shader_preparation_test PRIVATE src)
+    target_compile_options(gtaiv_launcher_shader_preparation_test PRIVATE -fobjc-arc -std=c++20)
+    target_link_libraries(gtaiv_launcher_shader_preparation_test PRIVATE recomp_gfx "-framework Foundation" "-framework Metal")
+    add_test(NAME launcher_shader_preparation COMMAND gtaiv_launcher_shader_preparation_test)
+    set_tests_properties(launcher_shader_preparation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+  endif()
   add_executable(gtaiv_save_paths_test tests/save_paths_test.cpp)
   target_include_directories(gtaiv_save_paths_test PRIVATE src)
   add_test(NAME save_paths COMMAND gtaiv_save_paths_test)
@@ -148,6 +178,9 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_language_test tests/language_test.cpp)
   target_include_directories(gtaiv_language_test PRIVATE src)
   add_test(NAME language COMMAND gtaiv_language_test)
+  add_executable(gtaiv_title_artwork_test tests/title_artwork_test.cpp)
+  target_include_directories(gtaiv_title_artwork_test PRIVATE src)
+  add_test(NAME title_artwork COMMAND gtaiv_title_artwork_test)
   add_executable(gtaiv_water_surface_test tests/water_surface_test.cpp)
   target_include_directories(gtaiv_water_surface_test PRIVATE src)
   add_test(NAME water_surface COMMAND gtaiv_water_surface_test)
@@ -158,9 +191,125 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_spatial_audio_test tests/spatial_audio_test.cpp)
   target_include_directories(gtaiv_spatial_audio_test PRIVATE src)
   add_test(NAME spatial_audio COMMAND gtaiv_spatial_audio_test)
+  add_executable(gtaiv_achievements_test tests/achievements_test.cpp src/achievements.cpp)
+  target_include_directories(gtaiv_achievements_test PRIVATE src)
+  target_compile_features(gtaiv_achievements_test PRIVATE cxx_std_20)
+  if(NOT MSVC)
+    target_compile_options(gtaiv_achievements_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME achievements COMMAND gtaiv_achievements_test)
   add_executable(gtaiv_episode_files_test tests/episode_files_test.cpp)
   target_include_directories(gtaiv_episode_files_test PRIVATE src)
   add_test(NAME episode_files COMMAND gtaiv_episode_files_test)
+  # Which GTAIV.exe the game starts from and whether it is the supported one
+  # (src/game_exe.h), on files made by the test; the SHA-256 read from
+  # every place it is written (install.sh, tools/lift.sh, the Builder, the
+  # manifest, the README, docs/install-mac.md). game_exe_real: the player's
+  # own GTAIV.exe, skipped without GTAIV_GAME_DIR (the install).
+  # game_exe_start: the built game given a folder without GTAIV.exe, then
+  # one with another file of that name; it says so and exits before the
+  # game is loaded (tests/game_exe_start_test.cmake).
+  add_executable(gtaiv_game_exe_test tests/game_exe_test.cpp)
+  target_include_directories(gtaiv_game_exe_test PRIVATE src)
+  if(APPLE)
+    target_link_libraries(gtaiv_game_exe_test PRIVATE "-framework CoreFoundation")
+  endif()
+  add_test(NAME game_exe COMMAND gtaiv_game_exe_test "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME game_exe_real COMMAND gtaiv_game_exe_test --real)
+  set_tests_properties(game_exe_real PROPERTIES SKIP_RETURN_CODE 77)
+  if(TARGET gtaiv)
+    add_test(NAME game_exe_start
+      COMMAND "${CMAKE_COMMAND}" "-DGTAIV=$<TARGET_FILE:gtaiv>" "-DWORK=${CMAKE_BINARY_DIR}/game_exe_start_test.tmp"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/game_exe_start_test.cmake")
+    set_tests_properties(game_exe_start PROPERTIES TIMEOUT 60)
+  endif()
+  # Ray tracing: the shaders' patches, the lights, the cascades (on synthetic
+  # shaders; on the game's own with GTAIV_GAME_DIR set).
+  # The sun pass's patch for ray-traced shadows (src/sun_shadow_tokens.h), on
+  # a synthetic shader; on the game's own with GTAIV_GAME_DIR set.
+  add_executable(gtaiv_sun_shadow_test tests/sun_shadow_test.cpp)
+  target_include_directories(gtaiv_sun_shadow_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_sun_shadow_test PRIVATE recomp_hlsl)
+  add_test(NAME sun_shadow COMMAND gtaiv_sun_shadow_test)
+  # The forward shaders' cascade lookup replaced by a ray-traced shadow's read
+  # (src/forward_shadow_tokens.h), on a synthetic shader; on the game's own
+  # (all six folders, after the sun pass's patch) with GTAIV_GAME_DIR set.
+  add_executable(gtaiv_forward_shadow_test tests/forward_shadow_test.cpp)
+  target_include_directories(gtaiv_forward_shadow_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_forward_shadow_test PRIVATE recomp_hlsl)
+  add_test(NAME forward_shadow COMMAND gtaiv_forward_shadow_test)
+  # The forward shaders' local lights shadowed by rays
+  # (src/forward_light_tokens.h), on a synthetic shader; on the game's own
+  # (all six folders, in the hook's order) with GTAIV_GAME_DIR set.
+  add_executable(gtaiv_forward_light_test tests/forward_light_test.cpp)
+  target_include_directories(gtaiv_forward_light_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_forward_light_test PRIVATE recomp_hlsl)
+  add_test(NAME forward_light COMMAND gtaiv_forward_light_test)
+  # The shadowed light volumes reading their light's ray-traced shadow mask
+  # (src/light_shadow_tokens.h), on a synthetic shader; on the game's own
+  # (with the sun's and the reflections' patches) with GTAIV_GAME_DIR set.
+  add_executable(gtaiv_light_shadow_test tests/light_shadow_test.cpp)
+  target_include_directories(gtaiv_light_shadow_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_light_shadow_test PRIVATE recomp_hlsl)
+  add_test(NAME light_shadow COMMAND gtaiv_light_shadow_test)
+  # The lighting's reflection term blended with ray-traced reflections
+  # (src/reflection_tokens.h), on a synthetic shader; on the game's own with
+  # GTAIV_GAME_DIR set.
+  add_executable(gtaiv_reflection_test tests/reflection_test.cpp)
+  target_include_directories(gtaiv_reflection_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_reflection_test PRIVATE recomp_hlsl)
+  add_test(NAME reflection COMMAND gtaiv_reflection_test)
+  # occlusion_test: the sun pass's ambient times the traced occlusion
+  # (src/occlusion_tokens.h; the game's shaders with GTAIV_GAME_DIR).
+  add_executable(gtaiv_occlusion_test tests/occlusion_test.cpp)
+  target_include_directories(gtaiv_occlusion_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_compile_features(gtaiv_occlusion_test PRIVATE cxx_std_20)
+  target_link_libraries(gtaiv_occlusion_test PRIVATE recomp_hlsl)
+  add_test(NAME occlusion COMMAND gtaiv_occlusion_test)
+  # The shaders that take part in MetalFX's denoising of the lit scene
+  # (src/denoise_tokens.h), on synthetic shaders; on the game's own with
+  # GTAIV_GAME_DIR set.
+  add_executable(gtaiv_denoise_test tests/denoise_test.cpp)
+  target_include_directories(gtaiv_denoise_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_denoise_test PRIVATE recomp_hlsl)
+  add_test(NAME denoise COMMAND gtaiv_denoise_test)
+  # Vehicle glass tracing its own reflections (src/vehglass_tokens.h), on a
+  # synthetic shader; on the game's own with GTAIV_GAME_DIR set.
+  add_executable(gtaiv_vehglass_test tests/vehglass_test.cpp)
+  target_include_directories(gtaiv_vehglass_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_vehglass_test PRIVATE recomp_hlsl)
+  add_test(NAME vehglass COMMAND gtaiv_vehglass_test)
+  # Which shadow cascades are drawn with ray-traced sun shadows
+  # (src/rt_cascades.h): the mode, the decision, the far cascade's turns, the
+  # entity lists left out, GTAIV_RT_GAME_SHADOWS's default.
+  add_executable(gtaiv_rt_cascades_test tests/rt_cascades_test.cpp)
+  target_include_directories(gtaiv_rt_cascades_test PRIVATE src)
+  add_test(NAME rt_cascades COMMAND gtaiv_rt_cascades_test)
+  # The game's light records as the renderer gets them (src/rt_lights.h):
+  # points, spots and their cones, what is left out, the flags, the key, the
+  # count.
+  add_executable(gtaiv_rt_lights_test tests/rt_lights_test.cpp)
+  target_include_directories(gtaiv_rt_lights_test PRIVATE src "${X86RECOMP_DIR}/src")
+  add_test(NAME rt_lights COMMAND gtaiv_rt_lights_test)
+  # What the game culls while shadows are ray traced (src/rt_anticull.h): the
+  # near rule of the sphere test.
+  add_executable(gtaiv_rt_anticull_test tests/rt_anticull_test.cpp)
+  target_include_directories(gtaiv_rt_anticull_test PRIVATE src)
+  add_test(NAME rt_anticull COMMAND gtaiv_rt_anticull_test)
+  # The local lights the renderer lights itself (src/light_volume_tokens.h):
+  # the pixel classes and models; with GTAIV_GAME_DIR, the deferred
+  # lighting's shaders taken and its light volumes marked.
+  add_executable(gtaiv_light_volume_test tests/light_volume_test.cpp)
+  target_include_directories(gtaiv_light_volume_test PRIVATE src "${X86RECOMP_DIR}/src")
+  add_test(NAME light_volume COMMAND gtaiv_light_volume_test)
+  # The timecycle's natural colour filter (src/colour_filter.h).
+  add_executable(gtaiv_colour_filter_test tests/colour_filter_test.cpp)
+  target_include_directories(gtaiv_colour_filter_test PRIVATE src)
+  add_test(NAME colour_filter COMMAND gtaiv_colour_filter_test)
+  # A siren bulb's light (src/siren_lights.h).
+  add_executable(gtaiv_siren_lights_test tests/siren_lights_test.cpp)
+  target_include_directories(gtaiv_siren_lights_test PRIVATE src)
+  add_test(NAME siren_lights COMMAND gtaiv_siren_lights_test)
   # The tools' Python tests (tests/test_*.py), so that ctest runs them too.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
@@ -172,6 +321,19 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_launcher_options_test PRIVATE -fobjc-arc)
     target_link_libraries(gtaiv_launcher_options_test PRIVATE "-framework Foundation")
     add_test(NAME launcher_options COMMAND gtaiv_launcher_options_test)
+    add_executable(gtaiv_launcher_mobile_options_test tests/launcher_mobile_options_test.mm)
+    target_include_directories(gtaiv_launcher_mobile_options_test PRIVATE src)
+    target_compile_options(gtaiv_launcher_mobile_options_test PRIVATE -fobjc-arc -std=c++20)
+    target_link_libraries(gtaiv_launcher_mobile_options_test PRIVATE "-framework Foundation")
+    add_test(NAME launcher_mobile_options COMMAND gtaiv_launcher_mobile_options_test)
+    # The reason the Mac launcher gives when macOS did not start the game
+    # (src/launch_failure.h), on errors made by the test. The alert that
+    # shows it is not opened.
+    add_executable(gtaiv_launch_failure_test tests/launch_failure_test.mm)
+    target_include_directories(gtaiv_launch_failure_test PRIVATE src)
+    target_compile_options(gtaiv_launch_failure_test PRIVATE -fobjc-arc)
+    target_link_libraries(gtaiv_launch_failure_test PRIVATE "-framework Foundation")
+    add_test(NAME launch_failure COMMAND gtaiv_launch_failure_test)
   endif()
 endif()
 

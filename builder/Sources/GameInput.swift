@@ -7,6 +7,8 @@ struct GameInput: Sendable {
   let needsPatch: Bool
 
   private static let executableName = "GTAIV.exe"
+  /// The episodes' folders, The Lost and Damned and The Ballad of Gay Tony.
+  static let episodeFolders = ["TLAD", "TBoGT"]
   /// Where a built app keeps the executable it was translated from.
   static let bundledExecutablePath = "Contents/Resources/game/GTAIV.exe"
   static let patchURL = URL(string: "https://updates.rockstargames.com/patches/gtaiv/GTA_IV_EFIGS_PATCH_8.exe")!
@@ -48,7 +50,7 @@ struct GameInput: Sendable {
       return GameInput(folder: folder, needsPatch: false)
     }
     if try WindowsFileVersion.read(executable)?.isCompleteEdition == true {
-      for name in ["TLAD", "TBoGT"] {
+      for name in episodeFolders {
         let episode = folder.appendingPathComponent(name)
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: episode.path, isDirectory: &isDirectory),

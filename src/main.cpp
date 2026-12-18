@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "code_mods.h"
 #include "game_args.h"
 #include "game_exe.h"
 #include "language.h"
@@ -344,6 +345,13 @@ int main(int argc, char** argv) {
   game.send_message = GtaivSendMessage;
   // Threads by what they do, not by the game's priorities (threads.cpp).
   game.thread_qos = GtaivThreadQos;
+  // The code mods built in with the game (code_mods.h): the runtime checks
+  // their files, maps them and loads the .asi files at start, a line each,
+  // unless GTAIV_LOAD_MODS=0 (the launcher's "Code mods (.asi)" switch).
+  if (const auto mods = code_mods::BuiltIn(); !mods.empty()) {
+    code_mods::Apply(mods, code_mods::Folder(resources, code_mods::ExecutableDir()), &game);
+    std::fprintf(stderr, "gtaiv: code mods: %s\n", code_mods::Summary(mods).c_str());
+  }
   // The game's reads of its install files: the player's mods first
   // (mods.cpp), then the update folder (update_folder.cpp: FusionFix's data),
   // then the install itself.

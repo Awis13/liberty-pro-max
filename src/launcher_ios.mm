@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "achievements.h"
+#include "code_mods.h"
 #include "launcher_options.h"
 #if !TARGET_OS_TV
 #include "launcher_shader_preparation.h"
@@ -272,10 +273,24 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     cell.accessibilityTraits = UIAccessibilityTraitButton | (self.shaderPreparation.canCompile ? 0 : UIAccessibilityTraitNotEnabled);
     return cell;
   }
-  UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+  // A switch that cannot be used in this app (code mods in one built without
+  // any, code_mods.h) is disabled, with why under its title.
+  const bool fix = ip.section == kFixesSection || (ip.section == kExtrasSection && ip.row < ExtraCount());
+  NSString* unavailable =
+      fix ? UnavailableNote((ip.section == kExtrasSection ? ExtraAt(ip.row) : ShownFix(ip.row)).key,
+                            !code_mods::BuiltIn().empty())
+          : nil;
+  UITableViewCell* cell = [[UITableViewCell alloc]
+        initWithStyle:unavailable ? UITableViewCellStyleSubtitle : UITableViewCellStyleDefault
+      reuseIdentifier:nil];
   cell.selectionStyle = UITableViewCellSelectionStyleNone;
   cell.backgroundColor = [UIColor colorWithWhite:0.11 alpha:1];
   cell.textLabel.numberOfLines = 0;
+  if (unavailable) {
+    cell.detailTextLabel.text = unavailable;
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+  }
   if (ip.section == kExtrasSection && ip.row == ExtraCount()) {
     cell.textLabel.text = @"Achievements";
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -328,6 +343,7 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     }
     UISwitch* sw = [UISwitch new];
     sw.on = [_d boolForKey:key];
+    sw.enabled = !unavailable;
     sw.accessibilityIdentifier = key;
     [sw addTarget:self action:@selector(switched:) forControlEvents:UIControlEventValueChanged];
     cell.accessoryView = sw;

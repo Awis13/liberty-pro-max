@@ -24,6 +24,7 @@ set(X86RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/x86recomp"
 set(DXVK_NATIVE_DIR "" CACHE PATH "dxvk-native install prefix (opt-in d3d9 backend)")
 
 enable_testing()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/code_mods.cmake")
 # GTA IV's lifted code: ThinLTO, and SSE arithmetic as the host's (no
 # NaN-exact checks: the game reads neither NaN payloads nor MXCSR flags).
 # Both measured: 58-69 -> 71-83 fps on the benchmark street with PGO.
@@ -38,6 +39,7 @@ if(TARGET gtaiv_lifted)
   add_executable(gtaiv src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
+    src/code_mods.cpp
     src/pad_feedback.cpp
     src/now_playing.cpp
     src/spatial_audio.cpp
@@ -77,6 +79,12 @@ if(TARGET gtaiv_lifted)
                         recomp_dbghelp recomp_wmvcore
                         recomp_gfx)  # gfx::ExactTargetScope, which src/fixes.cpp holds
   set_target_properties(gtaiv PROPERTIES ENABLE_EXPORTS ON)  # names in fault backtraces
+  # The game folder's code mods (cmake/code_mods.cmake): their list built
+  # into src/code_mods.cpp and the prepared files copied where main.cpp
+  # points the runtime, in every app (Mac, iPad, iPhone, Apple TV). Before
+  # the Mac's app is signed, below.
+  gtaiv_code_mods(gtaiv src/code_mods.cpp "${CMAKE_CURRENT_SOURCE_DIR}/generated/mods"
+                  "${CMAKE_BINARY_DIR}/Liberty Pro Max.app")
   if(APPLE)
     # The system's preferred languages (main.cpp).
     target_link_libraries(gtaiv PRIVATE "-framework CoreFoundation")

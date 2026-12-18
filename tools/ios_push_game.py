@@ -6,9 +6,20 @@ TV, Library/Caches/game) with devicectl.
 
 Only what the port reads goes over (GTAIV.exe, its .cfg, common/, pc/,
 movies/, update/, TLAD/, TBoGT/, index.bin, lang.ini, metadata.dat, commandline.txt, .rpf_key);
-symbolic links are followed. devicectl stages a folder on the Mac's system
-disk before sending it, so a folder is sent in one call only when it is under
-CHUNK bytes; bigger folders are split and their loose files go one by one.
+symbolic links are followed. The code mods (the .asi files of the folder,
+scripts/ and plugins/, and the DLLs they need) stay on the Mac: they are
+built into the app. Their other files (a mod's .ini, say) go over when the
+app has mods built in, as a mod looks for them beside itself in the game
+folder: those of the folders of the modules generated/mods/manifest.json
+lists (MODS_DIR: the folder tools/code_mods.py wrote, by default the
+repository's generated/mods, which the app was built from), below
+scripts/ or plugins/ every file, in the game folder itself only those
+named as a module there (mod.ini beside mod.asi). Never an
+.asi, .dll or .exe, nor a file whose name starts with a dot; with no
+modules listed, nothing more than the game's files. devicectl stages a
+folder on the Mac's system disk before sending it, so a folder is sent in
+one call only when it is under CHUNK bytes; bigger folders are split and
+their loose files go one by one.
 A folder with no files anywhere below it is left out (devicectl cannot copy
 one); a zero-byte file is sent, and a folder that cannot be read is an
 error, not an empty one. Before every call the Mac's free space is checked.
@@ -16,6 +27,7 @@ Finished items are recorded in a state file next to this script's output
 (STATE), so a rerun continues where it stopped. Use the cable: over Wi-Fi it
 crawls.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -26,6 +38,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ENTRIES = [".rpf_key", "commandline.txt", "GTAIV.exe", "GTAIV.exe.cfg", "index.bin",
            "lang.ini", "metadata.dat", "common", "movies", "pc", "update", "TLAD", "TBoGT"]
+CODE = (".asi", ".dll", ".exe")  # a mod's code is built into the app
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CHUNK = 1 << 30          # send a folder whole below 1 GB
 MIN_FREE = 15 << 30      # stop when the Mac has less than 15 GB free
 
@@ -50,6 +64,57 @@ def size_of(path):
 def has_files(path):
     """Whether any file is below path; a folder that cannot be read raises."""
     return any(files for _, _, files in os.walk(path, onerror=unreadable, followlinks=True))
+
+
+class DamagedManifest(Exception):
+    """manifest.json is there but not as tools/code_mods.py writes it."""
+
+
+def modules_built_in(mods):
+    """The names of the modules manifest.json in `mods` lists (where the
+    game sees each, '\\' separators); no manifest: none."""
+    path = os.path.join(mods, "manifest.json")
+    try:
+        with open(path, "rb") as f:
+            names = [module["name"] for module in json.load(f)["modules"]]
+    except FileNotFoundError:
+        return []
+    except (ValueError, KeyError, TypeError) as e:
+        raise DamagedManifest(path) from e
+    if not all(isinstance(n, str) and n for n in names):
+        raise DamagedManifest(path)
+    return names
+
+
+def mod_files(src, mods):
+    """The relative paths of the built-in code mods' other files, for the
+    modules manifest.json in `mods` lists: below each folder (scripts/,
+    plugins/) holding one, every file; in the game folder itself, those
+    named as one there without its extension. No manifest: none."""
+    folders, stems = set(), set()
+    for name in modules_built_in(mods):
+        parts = name.split("\\")   # where the game sees it, as on disk
+        if len(parts) == 1:
+            stems.add(os.path.splitext(parts[0])[0].lower())
+        else:
+            folders.add("/".join(parts[:-1]))
+
+    def wanted(name):
+        return not name.startswith(".") and not name.lower().endswith(CODE)
+
+    game = {e.lower() for e in ENTRIES}
+    out = [name for name in sorted(os.listdir(src))
+           if os.path.splitext(name)[0].lower() in stems and name.lower() not in game
+           and wanted(name) and os.path.isfile(os.path.join(src, name))]
+    for folder in sorted(folders):
+        if not os.path.isdir(os.path.join(src, folder)):
+            continue   # gone from the game folder since the build
+        for root, dirs, files in os.walk(os.path.join(src, folder), onerror=unreadable,
+                                         followlinks=True):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            out += [os.path.relpath(os.path.join(root, name), src)
+                    for name in sorted(files) if wanted(name)]
+    return out
 
 
 def plan(src, rel):
@@ -84,9 +149,15 @@ def main():
             done = set(line.rstrip("\n") for line in f)
     try:
         items = [it for e in ENTRIES if os.path.exists(os.path.join(src, e)) for it in plan(src, e)]
+        mods = os.environ.get("MODS_DIR", os.path.join(REPO, "generated", "mods"))
+        items += [it for rel in mod_files(src, mods) for it in plan(src, rel)]
     except OSError as e:
         print(f"STOP: cannot read {e.filename}: {e.strerror} (give it read access, then run this again)",
               flush=True)
+        sys.exit(1)
+    except DamagedManifest as e:
+        print(f"STOP: {e} is damaged: build the app again (tools/lift.sh, then the build), "
+              "then run this again", flush=True)
         sys.exit(1)
     total = sum(size for _, size in items)
     sent = [sum(size for item, size in items if item in done)]

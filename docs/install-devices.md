@@ -12,7 +12,10 @@ with the iPad connected:
 `install-ios.sh` builds the iPad's libraries (SDL3, FFmpeg, glslang,
 SPIRV-Cross), makes a signing profile with those capabilities, builds the app
 with its icon and installs it, then copies the game's files (15 GB) into it
-over the cable, and your mods if you have any on the Mac.
+over the cable, and your mods if you have any on the Mac. The game
+folder's `.asi` mods that the Mac install built in go into the app too,
+and their other files (a mod's `.ini`, say) go over with the game's
+([Code mods](using.md#code-mods)).
 The first run takes about 40 minutes.
 
 Then open **Liberty Pro Max** on the iPad, check the settings, press

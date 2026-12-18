@@ -153,9 +153,15 @@ final class Engine: ObservableObject {
   // episodes' folder: shown in Finder from the card.
   @Published private(set) var foundGame: URL?
   @Published private(set) var foundEpisodes: URL?
+  // The game folder's code mods the last build took and left out, as the
+  // card says it (CodeMods.cardLines).
+  @Published private(set) var codeMods: [String] = []
   private var selection = UUID()
   /// Remembers the player's game folder for the next start.
   private let remember: (String) -> Void
+  /// Runs the tools of the build steps makeApp takes (Run.tool; the checks
+  /// give stand-ins).
+  private let runner: Runner
   @Published var restoreRadio = false
   @Published var radioOptions = RadioOptions()
   @Published private(set) var radioInput: RadioInput?
@@ -201,8 +207,10 @@ final class Engine: ObservableObject {
   }
 
   init(loadSavedGame: Bool = true,
-       remember: @escaping (String) -> Void = { UserDefaults.standard.set($0, forKey: "GameFolder") }) {
+       remember: @escaping (String) -> Void = { UserDefaults.standard.set($0, forKey: "GameFolder") },
+       runner: @escaping Runner = Run.tool) {
     self.remember = remember
+    self.runner = runner
     if loadSavedGame {
       let saved = UserDefaults.standard.string(forKey: "GameFolder").map { URL(fileURLWithPath: $0) }
       Task { await self.startGame(saved: saved) }
@@ -326,6 +334,7 @@ final class Engine: ObservableObject {
     failure = nil
     foundGame = nil
     foundEpisodes = nil
+    codeMods = []
   }
 
   private func use(_ input: GameInput, card: String) {
@@ -411,6 +420,7 @@ final class Engine: ObservableObject {
     failure = nil
     built = nil
     radioInstalled = false
+    codeMods = []
     log.removeAll()
     buildTask = Task {
       do {
@@ -438,9 +448,7 @@ final class Engine: ObservableObject {
 
   private func runBuild(input: GameInput, patch: URL?, radio: RadioRequest?, fusionFix: URL?) async throws -> URL {
     let work = Engine.work
-    let gen = work.appendingPathComponent("generated")
-    try FileManager.default.createDirectory(at: gen.appendingPathComponent("native"), withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: work.appendingPathComponent("obj"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
     // Room: the translated code, its objects and the app take about 3 GB.
     let gbNeeded: Int64 = radio == nil ? 4 : 7
@@ -487,61 +495,10 @@ final class Engine: ObservableObject {
     defer { restored?.discard() }
     try Task.checkCancellation()
 
-    // 1. The game's code, translated from its x86 to C++.
-    step = "Translating the game's code"
-    progress = -1
-    say("== translating GTAIV.exe")
-    let lift = await Run.run(Kit.path("bin/recomp_lift"),
-                             ["--exe", executable.path, "--symbols", Kit.path("symbols/gtaiv"),
-                              "--manifest", Kit.path("manifest/gtaiv.manifest"), "--out", gen.path],
-                             cwd: game.path)
-    lift.output.split(separator: "\n").suffix(20).forEach { say(String($0)) }
-    try Task.checkCancellation()
-    guard lift.ok else { throw Failure("Translating the game's code failed:\n" + lift.output.suffix(2000)) }
-
-    // 2. Its hottest functions, as plain C++.
-    let natives = try String(contentsOfFile: Kit.path("manifest/native.list"), encoding: .utf8)
-      .split(separator: "\n").map { $0.split(separator: " ").map(String.init) }.filter { $0.count >= 3 }
-    say("== \(natives.count) hot functions")
-    let exe = executable.path
-    try await parallel(natives, label: "Translating the hottest functions") { n in
-      let end = String(format: "%08X", (UInt32(n[1], radix: 16) ?? 0) + 1)
-      let r = await Run.run("/usr/bin/python3", [Kit.path("tools/x86n.py"), n[0], end, n[2]],
-                            env: toolchain.merging(["GTAIV_EXE": exe, "OBJDUMP": objdump]) { $1 },
-                            stdoutFile: gen.appendingPathComponent("native/\(n[0]).inc").path)
-      return r.ok ? nil : "\(n[2]): \(r.output.suffix(800))"
-    }
-
-    // 3. Compiled with the Mac's own compiler.
-    let recipe = try Recipe.load()
-    say("== compiling \(recipe.compile.count) files")
-    try await parallel(recipe.compile, label: "Compiling") { u in
-      let out = u.out.expanded(work: work.path, sdk: sdk)
-      try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
-                                               withIntermediateDirectories: true)
-      let r = await Run.run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) },
-                            env: toolchain)
-      return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
-    }
-
-    // 4. Linked against the kit's runtime.
-    step = "Linking"
-    progress = -1
-    say("== linking")
-    let link = await Run.run("/usr/bin/xcrun", ["clang++"] + recipe.link.map { $0.expanded(work: work.path, sdk: sdk) },
-                             env: toolchain)
-    try Task.checkCancellation()
-    guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
-
-    // 5. The app: the kit's bundle with this executable, signed for this Mac
-    // and without the quarantine a downloaded Builder passes on to its files.
-    step = "Putting the app together"
-    let staged = work.appendingPathComponent(Kit.appName)
-    try await Task.detached {
-      try Engine.assembleApp(at: staged, template: Kit.root.appendingPathComponent("app/\(Kit.appName)"),
-                             binary: work.appendingPathComponent("gtaiv"), fusionData: fusionData,
-                             input: input, executable: executable)
-    }.value
+    // 1 to 5: the app (makeApp), then signed for this Mac and without the
+    // quarantine a downloaded Builder passes on to its files.
+    let staged = try await makeApp(input: input, executable: executable, fusionData: fusionData, work: work,
+                                   toolchain: toolchain, sdk: sdk, objdump: objdump)
     // The game's own logo as the app icon, made here from the player's files
     // (so none ships). A failure keeps the default icon and doesn't stop the build.
     let iconNote = await Task.detached {
@@ -604,11 +561,91 @@ final class Engine: ObservableObject {
     return dest
   }
 
+  /// The build's steps 1 to 5 in `work`: the game's code translated with
+  /// the game folder's code mods, its hottest functions, compiled, linked,
+  /// and the app put together (Liberty Pro Max.app in `work`, returned, not
+  /// signed yet). Its tools are run by `runner`, which the checks replace
+  /// (builder/Checks/CodeModsCheck.swift).
+  func makeApp(input: GameInput, executable: URL, fusionData: URL?, work: URL,
+               toolchain: [String: String], sdk: String, objdump: String) async throws -> URL {
+    let gen = work.appendingPathComponent("generated")
+    let fm = FileManager.default
+    try fm.createDirectory(at: gen.appendingPathComponent("native"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: work.appendingPathComponent("obj"), withIntermediateDirectories: true)
+    let game = input.folder
+    let run = runner
+
+    // 1. The game's code, translated from its x86 to C++, with the game
+    // folder's code mods.
+    if CodeMods.hasAsi(in: game) {
+      step = "Preparing your code mods"
+      progress = -1
+      say("== code mods")
+    }
+    let mods = try await CodeMods.prepare(game: game, generated: gen, env: toolchain, run: run)
+    mods?.output.split(separator: "\n").forEach { say(String($0)) }
+    codeMods = mods?.cardLines ?? []
+    step = "Translating the game's code"
+    progress = -1
+    say("== translating GTAIV.exe")
+    let lift = await run(Kit.path("bin/recomp_lift"),
+                         CodeMods.liftArguments(executable: executable, generated: gen, mods: mods),
+                         game.path, [:], nil)
+    lift.output.split(separator: "\n").suffix(20).forEach { say(String($0)) }
+    try Task.checkCancellation()
+    guard lift.ok else { throw Failure("Translating the game's code failed:\n" + lift.output.suffix(2000)) }
+
+    // 2. Its hottest functions, as plain C++.
+    let natives = try String(contentsOfFile: Kit.path("manifest/native.list"), encoding: .utf8)
+      .split(separator: "\n").map { $0.split(separator: " ").map(String.init) }.filter { $0.count >= 3 }
+    say("== \(natives.count) hot functions")
+    let exe = executable.path
+    try await parallel(natives, label: "Translating the hottest functions") { n in
+      let end = String(format: "%08X", (UInt32(n[1], radix: 16) ?? 0) + 1)
+      let r = await run("/usr/bin/python3", [Kit.path("tools/x86n.py"), n[0], end, n[2]], nil,
+                        toolchain.merging(["GTAIV_EXE": exe, "OBJDUMP": objdump]) { $1 },
+                        gen.appendingPathComponent("native/\(n[0]).inc").path)
+      return r.ok ? nil : "\(n[2]): \(r.output.suffix(800))"
+    }
+
+    // 3. Compiled with the Mac's own compiler.
+    let recipe = try Recipe.load().forLift(in: gen, mods: mods)
+    say("== compiling \(recipe.compile.count) files")
+    try await parallel(recipe.compile, label: "Compiling") { u in
+      let out = u.out.expanded(work: work.path, sdk: sdk)
+      try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
+                                               withIntermediateDirectories: true)
+      let r = await run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) },
+                        nil, toolchain, nil)
+      return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
+    }
+
+    // 4. Linked against the kit's runtime.
+    step = "Linking"
+    progress = -1
+    say("== linking")
+    let link = await run("/usr/bin/xcrun", ["clang++"] + recipe.link.map { $0.expanded(work: work.path, sdk: sdk) },
+                         nil, toolchain, nil)
+    try Task.checkCancellation()
+    guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
+
+    // 5. The app: the kit's bundle with this executable (runBuild then
+    // signs it).
+    step = "Putting the app together"
+    let staged = work.appendingPathComponent(Kit.appName)
+    try await Task.detached {
+      try Engine.assembleApp(at: staged, template: Kit.root.appendingPathComponent("app/\(Kit.appName)"),
+                             binary: work.appendingPathComponent("gtaiv"), fusionData: fusionData,
+                             input: input, executable: executable, codeMods: mods)
+    }.value
+    return staged
+  }
+
   /// The app at `staged`, made anew: the kit's bundle with the linked game,
-  /// the FusionFix data when given and, for a Complete Edition folder, the
-  /// executable the game was translated from.
+  /// the FusionFix data when given, the prepared code mods and, for a
+  /// Complete Edition folder, the executable the game was translated from.
   nonisolated static func assembleApp(at staged: URL, template: URL, binary: URL, fusionData: URL?,
-                                      input: GameInput, executable: URL) throws {
+                                      input: GameInput, executable: URL, codeMods: CodeMods?) throws {
     let fm = FileManager.default
     try? fm.removeItem(at: staged)
     try fm.copyItem(at: template, to: staged)
@@ -620,6 +657,7 @@ final class Engine: ObservableObject {
       try fm.createDirectory(at: resources, withIntermediateDirectories: true)
       try fm.moveItem(at: fusionData, to: resources.appendingPathComponent("fusionfix", isDirectory: true))
     }
+    try CodeMods.install(codeMods, into: staged)
     try input.bundleExecutable(executable, into: staged)
   }
 

@@ -1,8 +1,8 @@
 // launcher_options (src/launcher_options.h): the Extras, their defaults,
 // the lists they stay out of, what the Mac launcher clears once when it
 // moves to storing only changed options, the sharpening and the console
-// gamma as the runtime gets them, and the episodes' note for a game folder
-// on disk.
+// gamma as the runtime gets them, the Code mods (.asi) switch, and the
+// episodes' note for a game folder on disk.
 
 #include "launcher_options.h"
 
@@ -28,13 +28,14 @@ const Fix* Find(NSString* key) {
   return nullptr;
 }
 
-// The iPad's and iPhone's Extras, in the order shown: off, but the
-// episodes' own radio songs. Spatial Audio is an extra of the Mac's only,
-// on by default. Local achievements are off until turned on.
+// The Extras of the iPad, iPhone and Apple TV, in the order shown: off,
+// but the episodes' own radio songs and the code mods. Spatial Audio is an
+// extra of the Mac's only, on by default. Local achievements are off until
+// turned on.
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements", @"CodeMods"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
@@ -50,7 +51,7 @@ void TestExtras() {
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);
     EXPECT([f.key isEqualToString:want[i]]);
-    EXPECT(f.on == [f.key isEqualToString:@"EpisodeRadioOwn"]);
+    EXPECT(f.on == ([f.key isEqualToString:@"EpisodeRadioOwn"] || [f.key isEqualToString:@"CodeMods"]));
     EXPECT(!f.hidden);
   }
 }
@@ -75,6 +76,35 @@ void TestListsApart() {
     EXPECT(![keys containsObject:f.key]);
     [keys addObject:f.key];
   }
+}
+
+// The Code mods (.asi) switch: the runtime's GTAIV_LOAD_MODS (the game's id,
+// "gtaiv", in capitals), on by default, an extra on the Mac's tab and in
+// the list the iPad, iPhone and Apple TV show (IpadExtraShown); off, the
+// game gets 0 and no mod is loaded. In an app built without any it cannot
+// be used, with why; every other switch can, mods or not.
+void TestCodeMods() {
+  const Fix* mods = Find(@"CodeMods");
+  EXPECT(mods && std::strcmp(mods->env, "GTAIV_LOAD_MODS") == 0);
+  EXPECT(mods && mods->extra && mods->on && !mods->hidden);
+  EXPECT(mods && IpadExtraShown(*mods) && !IpadFixShown(*mods) && !AdvancedFixShown(*mods));
+  // Not to be taken for the "Load mods" checkbox (GTAIV_MODS, the mods
+  // folder's files).
+  EXPECT(mods && [mods->title hasPrefix:@"Code mods (.asi): "]);
+  EXPECT(UnavailableNote(@"CodeMods", false).length > 0);
+  EXPECT(UnavailableNote(@"CodeMods", true) == nil);
+  for (const Fix& f : kFixes)
+    if (![f.key isEqualToString:@"CodeMods"]) EXPECT(UnavailableNote(f.key, false) == nil && UnavailableNote(f.key, true) == nil);
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.unused"];
+  RegisterDefaults(d);
+  EXPECT([[d volatileDomainForName:NSRegistrationDomain][@"CodeMods"] isEqual:@YES]);
+  setenv("GTAIV_LOAD_MODS", "0", 1);
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_LOAD_MODS") ?: "") == "1");
+  [d setVolatileDomain:@{@"CodeMods":@NO} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_LOAD_MODS") ?: "") == "0");
+  [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
 // The defaults registered for every option.
@@ -438,6 +468,7 @@ int main() {
     TestExtras();
     TestListsApart();
     TestDefaults();
+    TestCodeMods();
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();

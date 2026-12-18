@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "code_mods.h"
 #include "launcher_mobile_options.h"
 #include "launcher_shader_preparation.h"
 
@@ -32,6 +33,12 @@ std::span<const TvResolution> Resolutions() {
   return modes;
 }
 bool g_play = false;
+
+// Why the switch `key` cannot be used in this app (launcher_options.h); nil
+// when it can.
+NSString* Unavailable(NSString* key) {
+  return UnavailableNote(key, !code_mods::BuiltIn().empty());
+}
 
 NSString* GraphicsHint() {
   return @"Lower resolutions keep 60 fps steadier in busy streets. SMAA smooths edges cheaply; TAA also "
@@ -215,7 +222,8 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 }
 - (void)updateTvCellColors:(UITableViewCell*)cell focused:(BOOL)focused {
   UIColor* color = focused ? UIColor.blackColor : UIColor.whiteColor;
-  const BOOL disabledAction = [cell.accessibilityIdentifier isEqual:@"CompileShaders"] && !self.shaderCompileEnabled;
+  const BOOL disabledAction = ([cell.accessibilityIdentifier isEqual:@"CompileShaders"] && !self.shaderCompileEnabled) ||
+                              Unavailable(cell.accessibilityIdentifier);
   cell.textLabel.textColor = disabledAction && !focused ? [UIColor colorWithWhite:0.45 alpha:1] : color;
   cell.detailTextLabel.textColor = color;
   cell.tintColor = color;
@@ -245,6 +253,7 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
   }
   if ([key isEqual:kTaaSharpeningKey] && !SharpeningApplies([_d integerForKey:kAntiAliasingKey]))
     value = @"Available with TAA";
+  if (Unavailable(key)) value = @"None built in";
   cell.detailTextLabel.text = value;
   cell.accessibilityIdentifier = key;
   cell.accessibilityLabel = row[0];
@@ -300,6 +309,13 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
   if ([key isEqual:kTaaSharpeningKey] && !SharpeningApplies([_d integerForKey:kAntiAliasingKey])) {
     UIAlertController* info = [UIAlertController alertControllerWithTitle:row[0]
         message:@"Choose TAA in Anti-aliasing to adjust sharpening." preferredStyle:UIAlertControllerStyleAlert];
+    [info addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:info animated:YES completion:nil];
+    return;
+  }
+  if (NSString* why = Unavailable(key)) {
+    UIAlertController* info = [UIAlertController alertControllerWithTitle:row[0] message:why
+                                                           preferredStyle:UIAlertControllerStyleAlert];
     [info addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:info animated:YES completion:nil];
     return;

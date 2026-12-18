@@ -248,3 +248,80 @@ enum SteamLibrary {
     a.standardized.path == b.standardized.path
   }
 }
+
+/// Which game folder the Builder starts with, of those found in Steam's folders.
+enum GamePick: Equatable {
+  /// What a folder is to the Builder (GameInput.inspect's judgement).
+  enum Verdict: Equatable {
+    case usable(GameInput)
+    /// A Complete Edition folder without TLAD or TBoGT.
+    case missingEpisodes(MissingEpisode)
+    case unusable
+  }
+
+  /// A game folder found in Steam's folders, as the game's check read it.
+  case found(SteamLibrary.Candidate, GameInput)
+  /// download_depot's base game, its episodes in their own folder beside it.
+  case episodesApart(SteamLibrary.Candidate, folder: URL, episodes: URL)
+  /// A Complete Edition found without TLAD or TBoGT, and none beside it.
+  case missingEpisodes(SteamLibrary.Candidate, MissingEpisode)
+  case none
+
+  static func verdict(_ url: URL) -> Verdict {
+    do {
+      return .usable(try GameInput.inspect(url))
+    } catch let missing as MissingEpisode {
+      return .missingEpisodes(missing)
+    } catch {
+      return .unusable
+    }
+  }
+
+  /// The first usable candidate; else a base game depot whose episodes came
+  /// in their own depot folder beside it; else a Complete Edition found
+  /// without its episodes.
+  static func pick(_ candidates: [SteamLibrary.Candidate], inspect: (URL) -> Verdict) -> GamePick {
+    var apart: GamePick?
+    var missing: GamePick?
+    for candidate in candidates where candidate.kind != .episodesDepot {
+      switch inspect(candidate.folder) {
+      case .usable(let input):
+        return .found(candidate, input)
+      case .missingEpisodes(let without):
+        if apart == nil, candidate.kind == .baseDepot, let episodes = candidates.first(where: {
+          $0.kind == .episodesDepot && SteamLibrary.same($0.source, candidate.source)
+        }) {
+          apart = .episodesApart(candidate, folder: without.folder, episodes: episodes.folder)
+        } else if missing == nil {
+          missing = .missingEpisodes(candidate, without)
+        }
+      case .unusable:
+        continue
+      }
+    }
+    return apart ?? missing ?? .none
+  }
+
+  /// A path as the card shows it: the home folder as ~.
+  static func shown(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
+
+  private static func place(_ candidate: SteamLibrary.Candidate) -> String {
+    candidate.kind == .installed ? "Found in Steam" : "Found in Steam's downloads"
+  }
+
+  /// The card's line for a found game folder.
+  static func foundText(_ candidate: SteamLibrary.Candidate, version: String, folder: URL) -> String {
+    "\(place(candidate)): \(version) at \(shown(folder))"
+  }
+
+  /// The card's message when the episodes are in a folder of their own.
+  static func episodesApartText(folder: URL, episodes: URL) -> String {
+    "Found the game at \(shown(folder)) and its episodes at \(shown(episodes)). "
+      + "Copy TLAD and TBoGT into the game folder, then drop the game folder here or click Choose…"
+  }
+
+  /// The card's message for a Complete Edition found without its episodes.
+  static func missingEpisodesText(_ candidate: SteamLibrary.Candidate, _ missing: MissingEpisode) -> String {
+    "\(place(candidate)): Complete Edition at \(shown(missing.folder)). \(missing.localizedDescription)"
+  }
+}

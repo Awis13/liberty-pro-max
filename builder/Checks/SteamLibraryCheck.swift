@@ -18,6 +18,8 @@ struct SteamLibraryCheck {
     try checkCandidates(root.appendingPathComponent("candidates", isDirectory: true))
     try checkInstallDir(root.appendingPathComponent("installdir", isDirectory: true))
     print("PASS: Steam's libraries, GTA IV's installs and download_depot folders are found in order")
+    try checkPick()
+    print("PASS: the first usable folder found wins; episodes apart and missing episodes are named")
   }
 
   // MARK: KeyValues
@@ -248,6 +250,97 @@ struct SteamLibraryCheck {
                   == [bare.appendingPathComponent("steamapps/common/Grand Theft Auto IV").standardized.path]
                   && found.map(\.kind) == [.installed],
                 "Without a manifest the default folder is found: \(found)")
+  }
+
+  // MARK: The choice
+
+  private static func checkPick() throws {
+    typealias C = SteamLibrary.Candidate
+    let root = URL(fileURLWithPath: "/Steam", isDirectory: true)
+    let bundle = SteamLibrary.bundleFolder(root: root)
+    let installed = C(folder: URL(fileURLWithPath: "/Lib/steamapps/common/Grand Theft Auto IV"),
+                      source: URL(fileURLWithPath: "/Lib"), kind: .installed)
+    let base = C(folder: URL(fileURLWithPath: "/Steam/steamapps/content/app_12210/depot_12211"),
+                 source: root, kind: .baseDepot)
+    let bundleBase = C(folder: bundle.appendingPathComponent("steamapps/content/app_12210/depot_12211"),
+                       source: bundle, kind: .baseDepot)
+    let episodes = C(folder: URL(fileURLWithPath: "/Steam/steamapps/content/app_12210/depot_12212/GTAIV"),
+                     source: root, kind: .episodesDepot)
+    let all = [installed, base, bundleBase, episodes]
+    // The game's check settles on the GTAIV subfolder.
+    func game(_ c: C) -> GameInput { GameInput(folder: c.folder.appendingPathComponent("GTAIV"), needsPatch: true) }
+    func missing(_ c: C) -> MissingEpisode {
+      MissingEpisode(folder: c.folder.appendingPathComponent("GTAIV"), name: "TLAD")
+    }
+
+    /// The pick, and the folders it inspected, with `verdicts` by folder
+    /// (any other: unusable).
+    func run(_ candidates: [C], _ verdicts: [URL: GamePick.Verdict]) -> (GamePick, [URL]) {
+      var asked: [URL] = []
+      let pick = GamePick.pick(candidates) {
+        asked.append($0)
+        return verdicts[$0] ?? .unusable
+      }
+      return (pick, asked)
+    }
+
+    // The first usable candidate, in order, as its check read it; an
+    // episodes' folder is never a game folder.
+    var (pick, asked) = run(all, [base.folder: .usable(game(base)), bundleBase.folder: .usable(game(bundleBase)),
+                                  episodes.folder: .usable(game(episodes))])
+    try require(pick == .found(base, game(base)), "The first usable candidate is taken, its inspected folder used")
+    try require(asked == [installed.folder, base.folder], "Candidates are tried in order until one is usable")
+    (pick, _) = run([episodes], [episodes.folder: .usable(game(episodes))])
+    try require(pick == .none, "The episodes' folder alone is not a game")
+
+    // The base game depot without its episodes, and the episodes beside it.
+    (pick, asked) = run(all, [base.folder: .missingEpisodes(missing(base))])
+    try require(pick == .episodesApart(base, folder: missing(base).folder, episodes: episodes.folder),
+                "Episodes in their own depot folder beside the base game are named: \(pick)")
+    try require(asked == [installed.folder, base.folder, bundleBase.folder],
+                "A usable folder later on is still looked for")
+    (pick, _) = run(all, [base.folder: .missingEpisodes(missing(base)), bundleBase.folder: .usable(game(bundleBase))])
+    try require(pick == .found(bundleBase, game(bundleBase)), "A usable folder wins over episodes apart")
+    // Episodes apart win over a Complete Edition without them that came first.
+    (pick, _) = run(all, [installed.folder: .missingEpisodes(missing(installed)),
+                          base.folder: .missingEpisodes(missing(base))])
+    try require(pick == .episodesApart(base, folder: missing(base).folder, episodes: episodes.folder),
+                "Episodes apart are named before episodes missing: \(pick)")
+    // Not beside it: the episodes under the other content folder. The game
+    // is still named, without its episodes.
+    (pick, _) = run([bundleBase, episodes], [bundleBase.folder: .missingEpisodes(missing(bundleBase))])
+    try require(pick == .missingEpisodes(bundleBase, missing(bundleBase)),
+                "Episodes under another folder are not paired: \(pick)")
+    // A Steam install without episodes is not paired with download_depot's,
+    // even in the same Steam folder.
+    let rootInstall = C(folder: URL(fileURLWithPath: "/Steam/steamapps/common/Grand Theft Auto IV"),
+                        source: root, kind: .installed)
+    (pick, _) = run([rootInstall, episodes], [rootInstall.folder: .missingEpisodes(missing(rootInstall))])
+    try require(pick == .missingEpisodes(rootInstall, missing(rootInstall)),
+                "Only download_depot's base game is paired with its episodes: \(pick)")
+    (pick, _) = run(all, [:])
+    try require(pick == .none, "Nothing usable: no pick")
+    (pick, _) = run([], [:])
+    try require(pick == .none, "Nothing found: no pick")
+
+    // What the card says: the place, the folders, the home folder as ~.
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    let steamGame = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/GTAIV")
+    let found = GamePick.foundText(installed, version: "Complete Edition", folder: steamGame)
+    try require(found == "Found in Steam: Complete Edition at "
+                  + "~/Library/Application Support/Steam/steamapps/common/GTAIV",
+                "A Steam install is named with its folder, the home folder as ~: \(found)")
+    try require(!found.contains(home.path), "The home folder's own path is not shown")
+    try require(GamePick.foundText(base, version: "Complete Edition", folder: base.folder)
+                  == "Found in Steam's downloads: Complete Edition at \(base.folder.path)",
+                "A depot folder is named as Steam's download")
+    let apart = GamePick.episodesApartText(folder: base.folder, episodes: episodes.folder)
+    try require(apart.contains(base.folder.path) && apart.contains(episodes.folder.path)
+                  && apart.contains("TLAD") && apart.contains("TBoGT") && apart.contains("Choose…"),
+                "Episodes apart: both folders, the episodes' folder names and the button are given")
+    let without = GamePick.missingEpisodesText(base, missing(base))
+    try require(without.contains(missing(base).folder.path) && without.hasSuffix(missing(base).localizedDescription),
+                "Episodes missing: the folder found and what it is missing: \(without)")
   }
 
   private static func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {

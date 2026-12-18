@@ -2,7 +2,14 @@
 
 import Foundation
 
-struct GameInput: Sendable {
+/// A Complete Edition folder without an episode's folder (TLAD or TBoGT).
+struct MissingEpisode: LocalizedError, Equatable {
+  let folder: URL
+  let name: String
+  var errorDescription: String? { "The Complete Edition folder is missing \(name)." }
+}
+
+struct GameInput: Sendable, Equatable {
   let folder: URL
   let needsPatch: Bool
 
@@ -55,7 +62,7 @@ struct GameInput: Sendable {
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: episode.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
-          throw Failure("The Complete Edition folder is missing \(name).")
+          throw MissingEpisode(folder: folder, name: name)
         }
       }
       return GameInput(folder: folder, needsPatch: true)

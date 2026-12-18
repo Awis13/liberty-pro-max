@@ -38,8 +38,9 @@
 #include "game_exe.h"
 #include "launch_failure.h"
 #include "launcher_options.h"
+#include "launcher_shader_preparation.h"
+#include "save_cloud_util.h"
 #include "save_paths.h"
-#include "runtime/gfx/prewarm.h"
 #include "runtime/gfx/rt_denoise.h"
 #include "runtime/gfx/rt_support.h"
 
@@ -178,17 +179,15 @@ NSError* Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
   std::exit(1);
 }
 
-// The shaders prepared while the launcher is open (PrewarmCaches): its
-// stop flag, and its end (nil: not started).
-std::atomic<bool> g_prewarm_cancel{false};
-dispatch_semaphore_t g_prewarm_done = nil;
-
-// Stopped, waited for 200 ms at most (it stops within about one compile).
-void StopPrewarm() {
-  if (!g_prewarm_done) return;
-  g_prewarm_cancel = true;
-  if (dispatch_semaphore_wait(g_prewarm_done, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) == 0)
-    dispatch_semaphore_signal(g_prewarm_done);  // (for a second caller)
+// Resolves the active macOS iCloud Drive container Documents path, if any.
+NSString* ActiveMacCloudDocumentsDir() {
+  const char* overrideDir = std::getenv("GTAIV_ICLOUD_DIR");
+  const char* overrideContainer = std::getenv("GTAIV_ICLOUD_CONTAINER");
+  NSString* mobile = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Mobile Documents"];
+  return gtaiv::save_cloud::MacCloudDocumentsDir(
+      (overrideDir && *overrideDir) ? @(overrideDir) : nil,
+      (overrideContainer && *overrideContainer) ? @(overrideContainer) : nil,
+      mobile);
 }
 
 }  // namespace
@@ -487,6 +486,12 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSButton* skip;
 @property(strong) NSButton* play;
 @property(strong) NSTextField* preparing;
+@property(strong) NSProgressIndicator* shaderProgress;
+@property(strong) NSButton* shaderAction;
+@property(strong) NSStackView* shaderRow;
+@property(strong) LpmShaderPreparation* shaderPrep;
+@property BOOL shaderAutoStarted;
+@property(strong) NSTextField* savesSyncNote;
 @property(strong) NSStackView* stack;
 @property(strong) GtaivAchievementsTab* achievementsTab;
 @property(strong) NSButton* netLan;
@@ -604,8 +609,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                                "Your game folder is not changed."];
   self.modsNote.textColor = NSColor.secondaryLabelColor;
   self.modsNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-  // The folder the game reads its saves from (SGTA400 to SGTA414).
+  // The folder the game reads its saves from (SGTA400 to SGTA414), and backups.
   NSButton* savesFolder = [NSButton buttonWithTitle:@"Open Saves Folder" target:self action:@selector(openSaves:)];
+  NSButton* saveBackups = [NSButton buttonWithTitle:@"Open Save Backups" target:self action:@selector(openSaveBackups:)];
+  NSStackView* savesRow = [NSStackView stackViewWithViews:@[ savesFolder, saveBackups ]];
+  self.savesSyncNote = [NSTextField wrappingLabelWithString:@""];
+  self.savesSyncNote.textColor = NSColor.secondaryLabelColor;
+  self.savesSyncNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+  self.savesSyncNote.preferredMaxLayoutWidth = kNoteWidth;
 
   self.denoiseNote = [NSTextField labelWithString:@"Ray tracing uses the GPU's denoiser in its place."];
   self.denoiseNote.textColor = NSColor.secondaryLabelColor;
@@ -632,7 +643,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Mods:"], self.mods ],
     @[ NSGridCell.emptyContentView, modsFolder ],
     @[ NSGridCell.emptyContentView, self.modsNote ],
-    @[ [self label:@"Saves:"], savesFolder ],
+    @[ [self label:@"Saves:"], savesRow ],
+    @[ NSGridCell.emptyContentView, self.savesSyncNote ],
   ]];
   grid.rowSpacing = 10;
   BOOL notch = NO;
@@ -824,14 +836,32 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [spacer setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
   NSStackView* buttons = [NSStackView stackViewWithViews:@[ spacer, quit, self.play ]];
 
-  // The shaders being prepared (StartPrewarm), shown only meanwhile.
+  // The shaders being prepared (LpmShaderPreparation), shown when work is
+  // running or remaining pipelines can be compiled manually.
   self.preparing = [NSTextField labelWithString:@""];
   self.preparing.textColor = NSColor.secondaryLabelColor;
   self.preparing.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-  self.preparing.hidden = YES;
+  self.preparing.lineBreakMode = NSLineBreakByTruncatingTail;
+  [self.preparing setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                           forOrientation:NSLayoutConstraintOrientationHorizontal];
+  self.shaderProgress = [NSProgressIndicator new];
+  self.shaderProgress.indeterminate = NO;
+  self.shaderProgress.minValue = 0;
+  self.shaderProgress.maxValue = 1;
+  self.shaderProgress.controlSize = NSControlSizeSmall;
+  [self.shaderProgress.widthAnchor constraintEqualToConstant:140].active = YES;
+  self.shaderAction = [NSButton buttonWithTitle:@"Stop" target:self action:@selector(shaderActionClicked:)];
+  self.shaderAction.controlSize = NSControlSizeSmall;
+  NSView* shaderSpacer = [NSView new];
+  [shaderSpacer setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                           forOrientation:NSLayoutConstraintOrientationHorizontal];
+  self.shaderRow = [NSStackView stackViewWithViews:@[ self.preparing, shaderSpacer, self.shaderProgress, self.shaderAction ]];
+  self.shaderRow.alignment = NSLayoutAttributeCenterY;
+  self.shaderRow.spacing = 10;
+  self.shaderRow.hidden = YES;
 
   NSStackView* all = [NSStackView
-      stackViewWithViews:@[ title, subtitle, self.tabs, self.problem, self.skip, buttons, self.preparing ]];
+      stackViewWithViews:@[ title, subtitle, self.tabs, self.problem, self.skip, buttons, self.shaderRow ]];
   self.stack = all;
   all.orientation = NSUserInterfaceLayoutOrientationVertical;
   all.alignment = NSLayoutAttributeLeading;
@@ -848,12 +878,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     [all.topAnchor constraintEqualToAnchor:content.topAnchor],
     [all.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
     [buttons.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56],
+    [self.shaderRow.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56],
     [self.tabs.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56],
     [self.tabs.heightAnchor constraintGreaterThanOrEqualToConstant:360],
     [all.widthAnchor constraintEqualToConstant:kWindowWidth],
     [self.folderField.widthAnchor constraintGreaterThanOrEqualToConstant:300],
   ]];
   [self showFolder];
+  [self refreshSaveSyncNote];
   // As tall as its content (the General tab's grid sets the minimum).
   [self.window layoutIfNeeded];
   [self.window setContentSize:all.fittingSize];
@@ -957,13 +989,11 @@ static NSString* DefaultPlayerName() {
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
-// The line under the buttons: `text`, or none (nil). The window grows or
-// shrinks by its height, its top staying where it is.
-- (void)showPreparing:(NSString*)text {
-  const BOOL hide = text == nil;
-  if (!hide) self.preparing.stringValue = text;
-  if (self.preparing.hidden == hide) return;
-  self.preparing.hidden = hide;
+// Shows or hides the shader preparation strip under the buttons, growing or
+// shrinking the window while keeping its top edge fixed.
+- (void)setShaderRowHidden:(BOOL)hide {
+  if (self.shaderRow.hidden == hide) return;
+  self.shaderRow.hidden = hide;
   [self.window layoutIfNeeded];
   NSRect frame = self.window.frame;
   const NSRect content = [self.window contentRectForFrameRect:frame];
@@ -1069,37 +1099,98 @@ static NSString* DefaultPlayerName() {
   [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:saves]];
 }
 
-// If the caches lack shaders earlier runs compiled: compiled again in the
-// background, the count shown under the buttons until done.
+- (void)refreshSaveSyncNote {
+  NSString* cloud = ActiveMacCloudDocumentsDir();
+  if (cloud.length) {
+    NSString* container = cloud.stringByDeletingLastPathComponent.lastPathComponent;
+    self.savesSyncNote.stringValue =
+        [NSString stringWithFormat:@"iCloud Drive save sync active (%@). Replaced saves are backed up.", container];
+  } else {
+    self.savesSyncNote.stringValue =
+        @"No iCloud Drive container found yet; local device-sync backups go to save-backups.";
+  }
+}
+
+- (void)openSaveBackups:(id)sender {
+  NSString* cloud = ActiveMacCloudDocumentsDir();
+  NSString* backups = cloud.length ? [cloud stringByAppendingPathComponent:@"Backups"]
+                                   : [DataFolder() stringByAppendingPathComponent:@"save-backups"];
+  [NSFileManager.defaultManager createDirectoryAtPath:backups withIntermediateDirectories:YES attributes:nil error:nil];
+  [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:backups]];
+}
+
+// Inspects the Metal shader cache and automatically starts compiling missing
+// pipelines once while the launcher is open, with a progress bar and Stop /
+// Compile Shaders button.
 - (void)startPrewarm {
-  g_prewarm_done = dispatch_semaphore_create(0);
-  dispatch_semaphore_t done = g_prewarm_done;
+  self.shaderPrep = [LpmShaderPreparation new];
   __weak GtaivLauncher* weakSelf = self;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    if (!g_prewarm_cancel.load() && recomp::gfx::PrewarmNeeded()) {
-      // The count, shown on the main thread (at most one update waiting).
-      auto shown = std::make_shared<std::atomic<bool>>(false);
-      auto counts = std::make_shared<std::atomic<uint64_t>>(0);
-      recomp::gfx::PrewarmCaches(
-          [weakSelf, shown, counts](size_t n, size_t total, const char*) {
-            counts->store(uint64_t(n) << 32 | uint64_t(total));
-            if (shown->exchange(true)) return;
-            dispatch_async(dispatch_get_main_queue(), ^{
-              shown->store(false);
-              const uint64_t c = counts->load();
-              if (!g_prewarm_cancel.load())
-                [weakSelf showPreparing:[NSString stringWithFormat:@"Preparing shaders… %llu / %llu",
-                                                                   (unsigned long long)(c >> 32),
-                                                                   (unsigned long long)(c & 0xFFFFFFFFu)]];
-            });
-          },
-          g_prewarm_cancel);
+  self.shaderPrep.changed = ^{
+    [weakSelf updateShaderRow];
+  };
+  [self.shaderPrep refresh];
+}
+
+- (void)updateShaderRow {
+  LpmShaderPreparation* prep = self.shaderPrep;
+  if (!prep) return;
+  if (!self.shaderAutoStarted && !prep.checking && prep.canCompile) {
+    self.shaderAutoStarted = YES;
+    [prep start];
+    return;
+  }
+  if (prep.running) {
+    const auto status = prep.status;
+    using Phase = recomp::gfx::PrewarmStatus::Phase;
+    if (prep.cancelling) {
+      self.preparing.stringValue = prep.note;
+    } else if (status.phase == Phase::Shaders && status.functions_total > 0) {
+      self.preparing.stringValue =
+          [NSString stringWithFormat:@"Preparing shaders… %zu / %zu functions (%zu / %zu pipelines)",
+                                     status.functions_done, status.functions_total,
+                                     status.pipelines_ready, status.pipelines_total];
+    } else if (status.phase == Phase::Saving) {
+      self.preparing.stringValue = @"Saving compiled pipelines…";
+    } else if (status.pipelines_total > 0) {
+      self.preparing.stringValue =
+          [NSString stringWithFormat:@"Preparing shaders… %zu / %zu pipelines",
+                                     status.pipelines_ready, status.pipelines_total];
+    } else {
+      self.preparing.stringValue = prep.note;
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf showPreparing:nil];
-    });
-    dispatch_semaphore_signal(done);
-  });
+    self.shaderProgress.hidden = NO;
+    self.shaderProgress.doubleValue =
+        status.pipelines_total ? double(status.pipelines_ready) / double(status.pipelines_total) : 0.0;
+    self.shaderAction.title = prep.cancelling ? @"Stopping…" : @"Stop";
+    self.shaderAction.enabled = !prep.cancelling;
+    [self setShaderRowHidden:NO];
+  } else if (prep.canCompile) {
+    self.preparing.stringValue = prep.note;
+    self.shaderProgress.hidden = YES;
+    self.shaderAction.title = @"Compile Shaders";
+    self.shaderAction.enabled = YES;
+    [self setShaderRowHidden:NO];
+  } else {
+    [self setShaderRowHidden:YES];
+  }
+}
+
+- (void)shaderActionClicked:(id)sender {
+  if (!self.shaderPrep) return;
+  if (self.shaderPrep.running) [self.shaderPrep cancel];
+  else if (self.shaderPrep.canCompile) [self.shaderPrep start];
+}
+
+- (void)stopPrewarmAndWait:(NSTimeInterval)timeout {
+  if (!self.shaderPrep || !self.shaderPrep.running) return;
+  self.play.enabled = NO;
+  self.shaderAction.enabled = NO;
+  [self.shaderPrep cancel];
+  NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+  while (self.shaderPrep.running && deadline.timeIntervalSinceNow > 0) {
+    [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
+                           beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+  }
 }
 
 - (void)finishWithResponse:(NSModalResponse)response {
@@ -1118,7 +1209,7 @@ static NSString* DefaultPlayerName() {
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
   // Accept system quit so logout and shutdown receive a successful reply.
   [self.window orderOut:nil];
-  StopPrewarm();
+  [self.shaderPrep cancel];
   return NSTerminateNow;
 }
 
@@ -1222,8 +1313,11 @@ void RunLauncherIfWanted(int argc, char** argv) {
     [l startPrewarm];
     // A modal session suppresses Command-Q and defers system quit Apple events.
     [NSApp run];
-    StopPrewarm();  // Play or Quit: at once
-    if (l.response != NSModalResponseOK) std::exit(0);
+    if (l.response != NSModalResponseOK) {
+      [l.shaderPrep cancel];
+      std::exit(0);
+    }
+    [l stopPrewarmAndWait:2.0];  // let archive writes drain before launching the game
     [l.window orderOut:nil];
     LaunchFailed(Launch(l.folder, d, args));
   }

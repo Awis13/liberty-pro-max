@@ -41,7 +41,7 @@ For the iPad, the iPhone and the Apple TV, see [Install](#install).
 | **Launcher** | a window with all options before the game | a settings screen with all options and **Play** |
 | **Fixes built in** | about 100 fixes (high frame rate physics, cameras, timers, lights, mirrors, water), each a switch in the launcher | the same |
 | **Extras** | the launcher's Extras tab, off until you turn them on: the episodes (their radio songs kept to their own episode, on), turn indicators, pad icons, DualSense triggers and light bar, Spatial Audio (on), phone cheats, full damage | the same, in the settings screen's Extras section, but Spatial Audio |
-| **More options** | stun punch and executions on anyone, fast loading, continuing the last save, a mods folder, saves shared through iCloud Drive | the same |
+| **More options** | stun punch and executions on anyone, fast loading, continuing the last save, a mods folder, code mods built in with the game (ScriptHook for 1.0.8.0 loads and detects the game), saves shared through iCloud Drive | the same; code mods built in, not tried yet |
 | **Controls** | keyboard and mouse, controllers | touch controls, controllers, keyboard |
 
 The iPad's build also runs on an iPhone (experimental): the same, at the
@@ -349,9 +349,15 @@ folder is not changed, and **Load mods** turns them off.
 The game's own `update` folder is read the same way, so mods already there keep
 working.
 
-Only files are loaded: mods with Windows code (`.asi`, `.dll`) do not run. Mods
-are not part of this project, and it does not supply or support any. Add them
-before `install-ios.sh` to have them on the iPad, iPhone or Apple TV too.
+Mods are not part of this project, and it does not supply or support any. Add
+them before `install-ios.sh` to have them on the iPad, iPhone or Apple TV too.
+
+Some `.asi` mods are translated with the game when you build it: ScriptHook
+for 1.0.8.0 loads and detects the game on the Mac, and scripts and trainers
+built on it are expected to work (a trainer's menu has not been tried yet).
+.NET mods and mods that change the game's code do not work; iv-sdk plugins
+are not recognised and will not work, so remove them from the game folder
+before building. See [Code mods](docs/using.md#code-mods).
 
 ## Fixes and options
 

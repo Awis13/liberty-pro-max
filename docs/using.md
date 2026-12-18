@@ -191,10 +191,63 @@ folder is not changed, and **Load mods** turns them off.
 The game's own `update` folder is read the same way, so mods already there keep
 working.
 
-Liberty Pro Max loads mod data files. Windows `.asi` plugins and `.dll`
-libraries require the Windows game. Get mod data from its original
-distributor. Add mods before `install-ios.sh` to copy them to the iPad,
-iPhone or Apple TV.
+Get mod data from its original distributor. Add mods before
+`install-ios.sh` to copy them to the iPad, iPhone or Apple TV.
+
+### Code mods
+
+Some `.asi` mods are translated with the game when you build it, and then
+run with it. Aru's ScriptHook in its fixed build for 1.0.8.0 loads and
+detects the game on the Mac; scripts and trainers built on it are expected
+to work, but a trainer's menu has not been tried yet. Put `ScriptHook.dll`
+and `ScriptHookHook.dll` (the 1.0.8.0 fix) in the game folder, next to
+`GTAIV.exe`, and the mod's `.asi` with its `.ini` and other files where the
+mod says: the game folder itself, `scripts` or `plugins`. Then build with
+the Builder or `./install.sh`. Both say which mods were built in and which
+were left out, and why, in the same lines (the Builder on its first card):
+
+```
+Code mods: ScriptHook.dll, ScriptHookHook.dll, scripts/Trainer.asi
+Left out: plugins/Managed.asi — it is a .NET mod
+```
+
+The launcher's **Code mods (.asi)** switch, in Extras, turns them off; with
+none built in it is greyed out. Adding, removing or changing a mod needs
+the game built again. The iPad, iPhone and Apple TV app made by
+`install-ios.sh` after that has the same mods built in (not tried on a
+device yet), and their other files are copied to the device with the
+game's.
+
+What does not work, and why:
+
+- .NET mods, ScriptHookDotNet and IV-SDK .NET scripts: .NET code is
+  compiled when it runs, and only x86 code can be translated ahead of time.
+- iv-sdk plugins: the SDK hooks the game by writing jumps into the game's
+  own code at run time, and that code has already been translated. The
+  build does not recognise them, so it does not leave them out: remove
+  them from the game folder before building, as they will not work.
+- FusionFix, ZolikaPatch and XLivelessAddon, which change the game's own
+  code: the same reason, and they are left out by name; the port has
+  FusionFix's and ZolikaPatch's fixes built in. Other mods that change the
+  game's code will not work either.
+- Packed mods and mods that unpack or rewrite their own code at run time:
+  the translation is made from the file as it is on disk.
+- 64-bit DLLs: GTA IV is a 32-bit game.
+- Mods made for the Complete Edition's executable: the game here is always
+  1.0.8.0, also when the Builder starts from a Complete Edition.
+
+The game's log names the mods built in (`gtaiv: code mods: N built in
+(...)`), then gives a line for each `.asi` mod: loaded, or not loaded and
+why. The DLLs they need load with them, with a line only when one cannot.
+ScriptHook writes `ScriptHook.log` into the game
+folder, which the game never changes: the file is in
+`~/Library/Application Support/gtaiv/install` on the Mac, in the app's
+`Documents/gtaiv/install` on the iPad and iPhone and in its
+`Library/Caches/gtaiv/install` on the Apple TV.
+
+So far ScriptHook for 1.0.8.0 has been tried on the Mac, where it loads and
+detects the game version. A trainer's menu, and the iPad, iPhone and Apple
+TV, have not been tried yet.
 
 ## Local achievements
 

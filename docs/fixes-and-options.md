@@ -64,7 +64,8 @@ Builder). Both say in the same lines which mods were built in
 FusionFix, ZolikaPatch and XLivelessAddon, which change the game's own code
 (the port has FusionFix's and ZolikaPatch's fixes built in, and answers
 Games for Windows Live itself). iv-sdk plugins are not recognised and will
-not work: remove them from the game folder before building.
+not work: remove them from the game folder before building ([which mods
+work](using.md#code-mods)).
 
 The game loads them at start, as an ASI loader would. Its log names them
 (`gtaiv: code mods: N built in (...)`), then gives a line for each `.asi`

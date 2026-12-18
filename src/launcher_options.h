@@ -302,11 +302,12 @@ const Fix kFixes[] = {
     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
     {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
     {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
-    // The .asi mods built in (code_mods.h). Not "Load mods" (GTAIV_MODS, the
-    // mods folder's files): the name GTAIV_LOAD_MODS is the runtime's own
+    // The .asi mods built in (code_mods.h); greyed out in an app built
+    // without any (UnavailableNote). Not "Load mods" (GTAIV_MODS, the mods
+    // folder's files): the name GTAIV_LOAD_MODS is the runtime's own
     // (<game id>_LOAD_MODS, x86recomp's hle/kernel32.cpp), which loads no
     // .asi when it is 0.
-    {@"CodeMods", "GTAIV_LOAD_MODS", @"Code mods (.asi): run the .asi mods built into this app with the game (Mac)", true, true},
+    {@"CodeMods", "GTAIV_LOAD_MODS", @"Code mods (.asi): run the .asi mods built into this app with the game", true, true},
 };
 
 // The options that need the extended shaders (Fix::hidden): not shown, as
@@ -336,14 +337,13 @@ inline const Fix& ShownFix(NSInteger row) {
     if (IpadFixShown(f) && row-- == 0) return f;
   return kFixes[0];
 }
-// The Extras section of the iPad and iPhone (launcher_ios.mm): the Mac's
-// Extras tab but Spatial Audio, which only the Mac renders (on the iPad
-// and iPhone the system spatialises the game's stereo itself; main.cpp
-// keeps it off there whatever is stored), and the code mods, which only the
-// Mac's app carries (CMakeLists.txt).
+// The Extras section of the iPad and iPhone (launcher_ios.mm) and of Apple
+// TV (launcher_tvos.mm): the Mac's Extras tab but Spatial Audio, which only
+// the Mac renders (on the iPad and iPhone the system spatialises the game's
+// stereo itself; main.cpp keeps it off there whatever is stored), and the
+// trainer, the Mac's only.
 inline bool IpadExtraShown(const Fix& f) {
-  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"] &&
-         ![f.key isEqualToString:@"CodeMods"];
+  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"];
 }
 inline NSInteger ExtraCount() {
   NSInteger n = 0;
@@ -354,6 +354,15 @@ inline const Fix& ExtraAt(NSInteger row) {
   for (const Fix& f : kFixes)
     if (IpadExtraShown(f) && row-- == 0) return f;
   return kFixes[0];
+}
+
+// Why the switch `key` cannot be used in this app, shown by it, which is
+// greyed out; nil when it can. Code mods in an app built without any
+// (`mods_built_in`: code_mods::BuiltIn() is not empty), on every launcher.
+inline NSString* UnavailableNote(NSString* key, bool mods_built_in) {
+  if ([key isEqualToString:@"CodeMods"] && !mods_built_in)
+    return @"None built in: when this app was built, the game folder had no .asi mods the port can run.";
+  return nil;
 }
 
 // Whether a file is in a game folder (`rel` below it, with backslashes, as

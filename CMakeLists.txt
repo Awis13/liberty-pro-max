@@ -24,6 +24,7 @@ set(X86RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/x86recomp"
 set(DXVK_NATIVE_DIR "" CACHE PATH "dxvk-native install prefix (opt-in d3d9 backend)")
 
 enable_testing()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/code_mods.cmake")
 # GTA IV's lifted code: ThinLTO, and SSE arithmetic as the host's (no
 # NaN-exact checks: the game reads neither NaN payloads nor MXCSR flags).
 # Both measured: 58-69 -> 71-83 fps on the benchmark street with PGO.
@@ -78,48 +79,12 @@ if(TARGET gtaiv_lifted)
                         recomp_dbghelp recomp_wmvcore
                         recomp_gfx)  # gfx::ExactTargetScope, which src/fixes.cpp holds
   set_target_properties(gtaiv PROPERTIES ENABLE_EXPORTS ON)  # names in fault backtraces
-  # The game folder's code mods, which tools/lift.sh prepares into
-  # generated/mods (only when there are some) and lifts with GTAIV.exe: their
-  # list (lifted_dlls.inc) built into src/code_mods.cpp, and the prepared
-  # files (manifest.json's `file`s) copied into mods/ next to the executable
-  # and into the app's Contents/Resources/mods, where main.cpp points the
-  # runtime; built without any, those folders are removed. (Before the app
-  # is signed, below.) Not on iPad, iPhone or Apple TV: their app does not
-  # carry them.
-  if(NOT RECOMP_IOS)
-    set(mods_dir "${CMAKE_CURRENT_SOURCE_DIR}/generated/mods")
-    file(GLOB mods_manifest CONFIGURE_DEPENDS "${mods_dir}/manifest.json")
-    set(mod_files "")
-    if(mods_manifest)
-      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mods_manifest}")
-      file(READ "${mods_manifest}" mods_json)
-      string(JSON mods_count LENGTH "${mods_json}" modules)
-      if(mods_count GREATER 0)
-        math(EXPR mods_last "${mods_count} - 1")
-        foreach(i RANGE ${mods_last})
-          string(JSON f GET "${mods_json}" modules ${i} file)
-          list(APPEND mod_files "${f}")
-        endforeach()
-      endif()
-    endif()
-    set(mods_dests "$<TARGET_FILE_DIR:gtaiv>/mods")
-    if(APPLE)
-      list(APPEND mods_dests "${CMAKE_BINARY_DIR}/Liberty Pro Max.app/Contents/Resources/mods")
-    endif()
-    set(mods_copy "")
-    foreach(d IN LISTS mods_dests)
-      list(APPEND mods_copy COMMAND ${CMAKE_COMMAND} -E rm -rf "${d}")
-      foreach(f IN LISTS mod_files)
-        get_filename_component(sub "${f}" DIRECTORY)
-        list(APPEND mods_copy COMMAND ${CMAKE_COMMAND} -E make_directory "${d}/${sub}"
-                              COMMAND ${CMAKE_COMMAND} -E copy "${mods_dir}/${f}" "${d}/${f}")
-      endforeach()
-    endforeach()
-    if(mod_files)
-      set_property(SOURCE src/code_mods.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTAIV_CODE_MODS)
-    endif()
-    add_custom_command(TARGET gtaiv POST_BUILD ${mods_copy} VERBATIM)
-  endif()
+  # The game folder's code mods (cmake/code_mods.cmake): their list built
+  # into src/code_mods.cpp and the prepared files copied where main.cpp
+  # points the runtime, in every app (Mac, iPad, iPhone, Apple TV). Before
+  # the Mac's app is signed, below.
+  gtaiv_code_mods(gtaiv src/code_mods.cpp "${CMAKE_CURRENT_SOURCE_DIR}/generated/mods"
+                  "${CMAKE_BINARY_DIR}/Liberty Pro Max.app")
   if(APPLE)
     # The system's preferred languages (main.cpp).
     target_link_libraries(gtaiv PRIVATE "-framework CoreFoundation")

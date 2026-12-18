@@ -1,5 +1,5 @@
 // Verify that the Builder builds the game folder's code mods in, as
-// tools/lift.sh and CMakeLists.txt do: with a kit holding the
+// tools/lift.sh and cmake/code_mods.cmake do: with a kit holding the
 // repository's tools/code_mods.py and a lifter that writes down its
 // arguments, a recipe made by builder/make_recipe.py from a build laid out
 // as CMake's, and game folders holding DLLs made by tests/pe_fixture.py.

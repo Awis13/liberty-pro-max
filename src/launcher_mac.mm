@@ -725,11 +725,10 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
         [extraRows addObject:@[ where ]];
       }
       if ([f.key isEqualToString:@"Episodes"]) [extraRows addObject:@[ self.episodesNote ]];
-      // Greyed out in an app built without any (code_mods.h).
-      if ([f.key isEqualToString:@"CodeMods"] && code_mods::BuiltIn().empty()) {
+      // Code mods, greyed out in an app built without any (code_mods.h).
+      if (NSString* why = UnavailableNote(f.key, !code_mods::BuiltIn().empty())) {
         b.enabled = NO;
-        NSTextField* none = [NSTextField wrappingLabelWithString:
-            @"None are built into this app: the game folder had no .asi mods the port can run when it was built."];
+        NSTextField* none = [NSTextField wrappingLabelWithString:why];
         none.textColor = NSColor.secondaryLabelColor;
         none.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
         none.preferredMaxLayoutWidth = kNoteWidth;

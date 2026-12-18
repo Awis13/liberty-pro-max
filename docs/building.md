@@ -28,7 +28,9 @@ For the iPad, after that: `tools/apple_deps.sh`, `cmake --preset iphoneos &&
 cmake --build --preset iphoneos`, then `tools/ios_profile.sh`,
 `tools/make_ios_icon.py`, `tools/ios_bundle.sh <device>` and
 `tools/ios_push_game.py` (each script says what it takes; `install-ios.sh`
-runs them in order). The iPhone takes the same build and the same steps.
+runs them in order). The code mods of `generated/mods/` go into the app's
+own `mods` folder with that build. The iPhone takes the same build and the
+same steps.
 
 For the Apple TV, the same with `PLATFORMS=tvos tools/apple_deps.sh`, the
 preset `appletvos` and `PLATFORM=tvos` for `tools/ios_profile.sh` and

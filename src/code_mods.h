@@ -2,9 +2,10 @@
 // folder and the DLLs they need, which tools/lift.sh prepares
 // (tools/code_mods.py) and lifts with GTAIV.exe. Their list is generated at
 // that time (generated/mods/lifted_dlls.inc, built into code_mods.cpp); the
-// prepared files go into the app's Resources/mods, or the mods folder next
-// to a plain executable (CMakeLists.txt). Plain C++ over the runtime's
-// GameConfig: tests/test_code_mods.py compiles it with a generated list.
+// prepared files go into the app's resources folder's mods, or the mods
+// folder next to a plain executable (cmake/code_mods.cmake). Plain C++
+// over the runtime's GameConfig: tests/test_code_mods.py compiles it with a
+// generated list.
 #pragma once
 
 #include <cstdint>
@@ -32,7 +33,8 @@ std::span<const Mod> BuiltIn();
 std::string ExecutableDir();
 
 // The folder the prepared files are in: Resources/mods in the app
-// (`resources`, the app's resources folder), else `mods` next to the
+// (`resources`, the app's resources folder: game_exe::Resources, the app's
+// own folder on iPad, iPhone and Apple TV), else `mods` next to the
 // executable (`exe_dir`, its folder).
 inline std::string Folder(const std::string& resources, const std::string& exe_dir) {
   return (resources.empty() ? exe_dir : resources) + "/mods";

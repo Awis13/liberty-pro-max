@@ -1,5 +1,5 @@
 // The player's code mods (the game folder's .asi files and the DLLs they
-// need), built in the way tools/lift.sh and CMakeLists.txt build them:
+// need), built in the way tools/lift.sh and cmake/code_mods.cmake build them:
 // prepared by the kit's tools/code_mods.py into generated/mods, lifted with
 // GTAIV.exe in the same recomp_lift run, compiled with the game and copied
 // into the app's Contents/Resources/mods, where the game looks for them.
@@ -105,7 +105,7 @@ struct CodeMods: Equatable {
   }
 
   /// The prepared files (manifest.json's `file`s) in the app's
-  /// Contents/Resources/mods, in their folders, as CMakeLists.txt copies
+  /// Contents/Resources/mods, in their folders, as cmake/code_mods.cmake copies
   /// them; without any, the app has no such folder.
   static func install(_ mods: CodeMods?, into app: URL) throws {
     let fm = FileManager.default
@@ -145,7 +145,7 @@ extension Recipe {
   /// recipe is (CMake's recomp_add_lifted compiles them all; the mods'
   /// functions are in gen_<module>_NNN.cpp) and linked, one it did not
   /// write is left out, and src/code_mods.cpp is compiled with the list
-  /// (GTAIV_CODE_MODS, as CMakeLists.txt defines it). Without: this recipe.
+  /// (GTAIV_CODE_MODS, as cmake/code_mods.cmake defines it). Without: this recipe.
   func forLift(in generated: URL, mods: CodeMods?) throws -> Recipe {
     guard let mods, mods.prepared else { return self }
     let fm = FileManager.default

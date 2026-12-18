@@ -1,6 +1,6 @@
-// The code mods built into this executable (code_mods.h). CMakeLists.txt
-// defines GTAIV_CODE_MODS when tools/lift.sh has prepared some
-// (generated/mods); without it the list is empty.
+// The code mods built into this executable (code_mods.h).
+// cmake/code_mods.cmake defines GTAIV_CODE_MODS when tools/lift.sh has
+// prepared some (generated/mods); without it the list is empty.
 #include "code_mods.h"
 
 #include <climits>

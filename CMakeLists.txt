@@ -201,6 +201,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_episode_files_test tests/episode_files_test.cpp)
   target_include_directories(gtaiv_episode_files_test PRIVATE src)
   add_test(NAME episode_files COMMAND gtaiv_episode_files_test)
+  add_executable(gtaiv_main_pacer_test tests/main_pacer_test.cpp)
+  target_include_directories(gtaiv_main_pacer_test PRIVATE src)
+  target_compile_features(gtaiv_main_pacer_test PRIVATE cxx_std_20)
+  add_test(NAME main_pacer COMMAND gtaiv_main_pacer_test)
   # Which GTAIV.exe the game starts from and whether it is the supported one
   # (src/game_exe.h), on files made by the test; the SHA-256 read from
   # every place it is written (install.sh, tools/lift.sh, the Builder, the

@@ -58,20 +58,20 @@ for supported controllers. Not yet: gyro aiming.
 **Code mods (.asi)** (the Mac's): the `.asi` mods in the game folder (the
 folder itself, `scripts` and `plugins`) and the DLLs they need are
 translated with the game when it is built (`tools/lift.sh`, run by
-`./install.sh`), which says which mods were built in (`Code mods: ...`) and
-which were left out and why (`Left out: <mod> — <why>`): .NET mods, packed
-ones, 64-bit DLLs, and FusionFix, ZolikaPatch and XLivelessAddon, which
-change the game's own code (the port has FusionFix's and ZolikaPatch's
-fixes built in, and answers Games for Windows Live itself). iv-sdk plugins
-are not recognised and will not work: remove them from the game folder
-before building.
+`./install.sh`, or the Builder). Both say in the same lines which mods were
+built in (`Code mods: ...`) and which were left out and why (`Left out:
+<mod> — <why>`): .NET mods, packed ones, 64-bit DLLs, and FusionFix,
+ZolikaPatch and XLivelessAddon, which change the game's own code (the port
+has FusionFix's and ZolikaPatch's fixes built in, and answers Games for
+Windows Live itself). iv-sdk plugins are not recognised and will not work:
+remove them from the game folder before building.
 
 The game loads them at start, as an ASI loader would. Its log names them
 (`gtaiv: code mods: N built in (...)`), then gives a line for each `.asi`
 mod: loaded, or not loaded and why. The DLLs they need load with them,
 with a line only when one cannot. With the switch off they are not loaded;
 built without any, the switch is greyed out. A mod added or changed later
-needs the game built again. The Builder does not build them in.
+needs the game built again.
 
 **Reuse distant sun shadows for one frame at high FPS** is off by default.
 When enabled it keeps the closest shadows up to date every frame.

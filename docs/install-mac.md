@@ -12,7 +12,9 @@ to check Complete Edition detection, rejection of malformed executables,
 that a Complete Edition app carries the build's executable and the game
 folder's is left unchanged,
 the radio preset mappings, build readiness with radio disabled, the
-choice of developer tools and where the Builder looks for a Steam install.
+choice of developer tools, where the Builder looks for a Steam install, and
+how it builds the game folder's code mods in (`.asi` files, see
+[Code mods](using.md#code-mods)).
 The checks use test data in place of game files and radio archives.
 
 ### Complete Edition with the Builder

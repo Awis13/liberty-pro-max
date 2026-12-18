@@ -3,13 +3,22 @@
 
 import Foundation
 
-struct RunResult {
+struct RunResult: Sendable {
   let status: Int32
   let output: String
   var ok: Bool { status == 0 }
 }
 
+/// Runs a tool as Run.run does (executable, arguments, working folder,
+/// environment, stdout file): the build's steps go through one, which the
+/// checks replace with stand-ins.
+typealias Runner = @Sendable (_ exe: String, _ args: [String], _ cwd: String?, _ env: [String: String],
+                              _ stdoutFile: String?) async -> RunResult
+
 enum Run {
+  /// Run.run as a Runner.
+  static let tool: Runner = { await run($0, $1, cwd: $2, env: $3, stdoutFile: $4) }
+
   /// Runs `exe` with `args`: its stdout and stderr are returned (stdout
   /// first), or stdout goes to `stdoutFile` when given.
   static func run(_ exe: String, _ args: [String], cwd: String? = nil, env: [String: String] = [:],

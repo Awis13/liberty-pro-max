@@ -2,7 +2,9 @@
 // builder/make_builder.sh:
 //   bin/recomp_lift                   the lifter
 //   tools/x86n.py                     the hot-function translator
+//   tools/code_mods.py                prepares the player's code mods
 //   symbols/, manifest/               what the lifter reads
+//   manifest/provided_dlls.txt        the DLLs the runtime provides (code_mods.py)
 //   src/, include/                    the port's and the runtime's sources
 //   app/Liberty Pro Max.app           the app without its executable
 //   recipe.json                       how to compile and link the game
@@ -13,7 +15,11 @@
 import Foundation
 
 enum Kit {
-  static var root: URL { Bundle.main.resourceURL!.appendingPathComponent("kit") }
+  // BUILDER_KIT: another kit (the checks).
+  static var root: URL {
+    ProcessInfo.processInfo.environment["BUILDER_KIT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? Bundle.main.resourceURL!.appendingPathComponent("kit")
+  }
   static func path(_ rel: String) -> String { root.appendingPathComponent(rel).path }
 
   /// SHA-256 of GTAIV.exe 1.0.8.0, the one version the port supports.
@@ -27,8 +33,8 @@ enum Kit {
 /// The compile and link steps, captured from the reference build with
 /// placeholders: @KIT@ (the kit), @WORK@ (the work folder), @SDK@ (the
 /// macOS SDK of the player's Command Line Tools).
-struct Recipe: Decodable {
-  struct Unit: Decodable {
+struct Recipe: Decodable, Equatable {
+  struct Unit: Decodable, Equatable {
     let src: String
     let out: String
     let args: [String]

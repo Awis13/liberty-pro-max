@@ -252,7 +252,7 @@ struct GameInputCheck {
     let app = root.appendingPathComponent("Built.app")
     let carried = app.appendingPathComponent("Contents/Resources/game/GTAIV.exe")
     try Engine.assembleApp(at: app, template: template, binary: binary, fusionData: fusion,
-                           input: input, executable: extracted)
+                           input: input, executable: extracted, codeMods: nil)
     try require(Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")) == plist
                   && Data(contentsOf: app.appendingPathComponent("Contents/MacOS/gtaiv")) == linked,
                 "The app is the kit's bundle with the linked game")
@@ -268,7 +268,7 @@ struct GameInputCheck {
     let second = Data("second build, longer".utf8)
     try second.write(to: extracted)
     try Engine.assembleApp(at: app, template: template, binary: binary, fusionData: nil,
-                           input: input, executable: extracted)
+                           input: input, executable: extracted, codeMods: nil)
     try require(Data(contentsOf: carried) == second, "A later build carries its own executable")
     try require(Data(contentsOf: own) == ownBytes,
                 "The Complete Edition executable stays intact")
@@ -276,7 +276,7 @@ struct GameInputCheck {
     // From a folder with GTAIV.exe 1.0.8.0, over that same app: no copy left.
     let stock = GameInput(folder: input.folder, needsPatch: false)
     try Engine.assembleApp(at: app, template: template, binary: binary, fusionData: nil,
-                           input: stock, executable: own)
+                           input: stock, executable: own, codeMods: nil)
     try require(Data(contentsOf: app.appendingPathComponent("Contents/MacOS/gtaiv")) == linked,
                 "The app from GTAIV.exe 1.0.8.0 has the linked game")
     try require(try fm.contentsOfDirectory(atPath: app.appendingPathComponent("Contents").path)

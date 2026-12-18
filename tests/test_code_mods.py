@@ -861,6 +861,84 @@ class RuntimeFactsTests(unittest.TestCase):
             self.assertNotIn(dll, got)
 
 
+@unittest.skipUnless((ROOT / 'vendor/x86recomp/src/runtime').is_dir(), 'no x86recomp')
+class ProvidedListTests(unittest.TestCase):
+    """--list-provided, which builder/make_builder.sh puts in the Builder's
+    kit, and --provided, which the Builder prepares the mods with."""
+
+    def run_main(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(code_mods.main([str(a) for a in args]), 0)
+        return out.getvalue()
+
+    def listed(self):
+        return self.run_main('--list-provided')
+
+    def test_list_is_the_runtimes(self):
+        lines = self.listed().splitlines()
+        want = code_mods.provided_dlls(ROOT / 'vendor/x86recomp', ROOT / 'CMakeLists.txt')
+        self.assertEqual(lines, sorted(want))
+        self.assertIn('kernel32.dll', lines)
+
+    def game(self):
+        g = Game(self)
+        g.add('scripts/x.asi', plain_asi(imports=[('D3D9.dll', ['Direct3DCreate9']), ('helper.dll', ['Go'])]))
+        g.add('scripts/helper.dll', plain_asi(exports=[('Go', TEXT)]))
+        return g
+
+    def test_prepared_from_the_list_as_from_the_runtime(self):
+        g = self.game()
+        listing = Path(g.tmp.name) / 'provided.txt'
+        listing.write_text(self.listed())
+        self.run_main(g.dir, g.out)
+        self.run_main(g.dir, Path(g.tmp.name) / 'kit-out', '--provided', listing)
+        m = json.loads((g.out / 'manifest.json').read_text())
+        self.assertEqual([e['name'] for e in m['modules']], ['scripts\\helper.dll', 'scripts\\x.asi'])
+        for f in ('manifest.json', 'modules.tsv', 'lifted_dlls.inc'):
+            self.assertEqual((Path(g.tmp.name) / 'kit-out' / f).read_bytes(), (g.out / f).read_bytes(), f)
+
+    def test_the_list_decides_what_is_provided(self):
+        g = self.game()
+        listing = Path(g.tmp.name) / 'provided.txt'
+        listing.write_text(''.join(l + '\n' for l in self.listed().splitlines() if l != 'd3d9.dll'))
+        self.run_main(g.dir, g.out, '--provided', listing)
+        m = json.loads((g.out / 'manifest.json').read_text())
+        self.assertEqual(m['modules'], [])
+        self.assertIn('needs D3D9.dll', dict((e['name'], e['why']) for e in m['left_out'])['scripts\\x.asi'])
+
+    def test_a_list_without_the_runtimes_dlls_is_refused(self):
+        g = self.game()
+        listing = Path(g.tmp.name) / 'provided.txt'
+        listing.write_text('d3d9.dll\n')
+        with self.assertRaises(SystemExit) as e:
+            self.run_main(g.dir, g.out, '--provided', listing)
+        self.assertEqual(str(e.exception.code), '%s is damaged: it does not list the DLLs the port '
+                         'provides (no kernel32.dll)' % listing)
+        with self.assertRaises(SystemExit) as e:
+            self.run_main(g.dir, g.out, '--provided', listing.with_name('gone.txt'))
+        self.assertIn('cannot read the list of the DLLs the port provides', str(e.exception.code))
+        self.assertFalse(g.out.exists())
+
+    def test_a_folder_without_the_runtime_is_refused(self):
+        g = self.game()
+        with self.assertRaises(SystemExit) as e:
+            self.run_main(g.dir, g.out, '--runtime', g.dir)
+        self.assertEqual(str(e.exception.code), '%s does not hold the x86recomp runtime the game is '
+                         'built with (no DLL handlers found): the runtime is missing or incomplete'
+                         % g.dir)
+        self.assertFalse(g.out.exists())
+
+    def test_folders_or_the_listing_not_both(self):
+        g = self.game()
+        for args in ((), (g.dir,), ('--list-provided', g.dir, g.out), ('--list-provided', '--provided', 'x')):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as e:
+                    code_mods.main([str(a) for a in args])
+                self.assertEqual(e.exception.code, 2)
+        self.assertFalse(g.out.exists())
+
+
 CXX = os.environ.get('CXX') or shutil.which('c++') or shutil.which('clang++')
 
 # Lists what src/code_mods.cpp gives the runtime: GameConfig as main.cpp

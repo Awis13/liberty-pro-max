@@ -12,7 +12,7 @@
 #   1. SDL3, FFmpeg, glslang, SPIRV-Cross for macOS from source
 #      (tools/apple_deps.sh, PLATFORMS=macos): no Homebrew in what ships;
 #   2. the reference build against them (out/kit): lifter, runtime, game;
-#   3. the kit: lifter, x86n.py, symbols, manifest, the port's and the
+#   3. the kit: lifter, x86n.py, code_mods.py, symbols, manifest, the port's and the
 #      runtime's sources, static libraries, the app without its executable,
 #      and the recipe (builder/make_recipe.py);
 #   4. the Builder (SwiftUI) with the kit in its Resources, signed
@@ -58,7 +58,7 @@ PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR= cmake -S . -B $kit
   -DRECOMP_LTO=ON -DRECOMP_SSE_HOST=ON -DRECOMP_HOST_CPU=apple-m1 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > /dev/null
 cmake --build $kitbuild --target recomp_lift
 # (Without this machine's code mods: the recipe compiles what this lift
-# writes, and the Builder lifts GTAIV.exe alone.)
+# writes; the Builder adds the player's to it, CodeMods.swift.)
 GTAIV_CODE_MODS=0 LIFTER=$kitbuild/x86recomp/tools/lifter/recomp_lift tools/lift.sh
 cmake -S . -B $kitbuild > /dev/null  # the lifted files listed
 cmake --build $kitbuild
@@ -72,8 +72,10 @@ say "Kit"
 kit=$outdir/kit
 rm -rf $outdir && mkdir -p $kit/bin $kit/tools $kit/manifest $kit/include $kit/lib $kit/app
 cp $kitbuild/x86recomp/tools/lifter/recomp_lift $kit/bin/
-cp tools/x86n.py $kit/tools/
+cp tools/x86n.py tools/code_mods.py $kit/tools/
 cp manifest/gtaiv.manifest manifest/native.list $kit/manifest/
+# The DLLs this runtime provides, which code_mods.py does not lift.
+python3 -I tools/code_mods.py --list-provided > $kit/manifest/provided_dlls.txt
 cp -R symbols $kit/symbols
 cp -R src $kit/src
 rsync -a vendor/x86recomp/src/ $kit/include/runtime/  # headers, and lifted_table.cpp

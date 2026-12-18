@@ -81,6 +81,10 @@ struct ContentView: View {
       }
 
       Card(number: 1, title: "Your game", state: engine.game) {
+        ForEach(Array(engine.codeMods.enumerated()), id: \.offset) { _, line in
+          Text(line).font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
         DropZone(text: "Drop the Grand Theft Auto IV folder (or GTAIV.exe) here",
                  symbol: "folder.badge.plus") { url in
           Task { await engine.setGame(url) }

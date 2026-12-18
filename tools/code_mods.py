@@ -2,7 +2,8 @@
 """Prepares the player's code mods (.asi files and the DLLs they need) to be
 lifted with the game.
 
-Usage: python3 -I tools/code_mods.py GAME_DIR OUT_DIR [--runtime DIR]
+Usage: python3 -I tools/code_mods.py GAME_DIR OUT_DIR [--runtime DIR | --provided FILE]
+       python3 -I tools/code_mods.py --list-provided [--runtime DIR]
 
 GAME_DIR: the game folder. Its .asi files are taken from the folder itself,
 scripts/ and plugins/ (names in any case), as ASI loaders do, with the DLLs
@@ -27,6 +28,9 @@ detail.
 --runtime: x86recomp's source folder (default: vendor/x86recomp): the DLLs
 the port provides are those its HLE libraries that the game links
 register handlers for.
+--list-provided: prints those DLLs, one per line; --provided FILE: takes them
+from such a list instead (the Builder's kit, which has no x86recomp
+sources).
 
 Each DLL gets a base of its own (its preferred one when free) and is
 rebased there with its relocations: lifted code has its addresses compiled
@@ -952,14 +956,36 @@ def details(manifest):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('game')
-    ap.add_argument('out')
+    ap.add_argument('game', nargs='?')
+    ap.add_argument('out', nargs='?')
     repo = Path(__file__).resolve().parents[1]
     ap.add_argument('--runtime', default=str(repo / 'vendor' / 'x86recomp'))
+    ap.add_argument('--provided')
+    ap.add_argument('--list-provided', action='store_true')
     a = ap.parse_args(argv)
-    provided = provided_dlls(a.runtime, repo / 'CMakeLists.txt')
-    if 'kernel32.dll' not in provided:
-        raise SystemExit('%s: no HLE registrations found (is it x86recomp?)' % a.runtime)
+    if a.list_provided != (a.game is None or a.out is None) or (a.list_provided and a.provided):
+        ap.error('give GAME_DIR and OUT_DIR, or --list-provided alone')
+    if a.provided:
+        try:
+            provided = {normalise_dll(n) for n in Path(a.provided).read_text().split()}
+        except (OSError, UnicodeDecodeError) as e:
+            raise SystemExit('cannot read the list of the DLLs the port provides, %s: %s'
+                             % (a.provided, getattr(e, 'strerror', None) or e))
+        if 'kernel32.dll' not in provided:
+            raise SystemExit('%s is damaged: it does not list the DLLs the port provides '
+                             '(no kernel32.dll)' % a.provided)
+    else:
+        try:
+            provided = provided_dlls(a.runtime, repo / 'CMakeLists.txt')
+        except OSError:
+            provided = set()
+        if 'kernel32.dll' not in provided:
+            raise SystemExit('%s does not hold the x86recomp runtime the game is built with '
+                             '(no DLL handlers found): the runtime is missing or incomplete'
+                             % a.runtime)
+    if a.list_provided:
+        sys.stdout.write(''.join(n + '\n' for n in sorted(provided)))
+        return 0
     try:
         manifest = prepare(a.game, a.out, provided)
     except OutNotEmpty as e:

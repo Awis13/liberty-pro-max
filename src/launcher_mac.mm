@@ -35,6 +35,7 @@
 
 #include "achievement_overlay.h"
 #include "achievements.h"
+#include "code_mods.h"
 #include "game_exe.h"
 #include "launch_failure.h"
 #include "launcher_options.h"
@@ -724,6 +725,16 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
         [extraRows addObject:@[ where ]];
       }
       if ([f.key isEqualToString:@"Episodes"]) [extraRows addObject:@[ self.episodesNote ]];
+      // Greyed out in an app built without any (code_mods.h).
+      if ([f.key isEqualToString:@"CodeMods"] && code_mods::BuiltIn().empty()) {
+        b.enabled = NO;
+        NSTextField* none = [NSTextField wrappingLabelWithString:
+            @"None are built into this app: the game folder had no .asi mods the port can run when it was built."];
+        none.textColor = NSColor.secondaryLabelColor;
+        none.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        none.preferredMaxLayoutWidth = kNoteWidth;
+        [extraRows addObject:@[ none ]];
+      }
     } else if (AdvancedFixShown(f)) {
       [rows addObject:@[ fixesLabelled ? NSGridCell.emptyContentView : [self label:@"Fixes:"], b ]];
       fixesLabelled = YES;

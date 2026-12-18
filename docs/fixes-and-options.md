@@ -55,6 +55,24 @@ pad by cable and by Bluetooth on the Mac, and through the system's controller
 support on the iPad and iPhone. On Apple TV, it can be enabled in Extras
 for supported controllers. Not yet: gyro aiming.
 
+**Code mods (.asi)** (the Mac's): the `.asi` mods in the game folder (the
+folder itself, `scripts` and `plugins`) and the DLLs they need are
+translated with the game when it is built (`tools/lift.sh`, run by
+`./install.sh`), which says which mods were built in (`Code mods: ...`) and
+which were left out and why (`Left out: <mod> — <why>`): .NET mods, packed
+ones, 64-bit DLLs, and FusionFix, ZolikaPatch and XLivelessAddon, which
+change the game's own code (the port has FusionFix's and ZolikaPatch's
+fixes built in, and answers Games for Windows Live itself). iv-sdk plugins
+are not recognised and will not work: remove them from the game folder
+before building.
+
+The game loads them at start, as an ASI loader would. Its log names them
+(`gtaiv: code mods: N built in (...)`), then gives a line for each `.asi`
+mod: loaded, or not loaded and why. The DLLs they need load with them,
+with a line only when one cannot. With the switch off they are not loaded;
+built without any, the switch is greyed out. A mod added or changed later
+needs the game built again. The Builder does not build them in.
+
 **Reuse distant sun shadows for one frame at high FPS** is off by default.
 When enabled it keeps the closest shadows up to date every frame.
 It alternates updates to the
@@ -140,7 +158,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-114 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+115 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -306,6 +324,7 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5 | off |
 | Achievements (local) | off |
 | Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac) | off |
+| Code mods (.asi): run the .asi mods built into this app with the game (Mac) | on |
 
 <!-- fixes:end -->
 

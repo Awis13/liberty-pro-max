@@ -57,7 +57,9 @@ PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR= cmake -S . -B $kit
   -DRECOMP_LLVM_ROOT=/opt/homebrew/opt/llvm@22 -DRECOMP_LLVM_DEMANGLE_SRC=$w/src/llvm-demangle \
   -DRECOMP_LTO=ON -DRECOMP_SSE_HOST=ON -DRECOMP_HOST_CPU=apple-m1 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > /dev/null
 cmake --build $kitbuild --target recomp_lift
-LIFTER=$kitbuild/x86recomp/tools/lifter/recomp_lift tools/lift.sh
+# (Without this machine's code mods: the recipe compiles what this lift
+# writes, and the Builder lifts GTAIV.exe alone.)
+GTAIV_CODE_MODS=0 LIFTER=$kitbuild/x86recomp/tools/lifter/recomp_lift tools/lift.sh
 cmake -S . -B $kitbuild > /dev/null  # the lifted files listed
 cmake --build $kitbuild
 for f in $kitbuild/x86recomp/*.dylib $kitbuild/x86recomp/tools/lifter/recomp_lift; do

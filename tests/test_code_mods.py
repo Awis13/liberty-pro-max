@@ -7,7 +7,10 @@ Tests on the player's own files run in the repository's test command too
                             ScriptHookHook.dll for 1.0.8.0: the pair prepared
                             (RealScriptHookTests);
   CODE_MODS_OUT             a new or empty folder to prepare that pair into
-                            and keep (otherwise a temporary one).
+                            and keep (otherwise a temporary one);
+  GTAIV_GAME_DIR            the game folder, with GTAIV.exe 1.0.8.0:
+                            tools/lift.sh run with it and a lifter that
+                            writes down its arguments (LiftScriptTests).
 """
 import contextlib
 import hashlib
@@ -17,7 +20,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -726,7 +731,11 @@ class OutputTests(unittest.TestCase):
 
         first, second = tree(g.out), tree(g.out.parent / 'again')
         self.assertEqual(first, second)
-        self.assertEqual(len(first), 1 + 2 * 4)
+        # manifest.json, lifted_dlls.inc and modules.tsv, then each module's
+        # DLL and its three lifter inputs.
+        self.assertEqual(len(first), 3 + 2 * 4)
+        self.assertIn('lifted_dlls.inc', first)
+        self.assertIn('modules.tsv', first)
 
     def test_manifest_fields(self):
         g = self.game()
@@ -850,6 +859,309 @@ class RuntimeFactsTests(unittest.TestCase):
         for dll in ('ddraw.dll', 'd3d8.dll', 'opengl32.dll', 'ucrtbase.dll', 'msvcp140.dll',
                     'galaxy64.dll', 'sdl2.dll'):
             self.assertNotIn(dll, got)
+
+
+CXX = os.environ.get('CXX') or shutil.which('c++') or shutil.which('clang++')
+
+# Lists what src/code_mods.cpp gives the runtime: GameConfig as main.cpp
+# fills it (code_mods::Apply over code_mods::BuiltIn), its strings as hex.
+HARNESS = r'''
+#include <cstdio>
+#include <string>
+#include "code_mods.h"
+
+static void Hex(const std::string& s) {
+  for (unsigned char c : s) std::printf("%02x", c);
+}
+
+int main(int argc, char** argv) {
+  if (argc != 3) return 2;
+  recomp::GameConfig game;
+  game.lifted_dll_dir = "unset";
+  const auto mods = code_mods::BuiltIn();
+  code_mods::Apply(mods, code_mods::Folder(argv[1], argv[2]), &game);
+  for (const auto& d : game.lifted_dlls) {
+    std::printf("dll\t");
+    Hex(d.name);
+    std::printf("\t%u\t", d.base);
+    Hex(d.file);
+    std::printf("\t%s\t%d\n", d.sha256.c_str(), d.auto_load ? 1 : 0);
+  }
+  std::printf("dir\t");
+  Hex(game.lifted_dll_dir);
+  std::printf("\nsummary\t");
+  Hex(code_mods::Summary(mods));
+  std::printf("\nexe_dir\t");
+  Hex(code_mods::ExecutableDir());
+  std::printf("\n");
+  return 0;
+}
+'''
+
+
+@unittest.skipUnless(CXX and (ROOT / 'vendor/x86recomp/src/runtime').is_dir(),
+                     'no C++ compiler or no x86recomp')
+class ListUnitTests(unittest.TestCase):
+    """lifted_dlls.inc and modules.tsv from the manifest, and the list as the
+    game gets it: src/code_mods.cpp compiled with the generated unit, its
+    GameConfig::lifted_dlls against the manifest."""
+
+    def game(self):
+        g = Game(self)
+        g.gen = Path(g.tmp.name) / 'gen'
+        return g
+
+    def built_in(self, g, define=True, resources='/App/Contents/Resources', exe_dir='/bin'):
+        """What a game built from g's last prepare gives the runtime:
+        {'dlls': [(name, base, file, sha256, auto_load)], 'dir', 'summary',
+        'exe_dir', 'harness'}."""
+        work = Path(g.tmp.name) / ('cc-%d' % define)
+        work.mkdir(exist_ok=True)
+        (work / 'harness.cpp').write_text(HARNESS)
+        exe = work / 'harness'
+        cmd = [CXX, '-std=c++20', '-I', str(ROOT / 'src'), '-I', str(ROOT / 'vendor/x86recomp/src'),
+               '-I', str(g.gen)] + (['-DGTAIV_CODE_MODS'] if define else []) + [
+               str(ROOT / 'src/code_mods.cpp'), str(work / 'harness.cpp'), '-o', str(exe)]
+        cc = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(cc.returncode, 0, cc.stderr)
+        run = subprocess.run([str(exe), resources, exe_dir], capture_output=True, text=True, check=True)
+        text = lambda h: bytes.fromhex(h).decode('utf-8')
+        out = {'dlls': [], 'harness': exe}
+        for line in run.stdout.splitlines():
+            f = line.split('\t')
+            if f[0] == 'dll':
+                out['dlls'].append((text(f[1]), int(f[2]), text(f[3]), f[4], f[5] == '1'))
+            else:
+                out[f[0]] = text(f[1])
+        return out
+
+    @staticmethod
+    def rows(m):
+        return [(e['name'], e['base'], e['file'], e['sha256'], e['auto_load']) for e in m['modules']]
+
+    def test_none_prepared_lists_nothing(self):
+        # No .asi, or only those left out: no row, no lifter module; the
+        # game built without the list (no GTAIV_CODE_MODS) has none.
+        for files in ({}, {'FusionFix.asi': plain_asi()}):
+            with self.subTest(files=sorted(files)):
+                g = self.game()
+                for rel, blob in files.items():
+                    g.add(rel, blob)
+                m = g.prepare(out=g.gen / 'mods')
+                self.assertEqual(m['modules'], [])
+                unit = (g.gen / 'mods/lifted_dlls.inc').read_text()
+                self.assertFalse([l for l in unit.splitlines() if not l.startswith('//')], unit)
+                self.assertEqual((g.gen / 'mods/modules.tsv').read_bytes(), b'')
+                got = self.built_in(g, define=False)
+                self.assertEqual((got['dlls'], got['dir']), ([], 'unset'))
+                self.assertTrue(got['summary'].startswith('0 '), got['summary'])
+
+    def test_one_mod_reaches_game_config(self):
+        g = self.game()
+        g.add('scripts/Trainer.asi', plain_asi(exports=[('Init', TEXT)]))
+        m = g.prepare(out=g.gen / 'mods')
+        got = self.built_in(g)
+        self.assertEqual(got['dlls'], self.rows(m))
+        self.assertEqual(got['dlls'][0][:3], ('scripts\\Trainer.asi', BASE, 'trainer/trainer.asi'))
+        self.assertTrue(got['dlls'][0][4])
+        self.assertEqual(got['dir'], '/App/Contents/Resources/mods')
+        # Outside an app (no resources folder): next to the executable.
+        self.assertEqual(self.built_in(g, resources='')['dir'], '/bin/mods')
+
+    def test_two_with_a_dependency_reach_game_config_in_order(self):
+        # helper.dll comes first by name and keeps the base both prefer;
+        # the .asi is moved, so its rows carry the new base and the rebased
+        # file's checksum, not the player's file's.
+        g = self.game()
+        src = g.add('scripts/x.asi', plain_asi(imports=[('Helper.dll', ['Go'])]))
+        g.add('scripts/helper.dll', plain_asi(exports=[('Go', TEXT)]))
+        m = g.prepare(out=g.gen / 'mods')
+        self.assertEqual(g.left_out, {})
+        got = self.built_in(g)
+        self.assertEqual(got['dlls'], self.rows(m))
+        self.assertEqual([(d[0], d[4]) for d in got['dlls']],
+                         [('scripts\\helper.dll', False), ('scripts\\x.asi', True)])
+        moved = got['dlls'][1]
+        self.assertNotEqual(moved[1], BASE)
+        self.assertEqual(moved[1], g.by_name['scripts\\x.asi']['base'])
+        player_sha = hashlib.sha256(src.read_bytes()).hexdigest()
+        self.assertNotEqual(moved[3], player_sha)
+        self.assertNotIn(player_sha, (g.gen / 'mods/lifted_dlls.inc').read_text())
+        self.assertEqual(moved[3], hashlib.sha256((g.gen / 'mods' / moved[2]).read_bytes()).hexdigest())
+
+    def test_names_with_quotes_and_other_letters_reach_game_config_as_they_are(self):
+        g = self.game()
+        g.add('scripts/Qu"o\'te Ünï.asi', plain_asi())
+        m = g.prepare(out=g.gen / 'mods')
+        got = self.built_in(g)
+        self.assertEqual(got['dlls'], self.rows(m))
+        self.assertEqual(got['dlls'][0][0], 'scripts\\Qu"o\'te Ünï.asi')
+
+    def test_start_line_counts_and_names_every_mod_in_order(self):
+        g = self.game()
+        g.add('a.asi', plain_asi(imports=[('dep.dll', ['Go'])]))
+        g.add('dep.dll', plain_asi(exports=[('Go', TEXT)]))
+        g.add('plugins/b.asi', plain_asi())
+        m = g.prepare(out=g.gen / 'mods')
+        summary = self.built_in(g)['summary']
+        names = [e['name'] for e in m['modules']]
+        self.assertEqual(len(names), 3)
+        self.assertTrue(summary.startswith('3 '), summary)
+        at = [summary.index(n) for n in names]
+        self.assertEqual(at, sorted(at), summary)
+
+    def test_executable_dir_is_the_running_programs_folder(self):
+        g = self.game()
+        g.prepare(out=g.gen / 'mods')
+        got = self.built_in(g, define=False)
+        self.assertEqual(got['exe_dir'], os.path.realpath(got['harness'].parent))
+
+    def test_lifter_modules_name_each_prepared_file_its_inputs_and_base(self):
+        g = self.game()
+        g.add('scripts/x.asi', plain_asi(imports=[('Helper.dll', ['Go'])]))
+        g.add('scripts/helper.dll', plain_asi(exports=[('Go', TEXT)]))
+        m = g.prepare(out=g.gen / 'mods')
+        lines = [l.split('\t') for l in (g.gen / 'mods/modules.tsv').read_text().splitlines()]
+        self.assertEqual(lines, [[e['file'], e['symbols'], '%08X' % e['base']] for e in m['modules']])
+        for file, symbols, base in lines:
+            self.assertEqual(code_mods.Pe((g.gen / 'mods' / file).read_bytes()).image_base, int(base, 16))
+            self.assertTrue((g.gen / 'mods' / symbols / 'functions.tsv').is_file())
+
+
+def supported_exe():
+    """The player's GTAIV.exe 1.0.8.0 (GTAIV_GAME_DIR), or None."""
+    d = os.environ.get('GTAIV_GAME_DIR')
+    exe = Path(d) / 'GTAIV.exe' if d else None
+    if not exe or not exe.is_file():
+        return None
+    h = hashlib.sha256(exe.read_bytes()).hexdigest()
+    return exe if h == '3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f' else None
+
+
+@unittest.skipUnless(supported_exe() and (ROOT / 'vendor/x86recomp/src/runtime').is_dir(),
+                     'GTAIV_GAME_DIR without GTAIV.exe 1.0.8.0, or no x86recomp')
+class LiftScriptTests(unittest.TestCase):
+    """tools/lift.sh in a copy of the repository's layout, with a game
+    folder holding the player's GTAIV.exe (a link) and a lifter that writes
+    down its arguments (no hot functions listed)."""
+
+    def setUp(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        self.repo = repo = tmp / 'repo'
+        (repo / 'tools').mkdir(parents=True)
+        for f in ('tools/lift.sh', 'tools/code_mods.py', 'CMakeLists.txt'):
+            shutil.copy(ROOT / f, repo / f)
+        (repo / 'manifest').mkdir()
+        (repo / 'manifest/native.list').write_text('')
+        (repo / 'manifest/gtaiv.manifest').write_text('')
+        (repo / 'symbols/gtaiv').mkdir(parents=True)
+        (repo / 'vendor').mkdir()
+        os.symlink(ROOT / 'vendor/x86recomp', repo / 'vendor/x86recomp')
+        self.game = tmp / 'game'
+        self.game.mkdir()
+        os.symlink(supported_exe(), self.game / 'GTAIV.exe')
+        self.lifter = tmp / 'recomp_lift'
+        self.lifter.write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$LIFT_ARGS"\n')
+        self.lifter.chmod(0o755)
+        self.args = tmp / 'args'
+        self.mods = repo / 'generated/mods'
+
+    def run_lift(self, **env):
+        e = {k: v for k, v in os.environ.items() if k != 'GTAIV_CODE_MODS'}
+        e.update(GTAIV_GAME_DIR=str(self.game), LIFTER=str(self.lifter), LIFT_ARGS=str(self.args), **env)
+        return subprocess.run(['bash', str(self.repo / 'tools/lift.sh')], env=e, capture_output=True,
+                              text=True)
+
+    def lift(self, **env):
+        r = self.run_lift(**env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return self.args.read_text().splitlines()
+
+    def exe_alone(self):
+        """The lifter's arguments for GTAIV.exe alone."""
+        return ['--exe', 'GTAIV.exe', '--symbols', f'{self.repo}/symbols/gtaiv',
+                '--manifest', f'{self.repo}/manifest/gtaiv.manifest', '--out', f'{self.repo}/generated']
+
+    def stale(self):
+        """A generated/mods left from an earlier lift with mods."""
+        (self.mods / 'old').mkdir(parents=True)
+        (self.mods / 'manifest.json').write_text('{"modules": [{"file": "old/old.asi"}]}')
+
+    def test_without_mods_the_exe_is_lifted_alone_and_no_mods_folder_stays(self):
+        for files in ({}, {'FusionFix.asi': plain_asi(), 'scripts/broken.asi': b'MZ'}):
+            with self.subTest(files=sorted(files)):
+                for rel, blob in files.items():
+                    (self.game / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (self.game / rel).write_bytes(blob)
+                self.stale()
+                self.assertEqual(self.lift(), self.exe_alone())
+                self.assertFalse(self.mods.exists())
+
+    def test_mods_are_lifted_with_the_exe_in_the_same_run(self):
+        (self.game / 'scripts').mkdir()
+        (self.game / 'scripts/x.asi').write_bytes(plain_asi(imports=[('Helper.dll', ['Go'])]))
+        (self.game / 'scripts/helper.dll').write_bytes(plain_asi(exports=[('Go', TEXT)]))
+        self.stale()
+        args = self.lift()
+        m = json.loads((self.mods / 'manifest.json').read_text())
+        self.assertEqual(len(m['modules']), 2)
+        alone = self.exe_alone()
+        want = alone[:6]
+        for e in m['modules']:
+            want += ['--module', f'{self.mods}/{e["file"]}', '--symbols', f'{self.mods}/{e["symbols"]}',
+                     '--base', '%08X' % e['base']]
+        self.assertEqual(args, want + alone[6:])
+        for e in m['modules']:
+            self.assertEqual(hashlib.sha256((self.mods / e['file']).read_bytes()).hexdigest(), e['sha256'])
+        self.assertFalse((self.mods / 'old').exists())
+        self.assertTrue((self.mods / 'lifted_dlls.inc').is_file())
+
+    def test_switched_off_the_exe_is_lifted_alone(self):
+        (self.game / 'x.asi').write_bytes(plain_asi())
+        self.stale()
+        self.assertEqual(self.lift(GTAIV_CODE_MODS='0'), self.exe_alone())
+        self.assertFalse(self.mods.exists())
+
+    def test_a_failed_lift_leaves_no_mods_folder(self):
+        # The lifter fails after code_mods.py has prepared the mods: the
+        # generated code is not theirs, so the build must not list or copy
+        # them. Nor when code_mods.py itself fails.
+        (self.game / 'x.asi').write_bytes(plain_asi())
+        self.lifter.write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$LIFT_ARGS"\nexit 3\n')
+        r = self.run_lift()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('--module', self.args.read_text().splitlines())
+        self.assertFalse(self.mods.exists())
+        (self.repo / 'tools/code_mods.py').write_text('raise SystemExit("broken")\n')
+        self.args.unlink()
+        r = self.run_lift()
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(self.args.exists())
+        self.assertFalse(self.mods.exists())
+
+
+class SwitchTests(unittest.TestCase):
+    def test_launcher_switch_is_the_variable_the_runtime_reads(self):
+        # The launcher writes the Code mods switch to its variable (1 or 0,
+        # tests/launcher_options_test.mm); the runtime loads no mod when
+        # <its game id in capitals>_LOAD_MODS starts with 0.
+        opts = (ROOT / 'src/launcher_options.h').read_text()
+        env = re.search(r'\{@"CodeMods", "(\w+)"', opts).group(1)
+        game_id = re.search(r'game\.id = "(\w+)";', (ROOT / 'src/main.cpp').read_text()).group(1)
+        kernel32 = ROOT / 'vendor/x86recomp/src/runtime/hle/kernel32.cpp'
+        if kernel32.is_file():
+            body = kernel32.read_text().split('void LoadAutoLoadDlls(Ctx& c) {', 1)[1]
+            self.assertRegex(body.split('\n}\n', 1)[0], r'Env\("LOAD_MODS"\); e && e\[0\] == \'0\'')
+        self.assertEqual(env, game_id.upper() + '_LOAD_MODS')
+
+    def test_start_line_is_the_one_the_docs_name(self):
+        # "gtaiv: code mods: N built in (...)" (code_mods::Summary): not the
+        # mods folder's files (GTAIV_MODS), which are mods too.
+        self.assertIn('"gtaiv: code mods: %s\\n", code_mods::Summary(mods)',
+                      (ROOT / 'src/main.cpp').read_text())
+        docs = ' '.join((ROOT / 'docs/fixes-and-options.md').read_text().split())
+        self.assertIn('`gtaiv: code mods: N built in (...)`', docs)
 
 
 @unittest.skipUnless(os.environ.get('CODE_MODS_SCRIPTHOOK_DIR'), 'CODE_MODS_SCRIPTHOOK_DIR unset')

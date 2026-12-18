@@ -13,7 +13,10 @@ cmake --preset release && cmake --build --preset release   # the game
 
 The app is `out/build/release/Liberty Pro Max.app`; the plain executable,
 `out/build/release/gtaiv --game-dir "$GTAIV_GAME_DIR"`, starts without the
-launcher. For the app's icon, before the last build (with Pillow):
+launcher. `tools/lift.sh` also lifts the game folder's `.asi` mods and the
+DLLs they need (`generated/mods/`; `GTAIV_CODE_MODS=0` leaves them out);
+the build copies them into the app's `Contents/Resources/mods` and
+`out/build/release/mods`. For the app's icon, before the last build (with Pillow):
 `python3 tools/make_ios_icon.py "$GTAIV_GAME_DIR" out/icons --mac`.
 
 Building and testing: `cmake --preset release -DGTAIV_TESTS=ON`, build, then

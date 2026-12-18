@@ -1,8 +1,8 @@
 // launcher_options (src/launcher_options.h): the Extras, their defaults,
 // the lists they stay out of, what the Mac launcher clears once when it
 // moves to storing only changed options, the sharpening and the console
-// gamma as the runtime gets them, and the episodes' note for a game folder
-// on disk.
+// gamma as the runtime gets them, the Code mods (.asi) switch, and the
+// episodes' note for a game folder on disk.
 
 #include "launcher_options.h"
 
@@ -75,6 +75,29 @@ void TestListsApart() {
     EXPECT(![keys containsObject:f.key]);
     [keys addObject:f.key];
   }
+}
+
+// The Code mods (.asi) switch: the runtime's GTAIV_LOAD_MODS (the game's id,
+// "gtaiv", in capitals), on by default, the Mac's only (only its app carries
+// the mods); off, the game gets 0 and no mod is loaded.
+void TestCodeMods() {
+  const Fix* mods = Find(@"CodeMods");
+  EXPECT(mods && std::strcmp(mods->env, "GTAIV_LOAD_MODS") == 0);
+  EXPECT(mods && mods->extra && mods->on && !mods->hidden);
+  EXPECT(mods && !IpadExtraShown(*mods) && !IpadFixShown(*mods) && !AdvancedFixShown(*mods));
+  // Not to be taken for the "Load mods" checkbox (GTAIV_MODS, the mods
+  // folder's files).
+  EXPECT(mods && [mods->title hasPrefix:@"Code mods (.asi): "]);
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.unused"];
+  RegisterDefaults(d);
+  EXPECT([[d volatileDomainForName:NSRegistrationDomain][@"CodeMods"] isEqual:@YES]);
+  setenv("GTAIV_LOAD_MODS", "0", 1);
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_LOAD_MODS") ?: "") == "1");
+  [d setVolatileDomain:@{@"CodeMods":@NO} forName:NSArgumentDomain];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_LOAD_MODS") ?: "") == "0");
+  [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
 // The defaults registered for every option.
@@ -438,6 +461,7 @@ int main() {
     TestExtras();
     TestListsApart();
     TestDefaults();
+    TestCodeMods();
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();

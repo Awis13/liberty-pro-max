@@ -53,8 +53,10 @@ iPad's touch controls are there too, but small on a phone).
 - **Your own GTA IV for PC, version 1.0.8.0**: the folder with `GTAIV.exe`
   (SHA-256 `3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f`)
   and the game's data next to it (`pc/`, `common/`, …). Only this file, as
-  Rockstar signed it, works: a changed or cracked exe does not. The Complete
-  Edition (1.2.0.x) is not supported.
+  Rockstar signed it, works: a changed or cracked exe does not. The Builder
+  also takes a Complete Edition (1.2.0.x) folder: it gets the 1.0.8.0
+  `GTAIV.exe` from Rockstar's Patch 8 installer
+  ([how](docs/install-mac.md#complete-edition-with-the-builder)).
 
   If you own the game on Steam, you can download this version from your own
   account with [DepotDownloader](https://github.com/SteamRE/DepotDownloader)

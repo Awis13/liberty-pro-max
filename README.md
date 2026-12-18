@@ -356,7 +356,8 @@ before `install-ios.sh` to have them on the iPad, iPhone or Apple TV too.
 ## Fixes and options
 
 The Mac's launcher has three tabs. **General**: the game folder, full screen
-or a window (on a display with a notch, also the whole screen), vertical sync,
+(on a display with a notch, the screen below it, or the whole screen) or a
+window, vertical sync,
 a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
 Xbox 360's or the PS3's contrast), the performance overlay,

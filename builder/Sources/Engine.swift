@@ -486,25 +486,39 @@ final class Engine: ObservableObject {
     let clangVersion = await Run.line("/usr/bin/xcrun", ["clang++", "--version"], env: toolchain) ?? ""
     try Task.checkCancellation()
 
-    let kitInputs = [
-      Kit.root.appendingPathComponent("recipe.json"),
+    let liftInputs = [
       Kit.root.appendingPathComponent("bin/recomp_lift"),
-      Kit.root.appendingPathComponent("tools"),
-      Kit.root.appendingPathComponent("manifest"),
+      Kit.root.appendingPathComponent("manifest/gtaiv.manifest"),
       Kit.root.appendingPathComponent("symbols"),
+    ]
+    let nativeInputs = [
+      Kit.root.appendingPathComponent("tools/x86n.py"),
+      Kit.root.appendingPathComponent("manifest/native.list"),
+      Kit.root.appendingPathComponent("symbols"),
+    ]
+    let compileInputs = [
+      Kit.root.appendingPathComponent("recipe.json"),
       Kit.root.appendingPathComponent("src"),
       Kit.root.appendingPathComponent("include"),
+    ]
+    let linkInputs = [
       Kit.root.appendingPathComponent("lib"),
       Kit.root.appendingPathComponent("app/\(Kit.appName)/Contents/Frameworks"),
     ]
-    let fingerprint = try await Task.detached {
-      try BuildCache.fingerprint(exeSHA256: Kit.exeSHA256, clangVersion: clangVersion,
-                                 sdkName: URL(fileURLWithPath: sdk).lastPathComponent, kitInputs: kitInputs)
+    let stages = try await Task.detached {
+      try BuildCache.stageFingerprints(exeSHA256: Kit.exeSHA256, clangVersion: clangVersion,
+                                       cpuTarget: "default",
+                                       sdkName: URL(fileURLWithPath: sdk).lastPathComponent,
+                                       liftInputs: liftInputs, nativeInputs: nativeInputs,
+                                       compileInputs: compileInputs, linkInputs: linkInputs)
     }.value
-    let cacheHit = try cache.prepare(fingerprint: fingerprint, forceClean: forceClean)
+    let hits = try cache.prepareStages(stages, forceClean: forceClean)
     let recipe = try Recipe.load()
+    let expectedLiftedSources = recipe.compile
+      .map { URL(fileURLWithPath: $0.src.expanded(work: work.path, sdk: sdk)) }
+      .filter { $0.path.hasPrefix(gen.path + "/") && !$0.path.hasPrefix(gen.appendingPathComponent("native").path + "/") }
     let allObjects = recipe.compile.map { URL(fileURLWithPath: $0.out.expanded(work: work.path, sdk: sdk)) }
-    let hasCachedBinary = cacheHit && !cache.needsLink(fingerprint: fingerprint, objects: allObjects)
+    let hasCachedBinary = hits.link && !cache.needsLink(fingerprint: stages.link, objects: allObjects)
 
     // Room: a cold build needs ~4 GB (7 GB with radio); reusing a cached binary needs ~1 GB (4 GB with radio).
     let gbNeeded: Int64 = hasCachedBinary ? (radio == nil ? 1 : 4) : (radio == nil ? 4 : 7)
@@ -541,7 +555,7 @@ final class Engine: ObservableObject {
     try Task.checkCancellation()
 
     // 1. The game's code, translated from its x86 to C++.
-    if cacheHit && cache.isLiftComplete(fingerprint) {
+    if hits.lift && cache.isLiftComplete(stages.lift, expectedOutputs: expectedLiftedSources) {
       say("== using cached translated code")
     } else {
       step = "Translating the game's code"
@@ -554,7 +568,7 @@ final class Engine: ObservableObject {
       lift.output.split(separator: "\n").suffix(20).forEach { say(String($0)) }
       try Task.checkCancellation()
       guard lift.ok else { throw Failure("Translating the game's code failed:\n" + lift.output.suffix(2000)) }
-      cache.markLiftComplete(fingerprint)
+      cache.markLiftComplete(stages.lift)
     }
 
     // 2. Its hottest functions, as plain C++.
@@ -565,6 +579,7 @@ final class Engine: ObservableObject {
     }
     if pendingNatives.isEmpty {
       say("== using \(natives.count) cached hot functions")
+      cache.markNativeComplete(stages.native)
     } else {
       let cached = natives.count - pendingNatives.count
       say("== \(pendingNatives.count) hot functions" + (cached > 0 ? " (\(cached) cached)" : ""))
@@ -578,6 +593,7 @@ final class Engine: ObservableObject {
         if !r.ok { try? FileManager.default.removeItem(at: outURL) }
         return r.ok ? nil : "\(n[2]): \(r.output.suffix(800))"
       }
+      cache.markNativeComplete(stages.native)
     }
 
     // 3. Compiled with the Mac's own compiler.
@@ -603,7 +619,7 @@ final class Engine: ObservableObject {
     }
 
     // 4. Linked against the kit's runtime.
-    if cacheHit && !cache.needsLink(fingerprint: fingerprint, objects: allObjects) {
+    if hits.link && !cache.needsLink(fingerprint: stages.link, objects: allObjects) {
       say("== using cached binary")
     } else {
       step = "Linking"
@@ -614,7 +630,7 @@ final class Engine: ObservableObject {
       if !link.ok { try? FileManager.default.removeItem(at: work.appendingPathComponent("gtaiv")) }
       try Task.checkCancellation()
       guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
-      cache.markLinkComplete(fingerprint)
+      cache.markLinkComplete(stages.link)
     }
 
     // 5. The app: the kit's bundle with this executable, signed for this Mac

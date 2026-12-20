@@ -1,0 +1,8 @@
+# Gradle's output and local settings. The APK holds code derived from the
+# player's GTAIV.exe: never committed, never shared.
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab

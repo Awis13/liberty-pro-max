@@ -32,7 +32,9 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(__APPLE__)
 #include <TargetConditionals.h>
+#endif
 
 #include "runtime/hle/input_state.h"
 #include "runtime/lifted.h"

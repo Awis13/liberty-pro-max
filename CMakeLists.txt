@@ -35,7 +35,14 @@ add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 # recomp_lift from the user's own install; see README.md).
 recomp_add_lifted(gtaiv_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET gtaiv_lifted)
-  add_executable(gtaiv src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp
+  if(ANDROID)
+    # SDLActivity (android/) loads libmain.so and calls its SDL_main.
+    add_library(gtaiv SHARED)
+    set_target_properties(gtaiv PROPERTIES OUTPUT_NAME main)
+  else()
+    add_executable(gtaiv)
+  endif()
+  target_sources(gtaiv PRIVATE src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
     src/pad_feedback.cpp
@@ -57,7 +64,11 @@ if(TARGET gtaiv_lifted)
     $<TARGET_OBJECTS:gtaiv_lifted>)
   if(RECOMP_LTO)
     # (The lifted code's -mcpu travels in its bitcode.)
-    target_link_options(gtaiv PRIVATE -flto=thin "LINKER:-cache_path_lto,${CMAKE_BINARY_DIR}/lto-cache")
+    if(APPLE)
+      target_link_options(gtaiv PRIVATE -flto=thin "LINKER:-cache_path_lto,${CMAKE_BINARY_DIR}/lto-cache")
+    else()  # lld (Android, Linux)
+      target_link_options(gtaiv PRIVATE -flto=thin "LINKER:--thinlto-cache-dir=${CMAKE_BINARY_DIR}/lto-cache")
+    endif()
   endif()
   if(RECOMP_PGO STREQUAL "generate")
     target_link_options(gtaiv PRIVATE -fprofile-instr-generate)

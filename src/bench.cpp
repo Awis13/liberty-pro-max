@@ -114,12 +114,17 @@ bool PlayLog() {
   return on;
 }
 
-// Whether 5 s have passed since the last play log line.
+// Sample more often during short CPU benchmark windows.
 bool PlayLogDue() {
   using Clock = std::chrono::steady_clock;
   static Clock::time_point last{};
   const Clock::time_point now = Clock::now();
-  if (now - last < std::chrono::seconds(5)) return false;
+#if defined(RECOMP_CPU_CEILING)
+  constexpr int interval = 2;
+#else
+  constexpr int interval = 5;
+#endif
+  if (now - last < std::chrono::seconds(interval)) return false;
   last = now;
   return true;
 }

@@ -22,7 +22,11 @@ tc=$ndk/toolchains/llvm/prebuilt/darwin-x86_64
 mkdir -p $src
 cd $src
 
-[[ -d SDL3-3.4.18 ]] || curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz | tar xz
+if [[ ! -d SDL3-3.4.18 ]]; then
+  curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz | tar xz
+  # Persistent Vulkan pipeline cache (SDL_GPU has none): android/sdl-pipeline-cache.patch.
+  patch -d SDL3-3.4.18 -p1 < $here/android/sdl-pipeline-cache.patch
+fi
 [[ -d glslang ]] || git clone -q --depth 1 --branch 16.6.0 https://github.com/KhronosGroup/glslang
 [[ -d ffmpeg-9.0.2 ]] || curl -fsSL https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz | tar xJ
 if [[ ! -d llvm-demangle ]]; then

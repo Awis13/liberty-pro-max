@@ -39,6 +39,14 @@ if(TARGET gtaiv_lifted)
     # SDLActivity (android/) loads libmain.so and calls its SDL_main.
     add_library(gtaiv SHARED)
     set_target_properties(gtaiv PROPERTIES OUTPUT_NAME main)
+    option(GTAIV_CPU_CEILING "Enable timed Android draw suppression for profiling" OFF)
+    if(GTAIV_CPU_CEILING)
+      target_sources(gtaiv PRIVATE android/cpu_ceiling.cpp)
+      set_property(SOURCE src/perf.cpp src/bench.cpp APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_CPU_CEILING)
+      set_property(SOURCE "${X86RECOMP_DIR}/src/runtime/gfx/gpu_device.cpp"
+                          "${X86RECOMP_DIR}/src/runtime/hle/d3d9_draw.cpp"
+                   TARGET_DIRECTORY recomp_gfx APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_CPU_CEILING)
+    endif()
   else()
     add_executable(gtaiv)
   endif()

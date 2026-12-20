@@ -9,6 +9,7 @@
 #      stripped (symbols kept)
 #   4. gradle assembleDebug -> android/app/build/outputs/apk/debug/
 # The APK holds code derived from the player's GTAIV.exe: never share it.
+# CPU_CEILING=1 enables the timed benchmark in android/cpu_ceiling.py.
 # ANDROID_NDK (default Homebrew's android-ndk), ANDROID_HOME (the SDK, for
 # Gradle), GRADLE (default: gradle on PATH, 9.8.2 or newer).
 set -euo pipefail
@@ -32,6 +33,7 @@ cmake -S $here -B $build -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=$here/android/toolchain.cmake \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_shared \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DGTAIV_CPU_CEILING=${CPU_CEILING:-OFF} \
   -DCMAKE_FIND_ROOT_PATH=$prefix -DCMAKE_PREFIX_PATH=$prefix \
   -DRECOMP_LLVM_ROOT=/opt/homebrew/opt/llvm@22 -DRECOMP_LLVM_DEMANGLE_SRC=$out/src/llvm-demangle \
   -DRECOMP_LTO=ON -DRECOMP_SSE_HOST=ON > $out/configure.log
@@ -44,6 +46,17 @@ cp $build/libmain.so $build/x86recomp/*.so $prefix/lib/libSDL3.so \
 for f in $libs/*.so; do $tc/bin/llvm-strip --strip-debug $f; done
 du -sh $libs
 [[ ${SKIP_APK:-0} == 1 ]] && exit 0
+
+echo "== SDL's Java side -> $out/sdl-java"
+# SDLThread runs the game's main thread, which needs the runtime's big host
+# stack (x86recomp process.cpp: kHostStack, 256 MB; on Android the main
+# guest thread stays on the thread that calls main). SDL makes it with the
+# default size, so its line is patched; stop if SDL ever changes it.
+sdljava=$out/src/SDL3-3.4.18/android-project/app/src/main/java
+rm -rf $out/sdl-java && mkdir -p $out/sdl-java && cp -R $sdljava/ $out/sdl-java/
+act=$out/sdl-java/org/libsdl/app/SDLActivity.java
+grep -q 'new Thread(new SDLMain(), "SDLThread")' $act || { echo "SDLActivity.java changed: patch the SDLThread line by hand"; exit 1; }
+sed -i '' 's/new Thread(new SDLMain(), "SDLThread")/new Thread(null, new SDLMain(), "SDLThread", 256L << 20)/' $act
 
 echo "== APK"
 ${GRADLE:-gradle} -p $here/android assembleDebug

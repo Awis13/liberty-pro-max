@@ -1,0 +1,189 @@
+Persistent Vulkan pipeline cache for SDL_GPU (SDL 3.4.18). zlib license, as SDL.
+Hint SDL_GPU_VULKAN_PIPELINE_CACHE_FILE (or the same environment variable): the cache file.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -1131,6 +1131,13 @@
+     bool requireHardwareAcceleration;
+     SDL_PropertiesID props;
+     Uint32 allowedFramesInFlight;
++
++    // Persistent pipeline cache (hint SDL_GPU_VULKAN_PIPELINE_CACHE_FILE).
++    VkPipelineCache pipelineCache;
++    char *pipelineCachePath;
++    SDL_AtomicInt pipelineCacheDirty;
++    SDL_AtomicInt pipelineCacheSaving;
++    Uint64 pipelineCacheSavedNS;
+ 
+     VulkanExtensions supports;
+     bool supportsDebugUtils;
+@@ -4977,8 +4984,108 @@
+     CHECK_VULKAN_ERROR_AND_RETURN(result, vkEndCommandBuffer, false);
+ 
+     return true;
++}
++
++// Persistent pipeline cache. The file is the driver's own cache data; its
++// header names the vendor, device and cache UUID, and data from another
++// driver starts an empty cache.
++static void VULKAN_INTERNAL_LoadPipelineCache(VulkanRenderer *renderer)
++{
++    const char *path = SDL_GetHint("SDL_GPU_VULKAN_PIPELINE_CACHE_FILE");
++    VkPipelineCacheCreateInfo info;
++    size_t size = 0;
++    Uint8 *data;
++    const VkPhysicalDeviceProperties *props = &renderer->physicalDeviceProperties.properties;
++
++    renderer->pipelineCache = VK_NULL_HANDLE;
++    if (!path || !*path) {
++        return;
++    }
++    renderer->pipelineCachePath = SDL_strdup(path);
++    data = (Uint8 *)SDL_LoadFile(path, &size);
++    if (data && size >= 32) {
++        Uint32 header[4];
++        SDL_memcpy(header, data, sizeof(header));
++        if (header[0] < 32 || header[1] != VK_PIPELINE_CACHE_HEADER_VERSION_ONE ||
++            header[2] != props->vendorID || header[3] != props->deviceID ||
++            SDL_memcmp(data + 16, props->pipelineCacheUUID, VK_UUID_SIZE) != 0) {
++            SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan pipeline cache: %s is for another driver", path);
++            size = 0;
++        }
++    } else {
++        size = 0;
++    }
++    SDL_zero(info);
++    info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
++    info.initialDataSize = size;
++    info.pInitialData = size ? data : NULL;
++    if (renderer->vkCreatePipelineCache(renderer->logicalDevice, &info, NULL, &renderer->pipelineCache) != VK_SUCCESS) {
++        renderer->pipelineCache = VK_NULL_HANDLE;
++    }
++    SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan pipeline cache: %s, %u bytes loaded", path, (unsigned)size);
++    SDL_free(data);
+ }
+ 
++static int SDLCALL VULKAN_INTERNAL_SavePipelineCacheThread(void *userdata)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)userdata;
++    size_t size = 0;
++    void *data;
++    char *tmp = NULL;
++
++    SDL_SetAtomicInt(&renderer->pipelineCacheDirty, 0);
++    if (renderer->vkGetPipelineCacheData(renderer->logicalDevice, renderer->pipelineCache, &size, NULL) == VK_SUCCESS && size) {
++        data = SDL_malloc(size);
++        if (data && renderer->vkGetPipelineCacheData(renderer->logicalDevice, renderer->pipelineCache, &size, data) == VK_SUCCESS &&
++            SDL_asprintf(&tmp, "%s.tmp", renderer->pipelineCachePath) > 0 && SDL_SaveFile(tmp, data, size)) {
++            if (!SDL_RenamePath(tmp, renderer->pipelineCachePath)) {
++                SDL_RemovePath(tmp);
++            }
++        }
++        SDL_free(tmp);
++        SDL_free(data);
++    }
++    SDL_SetAtomicInt(&renderer->pipelineCacheSaving, 0);
++    return 0;
++}
++
++// Saves on a thread of its own, at most every 10 s, when pipelines were added.
++static void VULKAN_INTERNAL_MaybeSavePipelineCache(VulkanRenderer *renderer)
++{
++    const Uint64 now = SDL_GetTicksNS();
++    SDL_Thread *thread;
++
++    if (renderer->pipelineCache == VK_NULL_HANDLE || !SDL_GetAtomicInt(&renderer->pipelineCacheDirty) ||
++        now - renderer->pipelineCacheSavedNS < SDL_NS_PER_SECOND * 10 ||
++        !SDL_CompareAndSwapAtomicInt(&renderer->pipelineCacheSaving, 0, 1)) {
++        return;
++    }
++    renderer->pipelineCacheSavedNS = now;
++    thread = SDL_CreateThread(VULKAN_INTERNAL_SavePipelineCacheThread, "SDLGPUPipelineCache", renderer);
++    if (thread) {
++        SDL_DetachThread(thread);
++    } else {
++        SDL_SetAtomicInt(&renderer->pipelineCacheSaving, 0);
++    }
++}
++
++static void VULKAN_INTERNAL_DestroyPipelineCache(VulkanRenderer *renderer)
++{
++    if (renderer->pipelineCache == VK_NULL_HANDLE) {
++        SDL_free(renderer->pipelineCachePath);
++        return;
++    }
++    while (!SDL_CompareAndSwapAtomicInt(&renderer->pipelineCacheSaving, 0, 1)) {
++        SDL_Delay(1);
++    }
++    if (SDL_GetAtomicInt(&renderer->pipelineCacheDirty)) {
++        VULKAN_INTERNAL_SavePipelineCacheThread(renderer);
++    }
++    renderer->vkDestroyPipelineCache(renderer->logicalDevice, renderer->pipelineCache, NULL);
++    renderer->pipelineCache = VK_NULL_HANDLE;
++    SDL_free(renderer->pipelineCachePath);
++}
++
+ static void VULKAN_DestroyDevice(
+     SDL_GPUDevice *device)
+ {
+@@ -5075,6 +5182,7 @@
+     SDL_DestroyMutex(renderer->descriptorSetLayoutFetchLock);
+     SDL_DestroyMutex(renderer->windowLock);
+ 
++    VULKAN_INTERNAL_DestroyPipelineCache(renderer);
+     renderer->vkDestroyDevice(renderer->logicalDevice, NULL);
+     renderer->vkDestroyInstance(renderer->instance, NULL);
+ 
+@@ -6623,10 +6731,9 @@
+     vkPipelineCreateInfo.basePipelineHandle = VK_NULL_HANDLE;
+     vkPipelineCreateInfo.basePipelineIndex = 0;
+ 
+-    // TODO: enable pipeline caching
+     vulkanResult = renderer->vkCreateGraphicsPipelines(
+         renderer->logicalDevice,
+-        VK_NULL_HANDLE,
++        renderer->pipelineCache,
+         1,
+         &vkPipelineCreateInfo,
+         NULL,
+@@ -6647,6 +6754,7 @@
+     }
+ 
+     SDL_SetAtomicInt(&graphicsPipeline->referenceCount, 0);
++    SDL_SetAtomicInt(&renderer->pipelineCacheDirty, 1);
+ 
+     if (renderer->debugMode && renderer->supportsDebugUtils && SDL_HasProperty(createinfo->props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_NAME_STRING)) {
+         VkDebugUtilsObjectNameInfoEXT nameInfo;
+@@ -6761,7 +6869,7 @@
+ 
+     vulkanResult = renderer->vkCreateComputePipelines(
+         renderer->logicalDevice,
+-        (VkPipelineCache)VK_NULL_HANDLE,
++        renderer->pipelineCache,
+         1,
+         &vkShaderCreateInfo,
+         NULL,
+@@ -10823,6 +10931,7 @@
+     VulkanPresentData *presentData;
+     VkResult vulkanResult, presentResult = VK_SUCCESS;
+     VkPipelineStageFlags waitStages[MAX_PRESENT_COUNT];
++
+     Uint32 swapchainImageIndex;
+     VulkanTextureSubresource *swapchainTextureSubresource;
+     VulkanMemorySubAllocator *allocator;
+@@ -10830,6 +10939,7 @@
+         (renderer->claimedWindowCount > 0 && vulkanCommandBuffer->swapchainRequested) ||
+         renderer->claimedWindowCount == 0;
+ 
++    VULKAN_INTERNAL_MaybeSavePipelineCache(renderer);
+     SDL_LockMutex(renderer->submitLock);
+ 
+     // FIXME: Can this just be permanent?
+@@ -12917,6 +13027,7 @@
+         SDL_Vulkan_UnloadLibrary();
+         return NULL;
+     }
++    VULKAN_INTERNAL_LoadPipelineCache(renderer);
+ 
+     // FIXME: just move this into this function
+     result = (SDL_GPUDevice *)SDL_calloc(1, sizeof(SDL_GPUDevice));

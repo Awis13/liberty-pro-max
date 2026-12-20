@@ -260,6 +260,24 @@ int main(int argc, char** argv) {
     setenv("HOME", docs.c_str(), 0);
     game_dir = docs + "/game";
     chdir(docs.c_str());
+    // Compiled GPU pipelines kept between runs (android/sdl-pipeline-cache.patch):
+    // without it each one compiles on first use, a hitch of 0.1 to 0.5 s.
+    setenv("SDL_GPU_VULKAN_PIPELINE_CACHE_FILE", (docs + "/vk-pipeline-cache.bin").c_str(), 0);
+    // <data>/env.txt: NAME=value lines (# starts a comment), the
+    // environment a shell would give on other platforms. Before the
+    // port's defaults below, so it can override them.
+    if (FILE* f = std::fopen((docs + "/env.txt").c_str(), "r")) {
+      char line[512];
+      while (std::fgets(line, sizeof(line), f)) {
+        std::string s = line;
+        while (!s.empty() && std::strchr("\r\n \t", s.back())) s.pop_back();
+        const size_t eq = s.find('=');
+        if (s.empty() || s[0] == '#' || eq == 0 || eq == std::string::npos) continue;
+        setenv(s.substr(0, eq).c_str(), s.c_str() + eq + 1, 1);
+        std::fprintf(stderr, "gtaiv: env.txt: %s\n", s.c_str());
+      }
+      std::fclose(f);
+    }
   }
   setenv("GTAIV_SKIP_INTRO", "1", 0);
   setenv("GTAIV_FPS_REPORT", "10", 0);

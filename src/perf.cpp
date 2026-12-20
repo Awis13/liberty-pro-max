@@ -39,6 +39,11 @@
 
 namespace recomp::gen {
 
+#if defined(RECOMP_CPU_CEILING)
+void CpuCeilingFrame(uint64_t now_ns, uint64_t handoff_ns);
+void CpuCeilingRender(uint64_t elapsed_ns);
+#endif
+
 void f_004563B0_lifted(Ctx& c);
 void f_004563D0_lifted(Ctx& c);
 void f_00456460_lifted(Ctx& c);
@@ -203,6 +208,12 @@ std::map<std::pair<uint32_t, uint32_t>, std::deque<Started>> g_threads;
 // The main loop's wait for the render thread (bench.cpp's 008A1860 calls
 // it in place of the lifted function; thiscall, ecx the render thread).
 void MainLoopWaitRender(Ctx& c) {
+#if defined(RECOMP_CPU_CEILING)
+  const uint64_t start = Now();
+  f_008A1860_lifted(c);
+  const uint64_t end = Now();
+  CpuCeilingFrame(end, end - start);
+#else
   if (!On()) return f_008A1860_lifted(c);
   static uint64_t last = 0, report_at = 0;
   const uint64_t t0 = Now();
@@ -219,6 +230,7 @@ void MainLoopWaitRender(Ctx& c) {
     Report(2.0 + double(t1 - report_at) / 1e9);
     report_at = t1 + 2000000000u;
   }
+#endif
 }
 
 // WaitForSingleObject(h, INFINITE) as a bool (cdecl): the frame
@@ -263,6 +275,11 @@ void f_007BBCD0(Ctx& c) {
 
 // The render thread's frame: runs the command buffer main recorded.
 void f_00863B50(Ctx& c) {
+#if defined(RECOMP_CPU_CEILING)
+  const uint64_t start = Now();
+  f_00863B50_lifted(c);
+  CpuCeilingRender(Now() - start);
+#else
   if (!On()) return f_00863B50_lifted(c);
   static uint64_t last = 0;  // the render thread's only
   const uint64_t t0 = Now();
@@ -270,6 +287,7 @@ void f_00863B50(Ctx& c) {
   last = t0;
   f_00863B50_lifted(c);
   g_render_frame.Add(Now() - t0);
+#endif
 }
 
 // Waits for `count` jobs (cdecl: count, jobs, wait all), after running

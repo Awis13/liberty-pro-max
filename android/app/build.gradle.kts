@@ -28,7 +28,8 @@ android {
     }
 
     sourceSets.getByName("main") {
-        java.srcDir("$repo/out/android/src/SDL3-$sdlVersion/android-project/app/src/main/java")
+        // SDL's Java side as build.sh copies it (SDLThread gets a 256 MB stack).
+        java.srcDir("$repo/out/android/sdl-java")
         jniLibs.setSrcDirs(listOf("$repo/out/android/jniLibs"))
     }
 

@@ -622,7 +622,7 @@ keyboard lighting, graphics API choice and plugin loaders have nothing to do.
 
 ```bash
 brew install cmake ninja sdl3 ffmpeg llvm@22 glslang spirv-cross python
-git clone --branch liberty https://github.com/Awis13/x86recomp vendor/x86recomp
+git clone --branch "$(cut -d' ' -f1 X86RECOMP)" https://github.com/Bmg09/x86recomp vendor/x86recomp
 git -C vendor/x86recomp checkout "$(cut -d' ' -f2 X86RECOMP)"
 export GTAIV_GAME_DIR="/path/to/Grand Theft Auto IV"
 
@@ -672,9 +672,9 @@ Like everything in `out/`, none of it is in the repository.
   priorities, and the FusionFix and ZolikaPatch fixes.
 - `src/launcher_mac.mm` and `src/launcher_ios.mm` are the two launchers;
   `src/launcher_options.h` the options they share.
-- The Metal renderer, audio and Windows layer live in x86recomp, on the
-  [`liberty`](https://github.com/Awis13/x86recomp/tree/liberty) branch pinned
-  in `X86RECOMP`.
+- The Metal renderer, audio and Windows layer live in x86recomp: this port's
+  fork [`Bmg09/x86recomp`](https://github.com/Bmg09/x86recomp), on the branch and
+  commit pinned in `X86RECOMP` (upstream: `Awis13/x86recomp`, branch `liberty`).
 
 ### Speed
 

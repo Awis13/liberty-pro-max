@@ -32,8 +32,15 @@ struct Recipe: Decodable {
     let src: String
     let out: String
     let args: [String]
+    let pch: Bool?  // compiled with the precompiled header
+  }
+  /// runtime/lifted.h precompiled, which most lifted files share.
+  struct Header: Decodable {
+    let out: String
+    let args: [String]
   }
   let clang: Int  // the reference build's clang major version
+  let pch: Header?
   let compile: [Unit]
   let link: [String]
 

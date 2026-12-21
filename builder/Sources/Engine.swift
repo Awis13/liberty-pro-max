@@ -596,12 +596,33 @@ final class Engine: ObservableObject {
     say("== compiling \(pending.count) files (\(recipe.compile.count - pending.count) cached)")
     if !pending.isEmpty {
       try cache.discard(from: .link)
-      try await parallel(pending, label: "Compiling") { u in
+      // Made anew whenever a file needs it: clang refuses one whose headers
+      // have moved or changed date, as in a Builder downloaded again.
+      var header: String?
+      if let pch = recipe.pch, pending.contains(where: { $0.pch == true }) {
+        step = "Precompiling the runtime header"
+        progress = -1
+        say("== precompiling runtime/lifted.h")
+        let out = expanded(pch.out)
+        try fm.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let r = await Run.run("/usr/bin/xcrun",
+                              ["clang++"] + pch.args.map { $0.expanded(work: work.path, sdk: sdk) },
+                              env: toolchain)
+        try Task.checkCancellation()
+        if r.ok {
+          header = out.path
+        } else {
+          say("== compiling without it: " + r.output.suffix(800))
+        }
+      }
+      defer { if let header { try? fm.removeItem(atPath: header) } }
+      try await parallel(pending, label: "Compiling") { [header] u in
         let out = u.out.expanded(work: work.path, sdk: sdk)
         try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
                                                  withIntermediateDirectories: true)
-        let r = await Run.run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) },
-                              env: toolchain)
+        var args = u.args.map { $0.expanded(work: work.path, sdk: sdk) }
+        if u.pch == true, let header { args = ["-include-pch", header] + args }
+        let r = await Run.run("/usr/bin/xcrun", ["clang++"] + args, env: toolchain)
         return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
       }
     }

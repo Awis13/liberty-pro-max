@@ -68,6 +68,7 @@ def sysroot(args):
 
 # The compile steps of the game (gtaiv) and its lifted code (gtaiv_lifted).
 units = []
+pch = None
 for c in json.load(open(os.path.join(build, 'compile_commands.json'))):
     rel = os.path.relpath(os.path.join(c['directory'], c.get('output', '')), build)
     if not rel.startswith(('CMakeFiles/gtaiv.dir/', 'CMakeFiles/gtaiv_lifted.dir/')):
@@ -80,7 +81,22 @@ for c in json.load(open(os.path.join(build, 'compile_commands.json'))):
     if c['file'].endswith('.mm') and '-x' not in args:
         args = ['-x', 'objective-c++'] + args
     check(args, c['file'])
-    units.append({'src': rewrite(real(c['file'])), 'out': obj, 'args': args})
+    src = rewrite(real(c['file']))
+    unit = {'src': src, 'out': obj, 'args': args}
+    name = os.path.basename(src)
+    if rel.startswith('CMakeFiles/gtaiv_lifted.dir/') and name.startswith('gen_') and name.endswith('.cpp'):
+        # The lifted files all begin with runtime/lifted.h: the Builder
+        # precompiles it, with their own flags, for those that share them.
+        flags = [a for a in args if a not in ('-o', obj, '-c', src)]
+        if pch is None:
+            out = '@WORK@/obj/lifted.pch'
+            pch = {'out': out, 'args': flags + ['-x', 'c++-header', '@KIT@/include/runtime/runtime/lifted.h',
+                                                '-o', out]}
+            check(pch['args'], 'lifted.pch')
+            pch_flags = flags
+        if flags == pch_flags:
+            unit['pch'] = True
+    units.append(unit)
 if not units:
     sys.exit('make_recipe: no compile steps for gtaiv in compile_commands.json')
 
@@ -137,7 +153,7 @@ check([a for a in link if not a.startswith(app_fw)], 'link')
 
 # Every @KIT@ path the recipe names must be in the kit.
 missing = set()
-for a in [x for u in units for x in u['args']] + link:
+for a in [x for u in units for x in u['args']] + (pch['args'] if pch else []) + link:
     a = re.sub(r'^-(I|isystem|L)', '', a)
     if a.startswith('@KIT@') and not os.path.exists(a.replace('@KIT@', kit, 1)):
         missing.add(a)
@@ -149,5 +165,7 @@ if missing:
 # tools), not the one making this kit: the Builder refuses anything older.
 MIN_CLANG = 17
 recipe = {'clang': MIN_CLANG, 'compile': units, 'link': link}
+if pch:
+    recipe['pch'] = pch
 json.dump(recipe, open(os.path.join(kit, 'recipe.json'), 'w'), indent=1)
 print(f'make_recipe: {len(units)} files, link with {len(link)} arguments, clang {MIN_CLANG} or newer')

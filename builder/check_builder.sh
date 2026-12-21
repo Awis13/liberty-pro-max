@@ -33,6 +33,7 @@ case "${1:-}" in
     "$checks/SteamLibraryCheck"
     "$checks/RunCheck"
     "$checks/BuildCacheCheck"
+    python3 -B tests/test_x86n.py
     ;;
   game)
     shift

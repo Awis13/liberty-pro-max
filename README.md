@@ -187,10 +187,19 @@ main host stack and emulated stacks are unchanged. Personal Team signing
 and gameplay worked on an A15 development branch. This smaller upstream
 port still needs independent clean-install and sustained gameplay tests.
 Please report tvOS/Xcode versions and the last successful step, not device
-identifiers, provisioning profiles, game data or saves. The test profile
-lasted seven days; rerun the same command with the same team and bundle
-ID to renew. Do not uninstall to renew. Back up saves; tvOS may evict
-cached data. The paid install and iOS settings are unchanged.
+identifiers, provisioning profiles, game data or saves. The paid install and iOS settings are unchanged.
+
+**Free provisioning limits:**
+
+- The Personal Team profile expires after **7 days**. Close the app and
+  rerun the same command with the same team, device and bundle ID to
+  re-sign in place. Keep the upload state in `out/apple/`: the installer
+  skips completed items, so it need not resend the 15 GB on renewal.
+- Allow for at most **three free-provisioned apps per device** at a time.
+- tvOS can clear `Library/Caches`, including game data. Back up saves
+  separately. Do not uninstall to renew. If the game data was evicted,
+  move the matching `out/apple/push-tvos-personal-*.state` aside before
+  rerunning the installer so the files are actually copied again.
 
 The same steps as for the iPad, built for tvOS. The app has no settings
 screen: it starts the game at 1920×1080 with SMAA at 60 fps. The A15 cannot

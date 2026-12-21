@@ -104,7 +104,7 @@ if (( personal )); then
   build=out/apple/build-tvos-personal
   runtime=$(tools/tvos_personal_runtime.sh)
   cmake --preset appletvos -B "$build" -DX86RECOMP_DIR="$runtime" > /dev/null
-  cmake --build "$build" -j2
+  cmake --build "$build"
 else
   cmake --preset $preset > /dev/null
   cmake --build --preset $preset

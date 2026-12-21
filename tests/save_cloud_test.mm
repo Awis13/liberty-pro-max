@@ -4,6 +4,7 @@
 
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -100,6 +101,53 @@ void TestBackupsHere() {
   EXPECT([Backups(rel) isEqualToArray:(@[ @"here", @"there1" ])]);
 }
 
+// A .part left by a replacement that was cut short is not a save: it is
+// neither sent up nor brought down.
+void TestPartIsNotASave() {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* up = @"user_b/SGTA400.part";
+  NSString* down = @"user_b/SGTA401.part";
+  Write(Local(up), @"half", kTime);
+  WriteCloud(down, @"half", kTime);
+  GtaivCloudSavesStart();
+  EXPECT(![fm fileExistsAtPath:Cloud(up)]);
+  EXPECT(![fm fileExistsAtPath:Local(down)]);
+}
+
+// The save being replaced is never taken away first, on either side, so it
+// is there if the process stops half way; and no .part stays behind.
+void TestReplaceInPlace() {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* rel = @"user_c/SGTA400";
+  Write(Local(rel), @"old", kTime);
+  GtaivCloudSavesStart();
+
+  // Watches every removal the sync asks of the file manager.
+  NSArray<NSString*>* saves = @[ Local(rel), Cloud(rel) ];
+  __block int removed = 0;
+  Method method = class_getInstanceMethod(fm.class, @selector(removeItemAtPath:error:));
+  auto original = reinterpret_cast<BOOL (*)(id, SEL, NSString*, NSError**)>(method_getImplementation(method));
+  method_setImplementation(method, imp_implementationWithBlock(^BOOL(id self, NSString* path, NSError** error) {
+                             if ([saves containsObject:path]) removed++;
+                             return original(self, @selector(removeItemAtPath:error:), path, error);
+                           }));
+
+  // Left over from a replacement cut short: in the way of the next one.
+  Write([Cloud(rel) stringByAppendingString:@".part"], @"half", kTime);
+  Write(Local(rel), @"new here", kTime + 100);
+  GtaivCloudSavesFlush();
+  EXPECT([Read(Cloud(rel)) isEqualToString:@"new here"]);
+  Write([Local(rel) stringByAppendingString:@".part"], @"half", kTime);
+  WriteCloud(rel, @"new there", kTime + 200);
+  GtaivCloudSavesStart();
+  EXPECT([Read(Local(rel)) isEqualToString:@"new there"]);
+
+  method_setImplementation(method, reinterpret_cast<IMP>(original));
+  EXPECT(removed == 0);
+  EXPECT(![fm fileExistsAtPath:[Cloud(rel) stringByAppendingString:@".part"]]);
+  EXPECT(![fm fileExistsAtPath:[Local(rel) stringByAppendingString:@".part"]]);
+}
+
 }  // namespace
 
 int main() {
@@ -115,6 +163,8 @@ int main() {
       return 1;
     TestBackupsInCloud();
     TestBackupsHere();
+    TestPartIsNotASave();
+    TestReplaceInPlace();
     [fm removeItemAtPath:root error:nil];
   }
   if (g_failures) return 1;

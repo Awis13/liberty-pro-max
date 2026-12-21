@@ -92,7 +92,8 @@ NSString* Sha256(NSString* path) {
 bool IsSave(NSString* rel) {
   NSString* name = rel.lastPathComponent;
   return rel.pathComponents.count == 2 && save_paths::IsProfileFolder(rel.pathComponents[0].UTF8String) &&
-         ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]) && ![name hasSuffix:@".json"];
+         ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]) && ![name hasSuffix:@".json"] &&
+         ![name hasSuffix:@".part"];  // Replace's temporary file
 }
 
 NSDate* MTime(NSString* path) {
@@ -158,7 +159,8 @@ void Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
   [fm copyItemAtPath:path toPath:dest error:nil];
 }
 
-// Copies `from` over `to` through a temporary file next to it.
+// Copies `from` over `to` through a temporary file next to it, renamed onto
+// `to` in one step: `to` is the old file or the new one at any moment.
 bool Replace(NSString* from, NSString* to) {
   NSFileManager* fm = NSFileManager.defaultManager;
   [fm createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil
@@ -166,8 +168,9 @@ bool Replace(NSString* from, NSString* to) {
   NSString* tmp = [to stringByAppendingString:@".part"];
   [fm removeItemAtPath:tmp error:nil];
   if (![fm copyItemAtPath:from toPath:tmp error:nil]) return false;
-  [fm removeItemAtPath:to error:nil];
-  return [fm moveItemAtPath:tmp toPath:to error:nil];
+  if (std::rename(tmp.fileSystemRepresentation, to.fileSystemRepresentation) == 0) return true;
+  [fm removeItemAtPath:tmp error:nil];
+  return false;
 }
 
 std::mutex g_mu;

@@ -20,12 +20,18 @@ NSString* const kWindowKey = @"Windowed";
 NSString* const kTouchKey = @"TouchControls";
 NSString* const kOverNotchKey = @"FullScreenOverNotch";
 NSString* const kVsyncKey = @"VerticalSync";  // 0 the game's setting, 1 on, 2 off
-// The Mac's frame limit (the iPad has its own, launcher_ios.mm): 0 off, 1-3 an entry of kMacFrameLimits.
+// The Mac's frame limit (the iPad has its own, launcher_ios.mm): 0 off, 1-5 an entry of kMacFrameLimits.
 NSString* const kFrameLimitKey = @"FrameLimit";
-const int kMacFrameLimits[] = {0, 30, 60, 120};
+const int kMacFrameLimits[] = {0, 30, 60, 120, 144, 240};
+// Low-latency frame pacing (RECOMP_LOW_LATENCY / GTAIV_LOW_LATENCY): on by default.
+NSString* const kLowLatencyKey = @"LowLatency";
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
 NSString* const kMetalFXScaleKey = @"MetalFXScale";  // 0 native, 1 quality, 2 balanced, 3 performance
+// MetalFX Dynamic Resolution Scaling (RECOMP_DRS_TARGET_FPS): 0 off, 1 target 60 fps, 2 target 120 fps.
+NSString* const kDrsTargetKey = @"MetalFXDynamicRes";
+// MetalFX Frame Interpolation (RECOMP_FRAME_GEN, macOS 26+): off by default.
+NSString* const kFrameGenKey = @"MetalFXFrameGen";
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
 NSString* const kTaaSharpeningKey = @"TaaSharpening";
@@ -118,6 +124,10 @@ NSString* const kReflectionsKey = @"ReflectionResolution";
 // traces rays in hardware: x86recomp's RtSupported, runtime/gfx/
 // rt_support.h.
 NSString* const kRayTracingKey = @"RayTracing";
+// Ray tracing quality preset: 0 performance, 1 balanced (default), 2 quality.
+NSString* const kRtQualityKey = @"RayTracingQuality";
+// MetalFX temporal ray denoiser (GTAIV_RT_DENOISE): off by default.
+NSString* const kRtDenoiseKey = @"RayTracingDenoiser";
 NSString* const kFastLoadingKey = @"FastLoading";
 NSString* const kFovKey = @"ExtraFieldOfView";  // 0-4: +0, +5, +10, +15, +20 degrees
 NSString* const kStunPunchKey = @"StunPunchAnywhere";
@@ -435,10 +445,11 @@ NSString* ModsFolder() {
   return [DataFolder() stringByAppendingPathComponent:@"drive_c/mods"];
 }
 
+
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kLowLatencyKey : @YES, kDrsTargetKey : @0, kFrameGenKey : @NO, kRtQualityKey : @1, kRtDenoiseKey : @NO, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -480,24 +491,42 @@ void ApplyOptions(NSUserDefaults* d) {
   }
   // At most this many frames a second (the runtime's limiter); off, the
   // variable is left as it is.
-  if (const int limit = kMacFrameLimits[std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)])
+  if (const int limit = kMacFrameLimits[std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 5)])
     setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
+  // Low-latency pacing (Metal Reflex-style JIT pacing + main-thread pacer +
+  // 5 ms audio mixer period).
+  const char* low_lat = [d boolForKey:kLowLatencyKey] ? "1" : "0";
+  setenv("RECOMP_LOW_LATENCY", low_lat, 1);
+  setenv("GTAIV_LOW_LATENCY", low_lat, 1);
   // The Metal renderer (its anti-aliasing, upscalers and fixes): without
   // GTAIV_GFX the runtime takes its generic SDL GPU path, much slower.
   setenv("GTAIV_GFX", "metal", 0);
+  static const char* const kScales[] = {"1.0", "0.67", "0.58", "0.5"};
+  const char* scale_str = kScales[std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)];
   switch ([d integerForKey:kAntiAliasingKey]) {
     case 1: setenv("RECOMP_UPSCALER", "smaa", 1); break;
     case 2:
     case 4: {
       // MetalFX upscales: the scene drawn at this share of the screen.
-      static const char* const kScales[] = {"1.0", "0.67", "0.58", "0.5"};
       setenv("RECOMP_UPSCALER", [d integerForKey:kAntiAliasingKey] == 4 ? "metalfx-spatial" : "metalfx", 1);
-      setenv("RECOMP_RENDER_SCALE", kScales[std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)], 1);
+      setenv("RECOMP_RENDER_SCALE", scale_str, 1);
       break;
     }
     case 3: setenv("RECOMP_UPSCALER", "taa", 1); break;
     default: unsetenv("RECOMP_UPSCALER"); break;
   }
+  // When MetalFX temporal ray denoiser is enabled with ray tracing, it also
+  // upscales from RECOMP_RENDER_SCALE to native output resolution.
+  if (RayTracingIndex(d) > 0 && [d boolForKey:kRtDenoiseKey])
+    setenv("RECOMP_RENDER_SCALE", scale_str, 1);
+  // MetalFX Dynamic Resolution Scaling target FPS.
+  switch (std::clamp<NSInteger>([d integerForKey:kDrsTargetKey], 0, 2)) {
+    case 1: setenv("RECOMP_DRS_TARGET_FPS", "60", 1); break;
+    case 2: setenv("RECOMP_DRS_TARGET_FPS", "120", 1); break;
+    default: unsetenv("RECOMP_DRS_TARGET_FPS"); break;
+  }
+  // MetalFX Frame Interpolation (macOS 26+).
+  setenv("RECOMP_FRAME_GEN", [d boolForKey:kFrameGenKey] ? "1" : "0", 1);
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
@@ -535,6 +564,25 @@ void ApplyOptions(NSUserDefaults* d) {
   // written, so that with Off a value from the shell does not reach the game.
   static const char* const kRayTracing[] = {"off", "shadows", "reflections"};
   setenv("GTAIV_RT", kRayTracing[RayTracingIndex(d)], 1);
+  // Ray tracing quality preset: 0 performance, 1 balanced (default), 2 quality.
+  const NSInteger rtq = std::clamp<NSInteger>([d integerForKey:kRtQualityKey], 0, 2);
+  if (rtq == 0) {
+    setenv("GTAIV_RT_BOUNCE", "0", 1);
+    setenv("GTAIV_RT_OCCLUSION", "0", 1);
+    setenv("GTAIV_RT_FORWARD_LIGHTS_HALF", "1", 1);
+    setenv("RECOMP_FOG", "", 1);
+  } else if (rtq == 2) {
+    setenv("GTAIV_RT_BOUNCE", "1", 1);
+    setenv("GTAIV_RT_OCCLUSION", "1", 1);
+    setenv("GTAIV_RT_FORWARD_LIGHTS_HALF", "0", 1);
+    unsetenv("RECOMP_FOG");
+  } else {
+    setenv("GTAIV_RT_BOUNCE", "1", 1);
+    setenv("GTAIV_RT_OCCLUSION", "0", 1);
+    setenv("GTAIV_RT_FORWARD_LIGHTS_HALF", "0", 1);
+    unsetenv("RECOMP_FOG");
+  }
+  setenv("GTAIV_RT_DENOISE", [d boolForKey:kRtDenoiseKey] ? "1" : "0", 1);
   setenv("GTAIV_CONTINUE", [d boolForKey:kContinueKey] ? "1" : "0", 1);
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);

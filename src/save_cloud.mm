@@ -20,6 +20,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
 #include <TargetConditionals.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -142,21 +143,37 @@ void Fetch(NSString* file) {
 #endif
 }
 
-// Every backup gets a folder of its own: one already there is never written
-// over (a second one in the same second gets "-2", and so on).
-void Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
+// Keeps the file at `path`, about to be replaced, in Backups; false when
+// that failed, and it must then be left as it is. Every backup gets a folder
+// of its own: one already there is never written over (a second one in the
+// same second gets "-2", and so on). Called under g_mu.
+bool Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  // The last backup of each file. A replacement that keeps failing is tried
+  // again every round: while that backup holds what is there, it will do.
+  static NSMutableDictionary<NSString*, NSString*>* last = [NSMutableDictionary dictionary];
+  NSString* key = [NSString stringWithFormat:@"%@\n%@", side, path];
+  if (last[key] && [fm contentsEqualAtPath:path andPath:last[key]]) return true;
   NSDateFormatter* f = [NSDateFormatter new];
   f.dateFormat = @"yyyy-MM-dd HH-mm-ss";
   NSString* folder = [NSString stringWithFormat:@"%@ %@ (%@)", [f stringFromDate:NSDate.date], DeviceName(), side];
   NSString* backups = [cloud stringByAppendingPathComponent:@"Backups"];
-  NSFileManager* fm = NSFileManager.defaultManager;
   NSString* dest = [[backups stringByAppendingPathComponent:folder] stringByAppendingPathComponent:rel];
   for (int n = 2; [fm fileExistsAtPath:dest]; ++n)
     dest = [[backups stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d", folder, n]]
         stringByAppendingPathComponent:rel];
   [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil
                       error:nil];
-  [fm copyItemAtPath:path toPath:dest error:nil];
+  if ([fm copyItemAtPath:path toPath:dest error:nil]) {
+    last[key] = dest;
+    return true;
+  }
+  // The folders just made for it, if empty (rmdir takes no other).
+  for (NSString* d = dest.stringByDeletingLastPathComponent; ![d isEqualToString:backups];
+       d = d.stringByDeletingLastPathComponent)
+    if (rmdir(d.fileSystemRepresentation) != 0) break;
+  Say([NSString stringWithFormat:@"%@ not backed up, so not replaced", rel]);
+  return false;
 }
 
 // Copies `from` over `to` through a temporary file next to it, renamed onto
@@ -252,17 +269,18 @@ void Round(bool down, bool up) {
       // not downloaded yet) is not sent over: it is left for the next round.
       const bool waiting = [arriving containsObject:rel] || claimed > lt + 1;
       if (down && meta && ct > lt + 1) {
-        if (haveLocal) Backup(cloud, lp, rel, @"replaced here");
-        if (Replace(cp, lp)) {
+        const bool kept = !haveLocal || Backup(cloud, lp, rel, @"replaced here");
+        if (kept && Replace(cp, lp)) {
           [fm setAttributes:@{NSFileModificationDate : [NSDate dateWithTimeIntervalSince1970:ct]} ofItemAtPath:lp
                       error:nil];
           Say([NSString stringWithFormat:@"%@ from iCloud (%@)", rel, meta[@"device"]]);
         }
       } else if (up && haveLocal && settled && !waiting && lt > ct + 1) {
-        if (meta) Backup(cloud, cp, rel, @"replaced in iCloud");
-        else if ([fm fileExistsAtPath:canonicalCopy]) Backup(cloud, canonicalCopy, rel, @"replaced in iCloud");
+        bool kept = true;
+        if (meta) kept = Backup(cloud, cp, rel, @"replaced in iCloud");
+        else if ([fm fileExistsAtPath:canonicalCopy]) kept = Backup(cloud, canonicalCopy, rel, @"replaced in iCloud");
         NSDictionary* m = @{@"time" : @(lt), @"sha256" : Sha256(lp) ?: @"", @"device" : DeviceName()};
-        if (Replace(lp, canonicalCopy)) {
+        if (kept && Replace(lp, canonicalCopy)) {
           // The save's own time on the copy as well: when two devices send
           // the same file before seeing each other's, iCloud keeps the one
           // modified last, the newer save; the other stays a conflict

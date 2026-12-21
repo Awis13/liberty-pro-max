@@ -148,6 +148,78 @@ void TestReplaceInPlace() {
   EXPECT(![fm fileExistsAtPath:[Local(rel) stringByAppendingString:@".part"]]);
 }
 
+// Puts a file where the Backups folder goes, so that no backup can be made,
+// or takes it away again.
+void BlockBackups(bool block) {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* backups = [g_cloud stringByAppendingPathComponent:@"Backups"];
+  NSString* aside = [g_cloud stringByAppendingPathComponent:@"Backups.aside"];
+  if (block) {
+    [fm moveItemAtPath:backups toPath:aside error:nil];
+    Write(backups, @"in the way", kTime);
+  } else {
+    [fm removeItemAtPath:backups error:nil];
+    [fm moveItemAtPath:aside toPath:backups error:nil];
+  }
+}
+
+// A save that cannot be backed up is not replaced, here or in iCloud.
+void TestNoBackupNoReplace() {
+  NSString* here = @"user_d/SGTA400";
+  NSString* there = @"user_d/SGTA401";
+  NSString* bare = @"user_d/SGTA402";  // a copy without its sidecar
+  Write(Local(here), @"old", kTime);
+  Write(Local(there), @"old", kTime);
+  GtaivCloudSavesStart();
+  BlockBackups(true);
+  WriteCloud(here, @"new", kTime + 100);
+  Write(Local(there), @"new", kTime + 100);
+  Write(Cloud(bare), @"old", kTime);
+  Write(Local(bare), @"new", kTime + 100);
+  GtaivCloudSavesStart();
+  EXPECT([Read(Local(here)) isEqualToString:@"old"]);
+  EXPECT([Read(Cloud(there)) isEqualToString:@"old"]);
+  EXPECT([Read(Cloud(bare)) isEqualToString:@"old"]);
+  BlockBackups(false);
+  GtaivCloudSavesStart();
+  EXPECT([Read(Local(here)) isEqualToString:@"new"]);
+  EXPECT([Read(Cloud(there)) isEqualToString:@"new"]);
+  EXPECT([Read(Cloud(bare)) isEqualToString:@"new"]);
+  for (NSString* rel in @[ here, there, bare ]) EXPECT([Backups(rel) isEqualToArray:@[ @"old" ]]);
+}
+
+// A step that keeps failing is tried every round without adding to Backups.
+void TestFailureDoesNotPileUp() {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  // The copy to iCloud fails (a folder that cannot be written to): one backup.
+  NSString* rel = @"user_e/SGTA400";
+  Write(Local(rel), @"old", kTime);
+  GtaivCloudSavesStart();
+  NSString* folder = Cloud(rel).stringByDeletingLastPathComponent;
+  [fm setAttributes:@{NSFilePosixPermissions : @0500} ofItemAtPath:folder error:nil];
+  Write(Local(rel), @"new", kTime + 100);
+  for (int i = 0; i < 3; ++i) GtaivCloudSavesFlush();
+  EXPECT([Read(Cloud(rel)) isEqualToString:@"old"]);
+  EXPECT([Backups(rel) isEqualToArray:@[ @"old" ]]);
+  [fm setAttributes:@{NSFilePosixPermissions : @0700} ofItemAtPath:folder error:nil];
+  GtaivCloudSavesFlush();
+  EXPECT([Read(Cloud(rel)) isEqualToString:@"new"]);
+  EXPECT([Backups(rel) isEqualToArray:@[ @"old" ]]);
+
+  // The backup itself fails (a save that cannot be read): no empty folders.
+  NSString* locked = @"user_f/SGTA400";
+  NSString* backups = [g_cloud stringByAppendingPathComponent:@"Backups"];
+  Write(Local(locked), @"old", kTime);
+  WriteCloud(locked, @"new", kTime + 100);
+  [fm setAttributes:@{NSFilePosixPermissions : @0} ofItemAtPath:Local(locked) error:nil];
+  const NSUInteger before = [fm subpathsAtPath:backups].count;
+  GtaivCloudSavesStart();
+  GtaivCloudSavesStart();
+  EXPECT([fm subpathsAtPath:backups].count == before);
+  [fm setAttributes:@{NSFilePosixPermissions : @0600} ofItemAtPath:Local(locked) error:nil];
+  EXPECT([Read(Local(locked)) isEqualToString:@"old"]);
+}
+
 }  // namespace
 
 int main() {
@@ -165,6 +237,8 @@ int main() {
     TestBackupsHere();
     TestPartIsNotASave();
     TestReplaceInPlace();
+    TestNoBackupNoReplace();
+    TestFailureDoesNotPileUp();
     [fm removeItemAtPath:root error:nil];
   }
   if (g_failures) return 1;

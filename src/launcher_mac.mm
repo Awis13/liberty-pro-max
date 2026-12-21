@@ -37,6 +37,7 @@
 #include "achievements.h"
 #include "game_exe.h"
 #include "launch_failure.h"
+#include "launcher_height.h"
 #include "launcher_options.h"
 #include "save_paths.h"
 #include "runtime/gfx/prewarm.h"
@@ -487,6 +488,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSButton* skip;
 @property(strong) NSButton* play;
 @property(strong) NSTextField* preparing;
+@property CGFloat preparingAdded;  // to the frame's height, by showPreparing:
 @property(strong) NSStackView* stack;
 @property(strong) GtaivAchievementsTab* achievementsTab;
 @property(strong) NSButton* netLan;
@@ -883,14 +885,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   // height so the Play and Quit buttons at the bottom stay reachable on
   // compact laptop displays (tabs scroll smoothly when clamped).
   [self.window layoutIfNeeded];
-  const CGFloat chromeH = all.fittingSize.height - self.tabs.frame.size.height;
-  const CGFloat desiredContentH = chromeH + grid.fittingSize.height + 68;
   NSScreen* scr = self.window.screen ?: NSScreen.mainScreen;
   const NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1280, 760);
-  const CGFloat maxFrameH = std::max<CGFloat>(520, vis.size.height - 48);
+  const CGFloat maxFrameH = launcher_height::MaxFrameHeight(vis.size.height);
   const CGFloat maxContentH =
       [self.window contentRectForFrameRect:NSMakeRect(0, 0, kWindowWidth, maxFrameH)].size.height;
-  const CGFloat contentH = std::clamp<CGFloat>(desiredContentH, 500, maxContentH);
+  const CGFloat contentH = launcher_height::InitialContentHeight(
+      content.frame.size.height, generalScroll.documentView.frame.size.height,
+      generalScroll.contentView.bounds.size.height, maxContentH);
   [self.window setContentSize:NSMakeSize(kWindowWidth, contentH)];
   [self.window center];
 }
@@ -992,25 +994,28 @@ static NSString* DefaultPlayerName() {
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
-// The line under the buttons: `text`, or none (nil). The window grows or
-// shrinks slightly while keeping it strictly inside the screen's visible frame
-// so the Play button never goes off-screen.
+// The line under the buttons: `text`, or none (nil). The window grows by its
+// height as far as the screen's visible frame allows, its top staying where
+// it is while it can, and gives back what it grew by.
 - (void)showPreparing:(NSString*)text {
   const BOOL hide = text == nil;
   if (!hide) self.preparing.stringValue = text;
   if (self.preparing.hidden == hide) return;
+  // Before the layout, which may itself make a short window taller.
+  const CGFloat before = self.window.frame.size.height;
   self.preparing.hidden = hide;
   [self.window layoutIfNeeded];
   NSScreen* scr = self.window.screen ?: NSScreen.mainScreen;
   const NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1280, 760);
-  const CGFloat maxFrameH = std::max<CGFloat>(520, vis.size.height - 48);
   NSRect frame = self.window.frame;
-  const CGFloat delta = hide ? -30.0 : 30.0;
   NSRect next = frame;
-  next.size.height = std::clamp<CGFloat>(frame.size.height + delta, 500, maxFrameH);
+  next.size.height = hide ? launcher_height::HiddenHeight(frame.size.height, self.preparingAdded)
+                          : launcher_height::ShownHeight(frame.size.height,
+                                                         launcher_height::MaxFrameHeight(vis.size.height));
   next.origin.y = NSMaxY(frame) - next.size.height;
   if (next.origin.y < vis.origin.y + 8) next.origin.y = vis.origin.y + 8;
   [self.window setFrame:next display:YES];
+  self.preparingAdded = hide ? 0 : self.window.frame.size.height - before;
 }
 
 - (void)showFolder {

@@ -202,7 +202,7 @@ struct ContentView: View {
         } else {
           ProgressView().progressViewStyle(.linear)
         }
-        Text("This takes 10 to 20 minutes. The Mac may get warm and loud.")
+        Text("The first build takes 10 to 20 minutes, later ones reuse its files. The Mac may get warm and loud.")
           .font(.caption).foregroundStyle(.secondary)
       }
     } else {
@@ -215,6 +215,13 @@ struct ContentView: View {
           Text("The finished app goes to Applications.").foregroundStyle(.secondary)
         }
         Spacer()
+        if engine.cacheBytes > 0 {
+          Button("Clear cache (\(ByteCountFormatter.string(fromByteCount: engine.cacheBytes, countStyle: .file)))") {
+            engine.clearCache()
+          }
+          .controlSize(.small)
+          .disabled(engine.clearing)
+        }
         if let folder = engine.existingRadioMod {
           Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         }

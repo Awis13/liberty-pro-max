@@ -1,0 +1,132 @@
+// What a build leaves in the work folder for the next one. The stages form a
+// chain: translating the game, translating its hottest functions, compiling,
+// linking. A stage's key covers everything it reads and the key of the stage
+// before it; its output is reused only under the same key. Running a stage
+// again first drops its output and that of every later one.
+
+import CryptoKit
+import Foundation
+
+struct BuildCache {
+  enum Stage: Int, CaseIterable {
+    case lift, native, compile, link
+
+    var outputs: [String] {
+      switch self {
+      case .lift: return ["generated"]
+      case .native: return ["generated/native"]
+      case .compile: return ["obj", "lto-cache"]
+      case .link: return ["gtaiv"]
+      }
+    }
+
+    var marker: String { ".\(self)-key" }
+  }
+
+  /// Raise when the Builder itself changes what a stage does (the lifter's
+  /// arguments, for one): the keys see only the kit and the tools.
+  static let format = "1"
+
+  let work: URL
+
+  /// `toolchain`: the lines that tell one compiler from another; `sdk`: the
+  /// same for the SDK.
+  static func keys(kit: URL, exeSHA256: String, toolchain: String, sdk: [String]) throws -> [Stage: String] {
+    let frameworks = "app/\(Kit.appName)/Contents/Frameworks"
+    // The lifter loads librecomp_image.dylib from the app's Frameworks
+    // (make_builder.sh makes sure it loads no other library of the kit).
+    let lift = try key([format, exeSHA256], kit,
+                       ["bin/recomp_lift", "\(frameworks)/librecomp_image.dylib",
+                        "manifest/gtaiv.manifest", "symbols"])
+    // x86n.py reads the toolchain's objdump output and runs on its python3.
+    let native = try key([lift, toolchain], kit, ["tools/x86n.py", "manifest/native.list", "symbols"])
+    let compile = try key([native, toolchain] + sdk, kit, ["recipe.json", "src", "include"])
+    let link = try key([compile], kit, ["lib", frameworks])
+    return [.lift: lift, .native: native, .compile: compile, .link: link]
+  }
+
+  /// SHA-256 of `tags` and of the names and contents of the kit's `inputs`
+  /// (files, or folders with all that is in them). A missing input throws.
+  private static func key(_ tags: [String], _ kit: URL, _ inputs: [String]) throws -> String {
+    var hash = SHA256()
+    // Each part with its length: no two sets of parts hash the same bytes.
+    func add(_ data: Data) {
+      withUnsafeBytes(of: UInt64(data.count).littleEndian) { hash.update(bufferPointer: $0) }
+      hash.update(data: data)
+    }
+    let fm = FileManager.default
+    tags.forEach { add(Data($0.utf8)) }
+    for input in inputs {
+      let path = kit.appendingPathComponent(input).path
+      var folder: ObjCBool = false
+      guard fm.fileExists(atPath: path, isDirectory: &folder) else {
+        throw Failure("The Builder is incomplete: \(input) is missing.")
+      }
+      for name in folder.boolValue ? try fm.subpathsOfDirectory(atPath: path).sorted() : [""] {
+        let file = name.isEmpty ? path : path + "/" + name
+        let type = try fm.attributesOfItem(atPath: file)[.type] as? FileAttributeType
+        if type == .typeDirectory { continue }
+        add(Data((name.isEmpty ? input : input + "/" + name).utf8))
+        // Follows a link to the contents that would be read.
+        add(try Data(contentsOf: URL(fileURLWithPath: file), options: .mappedIfSafe))
+      }
+    }
+    return hash.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Whether `stage` was recorded with `key` and `outputs` are all there (the
+  /// system may purge single files of a cache).
+  func isCurrent(_ stage: Stage, _ key: String, outputs: [URL] = []) -> Bool {
+    let marker = try? String(contentsOf: work.appendingPathComponent(stage.marker), encoding: .utf8)
+    return marker == key && outputs.allSatisfy(Self.isPresent)
+  }
+
+  static func isPresent(_ file: URL) -> Bool {
+    let size = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int
+    return (size ?? 0) > 0
+  }
+
+  /// A finished stage; for compiling, the objects about to be made.
+  func record(_ stage: Stage, _ key: String) throws {
+    try key.write(to: work.appendingPathComponent(stage.marker), atomically: true, encoding: .utf8)
+  }
+
+  /// Drops what `first` and every later stage left, the markers first. Throws
+  /// when something stays: it would be taken for the new build's.
+  func discard(from first: Stage) throws {
+    let stages = Stage.allCases.filter { $0.rawValue >= first.rawValue }
+    for name in stages.map(\.marker) + stages.flatMap(\.outputs) { try remove(name) }
+  }
+
+  /// The Clear cache button: everything a build leaves, finished or not.
+  func clear() throws {
+    try discard(from: .lift)
+    try remove(Kit.appName)
+    try remove("icon")
+    // Staging folders of builds that were quit.
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []
+    where UUID(uuidString: name) != nil {
+      try remove(name)
+    }
+  }
+
+  /// The size of the reusable output.
+  func bytes() -> Int64 {
+    var total: Int64 = 0
+    for name in ["generated", "obj", "lto-cache", "gtaiv"] {
+      let url = work.appendingPathComponent(name)
+      let below = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey])
+      for case let file as URL in [url] + (below?.allObjects ?? []) {
+        let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        if values?.isRegularFile == true { total += Int64(values?.fileSize ?? 0) }
+      }
+    }
+    return total
+  }
+
+  private func remove(_ name: String) throws {
+    do {
+      try FileManager.default.removeItem(at: work.appendingPathComponent(name))
+    } catch CocoaError.fileNoSuchFile {}
+  }
+}

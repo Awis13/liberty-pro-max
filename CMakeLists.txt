@@ -48,6 +48,7 @@ if(TARGET gtaiv_lifted)
     src/bloom_menu.cpp
     src/trainer.cpp
     src/cjk_font.cpp
+    src/korean_patch.cpp
     src/high_fps_fixes.cpp
     src/update_folder.cpp
     src/ff_shaders.cpp

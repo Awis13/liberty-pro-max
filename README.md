@@ -166,16 +166,10 @@ for the iPad's screen and come out small on a phone.
 
 ### Apple TV (experimental)
 
-After the Mac install, with the Apple TV paired:
-
-```bash
-./install-ios.sh --tv YOUR_TEAM_ID
-```
-
-**Experimental alternative: free Xcode Personal Team (tvOS only).** Sign in
+**Experimental free Xcode Personal Team install (tvOS only).** Sign in
 with your Apple Account in Xcode, select your Personal Team and use its
 team ID. Pair one physical Apple TV and close the app first. After the
-Terminal Mac install, run this instead of `--tv`:
+Terminal Mac install, run:
 
 ```bash
 ./install-ios.sh --tv-personal YOUR_TEAM_ID
@@ -200,6 +194,14 @@ identifiers, provisioning profiles, game data or saves. The paid install and iOS
   separately. Do not uninstall to renew. If the game data was evicted,
   move the matching `out/apple/push-tvos-personal-*.state` aside before
   rerunning the installer so the files are actually copied again.
+
+**Standard paid-team installation:**
+
+After the Mac install, with the Apple TV paired:
+
+```bash
+./install-ios.sh --tv YOUR_TEAM_ID
+```
 
 The same steps as for the iPad, built for tvOS. The app has no settings
 screen: it starts the game at 1920×1080 with SMAA at 60 fps. The A15 cannot

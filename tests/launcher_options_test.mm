@@ -46,6 +46,11 @@ void TestExtras() {
   // The higher TLAD bike camera changes the stock camera: off.
   const Fix* bike = Find(@"TladBikeCamera");
   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
+  // The Steam sync needs the Mac's Steam client: off until turned on.
+  const Fix* steam = Find(@"SteamAchievements");
+  EXPECT(steam && steam->extra && !steam->on && !IpadExtraShown(*steam));
+  const Fix* notify = Find(@"SteamNotify");
+  EXPECT(notify && notify->extra && !notify->on && !IpadExtraShown(*notify));
   EXPECT(ExtraCount() == NSInteger(want.count));
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);

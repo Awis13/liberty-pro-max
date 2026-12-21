@@ -94,7 +94,8 @@ bool IsSave(NSString* rel) {
   NSString* name = rel.lastPathComponent;
   return rel.pathComponents.count == 2 && save_paths::IsProfileFolder(rel.pathComponents[0].UTF8String) &&
          ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]) && ![name hasSuffix:@".json"] &&
-         ![name hasSuffix:@".part"];  // Replace's temporary file
+         // Temporary files: Replace's, and save_sync_mac.mm's.
+         ![name hasSuffix:@".part"] && ![name hasSuffix:@".sync"];
 }
 
 NSDate* MTime(NSString* path) {

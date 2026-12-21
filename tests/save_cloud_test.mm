@@ -101,8 +101,9 @@ void TestBackupsHere() {
   EXPECT([Backups(rel) isEqualToArray:(@[ @"here", @"there1" ])]);
 }
 
-// A .part left by a replacement that was cut short is not a save: it is
-// neither sent up nor brought down.
+// A .part left by a replacement that was cut short, or a .sync by the Mac's
+// sync with the Apple TV, is not a save: it is neither sent up nor brought
+// down.
 void TestPartIsNotASave() {
   NSFileManager* fm = NSFileManager.defaultManager;
   NSString* up = @"user_b/SGTA400.part";
@@ -112,6 +113,11 @@ void TestPartIsNotASave() {
   GtaivCloudSavesStart();
   EXPECT(![fm fileExistsAtPath:Cloud(up)]);
   EXPECT(![fm fileExistsAtPath:Local(down)]);
+  Write(Local(@"user_b/SGTA402.sync"), @"half", kTime);
+  WriteCloud(@"user_b/SGTA403.sync", @"half", kTime);
+  GtaivCloudSavesStart();
+  EXPECT(![fm fileExistsAtPath:Cloud(@"user_b/SGTA402.sync")]);
+  EXPECT(![fm fileExistsAtPath:Local(@"user_b/SGTA403.sync")]);
 }
 
 // The save being replaced is never taken away first, on either side, so it

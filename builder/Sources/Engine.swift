@@ -483,7 +483,9 @@ final class Engine: ObservableObject {
     let work = Engine.work
     let gen = work.appendingPathComponent("generated")
     let cache = BuildCache(work: work)
-    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    // Until the build ends: no other Builder writes or clears the work folder.
+    let held = try cache.lock()
+    defer { withExtendedLifetime(held) {} }
 
     // Room: the translated code, its objects and the app take about 3 GB;
     // what is cached has its room already, but the app is copied anew.

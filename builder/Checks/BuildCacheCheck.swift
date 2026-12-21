@@ -14,6 +14,7 @@ struct BuildCacheCheck {
     defer { try? fm.removeItem(at: root) }
     try checkKeys(root.appendingPathComponent("kit"))
     try checkOutputs(root.appendingPathComponent("work"))
+    try checkLock(root.appendingPathComponent("locked"))
     print("PASS: cache keys follow every input; stale, partial and purged outputs are not reused")
   }
 
@@ -63,6 +64,24 @@ struct BuildCacheCheck {
     try expect(try keys(sdk: ["/sdk2", "24A1"]), from: .compile, "Another SDK folder")
     try fm.removeItem(at: kit.appendingPathComponent("\(frameworks)/librecomp_image.dylib"))
     try require((try? keys()) == nil, "A missing input is an error")
+  }
+
+  /// A second holder is refused; flock does that between descriptors of one
+  /// process as between processes.
+  private static func checkLock(_ work: URL) throws {
+    let cache = BuildCache(work: work)
+    let object = work.appendingPathComponent("obj/a.o")
+    try write("output", object)
+    var held: BuildCache.Lock? = try cache.lock()
+    var refusal = ""
+    do { try cache.clear() } catch { refusal = error.localizedDescription }
+    try require(refusal.hasPrefix("Another build is running"), "Clearing during a build is refused: \(refusal)")
+    try require(fm.fileExists(atPath: object.path), "and removes nothing")
+    try require((try? cache.lock()) == nil, "A second build is refused")
+    withExtendedLifetime(held) {}
+    held = nil
+    try cache.clear()
+    try require(!fm.fileExists(atPath: object.path), "Once it is free, the cache clears")
   }
 
   private static func checkOutputs(_ work: URL) throws {

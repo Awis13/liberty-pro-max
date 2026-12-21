@@ -29,6 +29,29 @@ struct BuildCache {
 
   let work: URL
 
+  /// The work folder held by one process: a build and Clear cache each need it
+  /// to themselves. Held until this is released, or the process ends.
+  final class Lock {
+    private let file: Int32
+
+    fileprivate init(_ folder: URL) throws {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      // Not handed to the tools: one that outlives the Builder must not hold it.
+      file = open(folder.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+      guard file >= 0 else { throw Failure("Could not lock the work folder. " + String(cString: strerror(errno))) }
+      guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+        let code = errno
+        close(file)
+        throw Failure(code == EWOULDBLOCK ? "Another build is running. Wait for it to finish."
+                        : "Could not lock the work folder. " + String(cString: strerror(code)))
+      }
+    }
+
+    deinit { close(file) }
+  }
+
+  func lock() throws -> Lock { try Lock(work) }
+
   /// `toolchain`: the lines that tell one compiler from another; `sdk`: the
   /// same for the SDK.
   static func keys(kit: URL, exeSHA256: String, toolchain: String, sdk: [String]) throws -> [Stage: String] {
@@ -100,6 +123,8 @@ struct BuildCache {
 
   /// The Clear cache button: everything a build leaves, finished or not.
   func clear() throws {
+    let held = try lock()
+    defer { withExtendedLifetime(held) {} }
     try discard(from: .lift)
     try remove(Kit.appName)
     try remove("icon")

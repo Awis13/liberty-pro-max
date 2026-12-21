@@ -86,7 +86,9 @@ iPad's touch controls are there too, but small on a phone).
 - **For the Apple TV** (experimental): an Apple TV 4K (3rd generation,
   A15) with tvOS 17 or newer, paired with Xcode (Window › Devices and
   Simulators) and in Developer Mode, on Ethernet (the game's 15 GB go over
-  the network), about 16 GB free; the same paid account; a controller.
+  the network), about 16 GB free; Xcode and a controller. The standard
+  install uses a paid account. An experimental Personal Team option is
+  available for local testing on your own Apple TV (see below).
 
 ## Install
 
@@ -169,6 +171,26 @@ After the Mac install, with the Apple TV paired:
 ```bash
 ./install-ios.sh --tv YOUR_TEAM_ID
 ```
+
+**Experimental alternative: free Xcode Personal Team (tvOS only).** Sign in
+with your Apple Account in Xcode, select your Personal Team and use its
+team ID. Pair one physical Apple TV and close the app first. After the
+Terminal Mac install, run this instead of `--tv`:
+
+```bash
+./install-ios.sh --tv-personal YOUR_TEAM_ID
+```
+
+This path omits Extended Virtual Addressing and uses 16 MiB host worker
+stacks instead of 256 MiB in a separate copy of the pinned runtime. The
+main host stack and emulated stacks are unchanged. Personal Team signing
+and gameplay worked on an A15 development branch. This smaller upstream
+port still needs independent clean-install and sustained gameplay tests.
+Please report tvOS/Xcode versions and the last successful step, not device
+identifiers, provisioning profiles, game data or saves. The test profile
+lasted seven days; rerun the same command with the same team and bundle
+ID to renew. Do not uninstall to renew. Back up saves; tvOS may evict
+cached data. The paid install and iOS settings are unchanged.
 
 The same steps as for the iPad, built for tvOS. The app has no settings
 screen: it starts the game at 1920×1080 with SMAA at 60 fps. The A15 cannot

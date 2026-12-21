@@ -25,6 +25,11 @@ if [[ ${PLATFORM:-ios} == tvos ]]; then
   : ${BUILD:=$w/build-tvos} ${PREFIX:=$w/prefix-tvos} ${OUT:=$w/out-tvos}
   : ${PROFILE:=$w/profiles/libertypromax-tvos.mobileprovision}
   entitlements=$here/port/ios/LibertyProMax-tvOS.entitlements
+  if [[ ${LPM_TV_PERSONAL:-0} == 1 ]]; then
+    PROFILE=$w/profiles/libertypromax-tvos-personal.mobileprovision
+    entitlements=$here/port/ios/LibertyProMax-tvOS-personal.entitlements
+    OUT=$w/out-tvos-personal
+  fi
 else
   : ${BUILD:=$w/build-ios} ${PREFIX:=$w/prefix-ios} ${OUT:=$w/out}
   : ${PROFILE:=$w/profiles/libertypromax.mobileprovision}

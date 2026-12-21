@@ -1,0 +1,20 @@
+--- a/src/runtime/process.cpp
++++ b/src/runtime/process.cpp
+@@ -4,2 +4,3 @@
+ #include <pthread.h>
++#include <TargetConditionals.h>
+ #include <sys/mman.h>
+@@ -51,2 +52,8 @@
+ constexpr size_t kHostStack = 256u << 20;
++// Personal Team tvOS build: limit worker reservations, not guest or main stacks.
++#if TARGET_OS_TV
++constexpr size_t kWorkerHostStack = 16u << 20;
++#else
++constexpr size_t kWorkerHostStack = kHostStack;
++#endif
+
+@@ -316,3 +323,3 @@
+   pthread_attr_init(&attr);
+-  pthread_attr_setstacksize(&attr, kHostStack);
++  if (pthread_attr_setstacksize(&attr, kWorkerHostStack) != 0) FatalF("pthread_attr_setstacksize failed");
+   pthread_t th;

@@ -141,19 +141,20 @@ void Fetch(NSString* file) {
 #endif
 }
 
+// Every backup gets a folder of its own: one already there is never written
+// over (a second one in the same second gets "-2", and so on).
 void Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
-  static NSString* stamp = [] {
-    NSDateFormatter* f = [NSDateFormatter new];
-    f.dateFormat = @"yyyy-MM-dd HH-mm-ss";
-    return [f stringFromDate:NSDate.date];
-  }();
-  NSString* dest = [[[cloud stringByAppendingPathComponent:@"Backups"]
-      stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %@ (%@)", stamp, DeviceName(), side]]
-      stringByAppendingPathComponent:rel];
+  NSDateFormatter* f = [NSDateFormatter new];
+  f.dateFormat = @"yyyy-MM-dd HH-mm-ss";
+  NSString* folder = [NSString stringWithFormat:@"%@ %@ (%@)", [f stringFromDate:NSDate.date], DeviceName(), side];
+  NSString* backups = [cloud stringByAppendingPathComponent:@"Backups"];
   NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* dest = [[backups stringByAppendingPathComponent:folder] stringByAppendingPathComponent:rel];
+  for (int n = 2; [fm fileExistsAtPath:dest]; ++n)
+    dest = [[backups stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d", folder, n]]
+        stringByAppendingPathComponent:rel];
   [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil
                       error:nil];
-  [fm removeItemAtPath:dest error:nil];
   [fm copyItemAtPath:path toPath:dest error:nil];
 }
 

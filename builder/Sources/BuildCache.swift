@@ -27,7 +27,12 @@ struct BuildCache {
   /// arguments, for one): the keys see only the kit and the tools.
   static let format = "1"
 
-  let work: URL
+  /// The Builder's cache folder. Builders that kept no cache wrote straight
+  /// into it, and what one of those left is nobody's: it is never reused.
+  let root: URL
+  /// Where this Builder writes. Another layout gets another folder, so that
+  /// no marker ever stands for files another version wrote.
+  var work: URL { root.appendingPathComponent("v1", isDirectory: true) }
 
   /// The work folder held by one process: a build and Clear cache each need it
   /// to themselves. Held until this is released, or the process ends.
@@ -50,7 +55,7 @@ struct BuildCache {
     deinit { close(file) }
   }
 
-  func lock() throws -> Lock { try Lock(work) }
+  func lock() throws -> Lock { try Lock(root) }
 
   /// `toolchain`: the lines that tell one compiler from another; `sdk`: the
   /// same for the SDK.
@@ -118,7 +123,7 @@ struct BuildCache {
   /// when something stays: it would be taken for the new build's.
   func discard(from first: Stage) throws {
     let stages = Stage.allCases.filter { $0.rawValue >= first.rawValue }
-    for name in stages.map(\.marker) + stages.flatMap(\.outputs) { try remove(name) }
+    for name in stages.map(\.marker) + stages.flatMap(\.outputs) { try remove(work.appendingPathComponent(name)) }
   }
 
   /// After a compile or a link that failed: a translation can be cut short
@@ -134,20 +139,33 @@ struct BuildCache {
     let held = try lock()
     defer { withExtendedLifetime(held) {} }
     try discard(from: .lift)
-    try remove(Kit.appName)
-    try remove("icon")
-    // Staging folders of builds that were quit.
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []
-    where UUID(uuidString: name) != nil {
-      try remove(name)
-    }
+    try removeLeftovers()
   }
 
-  /// The size of the reusable output.
+  /// What no build reuses: the staging folders, the app and the icon of a
+  /// build that was quit, and all of an earlier Builder's work.
+  private func leftovers() -> [URL] {
+    let fm = FileManager.default
+    var found: [URL] = []
+    for (folder, names) in [(root, ["generated", "obj", "lto-cache", "gtaiv"]), (work, [])] {
+      for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+      where names.contains(name) || name == Kit.appName || name == "icon" || UUID(uuidString: name) != nil {
+        found.append(folder.appendingPathComponent(name))
+      }
+    }
+    return found
+  }
+
+  /// Only with the lock held: a running build's staging looks the same.
+  func removeLeftovers() throws {
+    for url in leftovers() { try remove(url) }
+  }
+
+  /// The size of what Clear cache removes.
   func bytes() -> Int64 {
     var total: Int64 = 0
-    for name in ["generated", "obj", "lto-cache", "gtaiv"] {
-      let url = work.appendingPathComponent(name)
+    let outputs = ["generated", "obj", "lto-cache", "gtaiv"].map { work.appendingPathComponent($0) }
+    for url in outputs + leftovers() {
       let below = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey])
       for case let file as URL in [url] + (below?.allObjects ?? []) {
         let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -157,9 +175,9 @@ struct BuildCache {
     return total
   }
 
-  private func remove(_ name: String) throws {
+  private func remove(_ url: URL) throws {
     do {
-      try FileManager.default.removeItem(at: work.appendingPathComponent(name))
+      try FileManager.default.removeItem(at: url)
     } catch CocoaError.fileNoSuchFile {}
   }
 }

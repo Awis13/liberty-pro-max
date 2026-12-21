@@ -14,6 +14,7 @@ struct BuildCacheCheck {
     defer { try? fm.removeItem(at: root) }
     try checkKeys(root.appendingPathComponent("kit"))
     try checkOutputs(root.appendingPathComponent("work"))
+    try checkLeftovers(root.appendingPathComponent("old"))
     try checkLock(root.appendingPathComponent("locked"))
     try await checkFailure(root.appendingPathComponent("failed"))
     print("PASS: cache keys follow every input; stale, partial and purged outputs are not reused")
@@ -70,7 +71,8 @@ struct BuildCacheCheck {
   /// A second holder is refused; flock does that between descriptors of one
   /// process as between processes.
   private static func checkLock(_ work: URL) throws {
-    let cache = BuildCache(work: work)
+    let cache = BuildCache(root: work)
+    let work = cache.work
     let object = work.appendingPathComponent("obj/a.o")
     try write("output", object)
     var held: BuildCache.Lock? = try cache.lock()
@@ -86,7 +88,8 @@ struct BuildCacheCheck {
   }
 
   private static func checkFailure(_ work: URL) async throws {
-    let cache = BuildCache(work: work)
+    let cache = BuildCache(root: work)
+    let work = cache.work
     let source = work.appendingPathComponent("generated/gen_000.cpp")
     func fill() throws {
       try write("cut short", source)
@@ -106,7 +109,8 @@ struct BuildCacheCheck {
   }
 
   private static func checkOutputs(_ work: URL) throws {
-    let cache = BuildCache(work: work)
+    let cache = BuildCache(root: work)
+    let work = cache.work
     let files = ["generated/gen_000.cpp", "generated/native/a.inc", "obj/a.o", "lto-cache/x", "gtaiv"]
       .map { work.appendingPathComponent($0) }
     func fill() throws {
@@ -139,14 +143,37 @@ struct BuildCacheCheck {
     try require(left() == [false, false, false, false, false], "Translating again drops everything")
     try require(Stage.allCases.allSatisfy { !cache.isCurrent($0, "key") }, "with every marker")
 
+    try cache.clear()
+  }
+
+  /// An earlier Builder's work beside the versioned folder, and what a build
+  /// that was quit leaves in it.
+  private static func checkLeftovers(_ root: URL) throws {
+    let cache = BuildCache(root: root)
+    var leftovers: [URL] = []
+    for path in ["generated/gen_000.cpp", "obj/a.o", "lto-cache/x", "gtaiv", "icon/i.png",
+                 "\(Kit.appName)/Contents/x", "\(UUID().uuidString)/GTAIV.exe"] {
+      leftovers.append(root.appendingPathComponent(path))
+    }
+    for path in ["icon/i.png", "\(Kit.appName)/Contents/x", "\(UUID().uuidString)/GTAIV.exe"] {
+      leftovers.append(cache.work.appendingPathComponent(path))
+    }
+    let other = root.appendingPathComponent("not-the-builders")
+    let object = cache.work.appendingPathComponent("obj/kept.o")
+    func fill() throws {
+      for url in leftovers + [other, object] { try write("12345", url) }
+    }
+    func gone() -> Bool { leftovers.allSatisfy { !fm.fileExists(atPath: $0.path) } }
+
     try fill()
-    let other = work.appendingPathComponent("not-the-builders")
-    let staging = work.appendingPathComponent(UUID().uuidString)
-    try write("keep", other)
-    try write("drop", staging.appendingPathComponent("GTAIV.exe"))
+    try require(!cache.isCurrent(.lift, "key", outputs: [root.appendingPathComponent("generated/gen_000.cpp")]),
+                "An earlier Builder's files are not reused")
+    try require(cache.bytes() == Int64(5 * (leftovers.count + 1)), "Leftovers are counted: \(cache.bytes())")
+    try cache.removeLeftovers()
+    try require(gone() && fm.fileExists(atPath: object.path), "A build drops the leftovers, not the cache")
+    try fill()
     try cache.clear()
-    try require(cache.bytes() == 0 && !fm.fileExists(atPath: staging.path), "Clearing empties the cache")
+    try require(gone() && cache.bytes() == 0, "Clearing drops the leftovers too")
     try require(fm.fileExists(atPath: other.path), "Clearing leaves other files")
-    try cache.clear()
   }
 }

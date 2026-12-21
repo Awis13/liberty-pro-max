@@ -186,7 +186,7 @@ final class Engine: ObservableObject {
   @Published var log: [String] = []
 
   // BUILDER_WORK, BUILDER_DEST: another work folder and destination (tests).
-  nonisolated static let work: URL = ProcessInfo.processInfo.environment["BUILDER_WORK"].map { URL(fileURLWithPath: $0) }
+  nonisolated static let cacheFolder: URL = ProcessInfo.processInfo.environment["BUILDER_WORK"].map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Liberty Pro Max Builder")
   nonisolated static let destination: String = ProcessInfo.processInfo.environment["BUILDER_DEST"] ?? "/Applications"
@@ -442,7 +442,7 @@ final class Engine: ObservableObject {
   }
 
   private func refreshCacheSize() async {
-    cacheBytes = await Task.detached { BuildCache(work: Engine.work).bytes() }.value
+    cacheBytes = await Task.detached { BuildCache(root: Engine.cacheFolder).bytes() }.value
   }
 
   /// Not during a build, and no build starts until it is done.
@@ -452,7 +452,7 @@ final class Engine: ObservableObject {
     failure = nil
     Task {
       do {
-        try await Task.detached { try BuildCache(work: Engine.work).clear() }.value
+        try await Task.detached { try BuildCache(root: Engine.cacheFolder).clear() }.value
       } catch {
         failure = "Could not clear the cache. " + error.localizedDescription
       }
@@ -480,12 +480,14 @@ final class Engine: ObservableObject {
   func again() { built = nil }
 
   private func runBuild(input: GameInput, patch: URL?, radio: RadioRequest?, fusionFix: URL?) async throws -> URL {
-    let work = Engine.work
+    let cache = BuildCache(root: Engine.cacheFolder)
+    let work = cache.work
     let gen = work.appendingPathComponent("generated")
-    let cache = BuildCache(work: work)
     // Until the build ends: no other Builder writes or clears the work folder.
     let held = try cache.lock()
     defer { withExtendedLifetime(held) {} }
+    try cache.removeLeftovers()
+    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
     // Room: the translated code, its objects and the app take about 3 GB;
     // what is cached has its room already, but the app is copied anew.

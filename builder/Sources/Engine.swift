@@ -169,6 +169,9 @@ final class Engine: ObservableObject {
   private var developerDir: String?
   // The build.
   @Published var building = false
+  @Published private(set) var cancelling = false
+  /// The app is being copied into place: too late to cancel.
+  @Published private(set) var installing = false
   @Published var step = ""
   @Published var progress: Double = 0  // 0...1; negative: a step without a count
   @Published var built: URL?
@@ -418,13 +421,28 @@ final class Engine: ObservableObject {
         built = app
         step = "Done"
         progress = 1
-      } catch is CancellationError {
-        step = "Stopped"
       } catch {
-        stopped(by: error)
+        // A step whose process was stopped fails in its own words.
+        if Task.isCancelled {
+          step = "Cancelled"
+          say("== build cancelled")
+        } else {
+          stopped(by: error)
+        }
       }
+      cancelling = false
+      installing = false
       building = false
     }
+  }
+
+  /// Stops the build and the tools it runs.
+  func cancelBuild() {
+    guard building, !cancelling, !installing else { return }
+    cancelling = true
+    step = "Cancelling…"
+    progress = -1
+    buildTask?.cancel()
   }
 
   /// A build that did not finish: its message, and the folder in its way.
@@ -459,6 +477,7 @@ final class Engine: ObservableObject {
           let objdump = await Run.line("/usr/bin/xcrun", ["--find", "objdump"], env: toolchain) else {
       throw Failure("Apple's Command Line Tools are not ready.")
     }
+    try Task.checkCancellation()
 
     let fm = FileManager.default
     let staging = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -557,6 +576,7 @@ final class Engine: ObservableObject {
         return "== app icon: the default (\(error.localizedDescription))"
       }
     }.value
+    try Task.checkCancellation()
     say(iconNote)
     // AppleDouble "._" files (a Builder zip opened with an unzipper other than
     // Archive Utility, or an older release) are unsealed contents to codesign,
@@ -568,10 +588,14 @@ final class Engine: ObservableObject {
       _ = await Run.run("/usr/bin/codesign", ["--force", "--sign", "-", fw.appendingPathComponent(d).path])
     }
     let sign = await Run.run("/usr/bin/codesign", ["--force", "--sign", "-", staged.path])
+    // Before the result: a cancelled codesign has not failed, and a cancelled
+    // build installs nothing.
+    try Task.checkCancellation()
     guard sign.ok else { throw Failure("Signing the app failed:\n" + sign.output) }
 
     // 6. Into Applications (the user's own when the shared one is closed),
     // then the work folder is emptied (about 3 GB).
+    installing = true
     let dest = try await Task.detached { () -> URL in
       let fm = FileManager.default
       var dest = URL(fileURLWithPath: Engine.destination).appendingPathComponent(Kit.appName)
@@ -652,8 +676,10 @@ final class Engine: ObservableObject {
       for _ in 0..<min(width, items.count) { add() }
       for await result in group {
         done += 1
-        progress = Double(done) / Double(max(items.count, 1))
-        step = "\(label) (\(done) of \(items.count))"
+        if !Task.isCancelled {
+          progress = Double(done) / Double(max(items.count, 1))
+          step = "\(label) (\(done) of \(items.count))"
+        }
         if let result, failed == nil {
           failed = result
           group.cancelAll()

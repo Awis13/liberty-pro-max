@@ -191,7 +191,12 @@ struct ContentView: View {
       }
     } else if engine.building {
       VStack(alignment: .leading, spacing: 8) {
-        Text(engine.step).font(.headline)
+        HStack {
+          Text(engine.step).font(.headline)
+          Spacer()
+          Button(engine.cancelling ? "Cancelling…" : "Cancel") { engine.cancelBuild() }
+            .disabled(engine.cancelling || engine.installing)
+        }
         if engine.progress >= 0 {
           ProgressView(value: engine.progress)
         } else {

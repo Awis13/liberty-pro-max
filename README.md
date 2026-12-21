@@ -35,7 +35,7 @@ For the iPad, the iPhone and the Apple TV, see [Install](#install).
 | | Mac | iPad and iPhone |
 |---|---|---|
 | **Renderer** | Metal, written for this port: drawing encoded on its own thread, geometry read in place from the game's memory, several frames in flight | the same |
-| **Frame rate** | about 125 fps indoors, 60–100 fps outdoors at 3440×1440, maximum settings, M3 Pro; no frame rate cap unless you set the launcher's frame limit (30, 60 or 120 fps) | 60 fps indoors, 45–60 outdoors at 1792×1344, iPad Air (M4) |
+| **Frame rate** | about 125 fps indoors, 60–100 fps outdoors at 3440×1440, maximum settings, M3 Pro; no frame rate cap unless you set the launcher's frame limit (30, 40, 45, 50, 60, 72, 90 or 120 fps) | 60 fps indoors, 45–60 outdoors at 1792×1344, iPad Air (M4) |
 | **Anti-aliasing** | TAA (default), SMAA, MetalFX temporal and SMAA + MetalFX spatial upscaling; TAA and MetalFX sharpened (AMD RCAS, off to high) | SMAA (default), TAA (sharpened as on the Mac) |
 | **Screens** | any resolution, ultrawide included, field of view, full screen as a macOS Space with Game Mode | 1536×1152 to 2732×2048 (iPhone: half to all of its own screen), field of view |
 | **Launcher** | a window with all options before the game | a settings screen with all options and **Play** |
@@ -358,7 +358,7 @@ before `install-ios.sh` to have them on the iPad, iPhone or Apple TV too.
 The Mac's launcher has three tabs. **General**: the game folder, full screen
 (on a display with a notch, the screen below it, or the whole screen) or a
 window, vertical sync,
-a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
+a frame limit (off, 30, 40, 45, 50, 60, 72, 90 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
 Xbox 360's or the PS3's contrast), the performance overlay,
 skipping the logo screens, continuing the last save, the game's language,

@@ -547,8 +547,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   self.display = [self popup:@[ @"Full screen", @"Window" ] selected:[d boolForKey:kWindowKey] ? 1 : 0];
   self.vsync = [self popup:@[ @"As set in the game", @"On", @"Off" ]
                   selected:std::clamp<NSInteger>([d integerForKey:kVsyncKey], 0, 2)];
-  self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"60 fps", @"120 fps" ]
-                       selected:std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)];
+  self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"40 fps", @"45 fps", @"50 fps", @"60 fps", @"72 fps", @"90 fps", @"120 fps" ]
+                       selected:MacFrameLimitIndex([d integerForKey:kFrameLimitKey])];
   self.language = [self popup:LauncherLanguageTitles() selected:LauncherLanguageIndex(d)];
   self.antialiasing = [self popup:@[
     @"Off", @"SMAA (light)", @"MetalFX (temporal)", @"TAA (temporal, light)", @"SMAA + MetalFX spatial (fast)"
@@ -1003,7 +1003,7 @@ static NSString* DefaultPlayerName() {
   Store(d, kWindowKey, @(self.display.indexOfSelectedItem == 1));
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
-  Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
+  Store(d, kFrameLimitKey, @(MacFrameLimitForMenuIndex(self.frameLimit.indexOfSelectedItem)));
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
   Store(d, kMetalFXScaleKey, @(self.metalfxScale.indexOfSelectedItem));

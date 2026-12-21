@@ -33,6 +33,7 @@
 #include <thread>
 #include <vector>
 
+#include "option.h"
 #include "runtime/log.h"
 
 #if defined(__APPLE__)
@@ -592,7 +593,10 @@ bool Enabled() {
 }
 
 void OnUnlock(uint32_t gfwl_id) {
-  if (!Enabled()) return;
+  // Not while the trainer is on, as with the local store (achievements.cpp):
+  // god mode or a spawned car would earn them, here on a real account.
+  static const bool trainer = OptionOn("GTAIV_TRAINER", false);
+  if (!Enabled() || trainer || gfwl_id == 0) return;
   {
     std::lock_guard<std::mutex> l(St().mu);
     St().pending.insert(gfwl_id);

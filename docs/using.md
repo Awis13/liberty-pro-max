@@ -209,7 +209,8 @@ Lines in `~/Library/Logs/gtaiv.log` starting `steam:` say what happened.
 
 It is unofficial. It loads the Steam client's own `steamclient.dylib` and calls
 its interfaces by their position, so a Steam update can break it, and Valve has
-not approved it: use it at your own risk. Only new unlocks count. The ten Live
+not approved it: use it at your own risk. Only new unlocks count, and none
+while the trainer is on. Nothing is ever removed from your account. The ten Live
 multiplayer achievements have no Steam counterpart. Ids 1-40 are checked
 against the GTAMods list; the episodes' (51-65) are not tested.
 

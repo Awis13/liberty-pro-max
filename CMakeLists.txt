@@ -334,6 +334,14 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_launch_failure_test PRIVATE -fobjc-arc)
     target_link_libraries(gtaiv_launch_failure_test PRIVATE "-framework Foundation")
     add_test(NAME launch_failure COMMAND gtaiv_launch_failure_test)
+    # Which unlocks the Steam sync keeps to send (src/steam_achievements.h):
+    # none with the sync off or the trainer on. No Steam client is loaded.
+    add_executable(gtaiv_steam_achievements_test tests/steam_achievements_test.cpp src/steam_achievements.cpp)
+    target_include_directories(gtaiv_steam_achievements_test PRIVATE src "${X86RECOMP_DIR}/src")
+    target_link_libraries(gtaiv_steam_achievements_test PRIVATE "-framework CoreFoundation")
+    foreach(state off on trainer)
+      add_test(NAME steam_achievements_${state} COMMAND gtaiv_steam_achievements_test ${state})
+    endforeach()
   endif()
 endif()
 

@@ -459,6 +459,15 @@ final class Engine: ObservableObject {
           let objdump = await Run.line("/usr/bin/xcrun", ["--find", "objdump"], env: toolchain) else {
       throw Failure("Apple's Command Line Tools are not ready.")
     }
+    // Tune locally compiled lifted code for this Mac's exact Apple Silicon CPU
+    // (-mcpu=native) when the installed clang accepts it; otherwise fall back
+    // to portable apple-m1.
+    let nativeProbe = await Run.run("/usr/bin/xcrun",
+                                    ["clang++", "-mcpu=native", "-x", "c++", "-fsyntax-only", "/dev/null"],
+                                    env: toolchain)
+    let cpuTarget = nativeProbe.ok ? "native" : "apple-m1"
+    say("== target CPU: -mcpu=\(cpuTarget)")
+    try Task.checkCancellation()
 
     let fm = FileManager.default
     let staging = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -514,13 +523,38 @@ final class Engine: ObservableObject {
 
     // 3. Compiled with the Mac's own compiler.
     let recipe = try Recipe.load()
+    // Precompile runtime/lifted.h once so the ~270 lifted gen_*.cpp units
+    // skip re-parsing C++20/x87/SSE headers on every invocation.
+    var pchPath: String? = nil
+    if let pch = recipe.pch, recipe.compile.contains(where: { $0.usePch == true }) {
+      let pchOut = pch.out.expanded(work: work.path, sdk: sdk, cpu: cpuTarget)
+      step = "Precompiling runtime header"
+      progress = -1
+      say("== precompiling lifted header")
+      try? FileManager.default.createDirectory(atPath: (pchOut as NSString).deletingLastPathComponent,
+                                               withIntermediateDirectories: true)
+      let r = await Run.run("/usr/bin/xcrun",
+                            ["clang++"] + pch.args.map { $0.expanded(work: work.path, sdk: sdk, cpu: cpuTarget) },
+                            env: toolchain)
+      try Task.checkCancellation()
+      if r.ok {
+        pchPath = pchOut
+      } else {
+        try? FileManager.default.removeItem(atPath: pchOut)
+        say("== PCH skipped (falling back to regular headers)")
+      }
+    }
     say("== compiling \(recipe.compile.count) files")
+    let activePch = pchPath
     try await parallel(recipe.compile, label: "Compiling") { u in
-      let out = u.out.expanded(work: work.path, sdk: sdk)
+      let out = u.out.expanded(work: work.path, sdk: sdk, cpu: cpuTarget)
       try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
                                                withIntermediateDirectories: true)
-      let r = await Run.run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) },
-                            env: toolchain)
+      var args = u.args.map { $0.expanded(work: work.path, sdk: sdk, cpu: cpuTarget) }
+      if u.usePch == true, let activePch {
+        args = ["-include-pch", activePch] + args
+      }
+      let r = await Run.run("/usr/bin/xcrun", ["clang++"] + args, env: toolchain)
       return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
     }
 

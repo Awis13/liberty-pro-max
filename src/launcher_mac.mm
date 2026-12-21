@@ -1121,6 +1121,18 @@ static NSString* DefaultPlayerName() {
 
 - (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {
   if ([item.identifier isEqual:@"Achievements"]) [self.achievementsTab reload];
+  [self flashScrollers];
+}
+
+// Overlay scrollers are hidden until used: shows the selected tab's for a
+// moment where its page does not fit, so that the rest of it is not missed.
+- (void)flashScrollers {
+  [self.window layoutIfNeeded];
+  for (NSView* v in self.tabs.selectedTabViewItem.view.subviews) {
+    if (![v isKindOfClass:NSScrollView.class]) continue;
+    NSScrollView* scroll = (NSScrollView*)v;
+    if (scroll.documentView.frame.size.height > scroll.contentView.bounds.size.height) [scroll flashScrollers];
+  }
 }
 
 - (void)openMods:(id)sender {
@@ -1288,6 +1300,7 @@ void RunLauncherIfWanted(int argc, char** argv) {
       LaunchFailed(Launch(l.folder, d, args));
     [l.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    dispatch_async(dispatch_get_main_queue(), ^{ [l flashScrollers]; });  // once it is on screen
     [l startPrewarm];
     // A modal session suppresses Command-Q and defers system quit Apple events.
     [NSApp run];

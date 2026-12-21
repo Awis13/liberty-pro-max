@@ -276,9 +276,11 @@ void Round(bool down, bool up) {
           Say([NSString stringWithFormat:@"%@ from iCloud (%@)", rel, meta[@"device"]]);
         }
       } else if (up && haveLocal && settled && !waiting && lt > ct + 1) {
-        bool kept = true;
-        if (meta) kept = Backup(cloud, cp, rel, @"replaced in iCloud");
-        else if ([fm fileExistsAtPath:canonicalCopy]) kept = Backup(cloud, canonicalCopy, rel, @"replaced in iCloud");
+        // Kept first: the copy written over, and the newest one where that
+        // is another (a conflict copy).
+        const bool kept =
+            (![fm fileExistsAtPath:canonicalCopy] || Backup(cloud, canonicalCopy, rel, @"replaced in iCloud")) &&
+            (!cp || [cp isEqualToString:canonicalCopy] || Backup(cloud, cp, rel, @"replaced in iCloud"));
         NSDictionary* m = @{@"time" : @(lt), @"sha256" : Sha256(lp) ?: @"", @"device" : DeviceName()};
         if (kept && Replace(lp, canonicalCopy)) {
           // The save's own time on the copy as well: when two devices send

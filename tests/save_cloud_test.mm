@@ -220,6 +220,29 @@ void TestFailureDoesNotPileUp() {
   EXPECT([Read(Local(locked)) isEqualToString:@"old"]);
 }
 
+// The newest cloud copy is one iCloud renamed: it and the copy under the
+// save's own name, which is written over, are both kept, or nothing is
+// written.
+void TestConflictCopy() {
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* rel = @"user_g/SGTA400";
+  WriteCloud(rel, @"canonical", kTime + 10);
+  WriteCloud(@"user_g/SGTA400 2", @"conflict", kTime + 20);
+  Write(Local(rel), @"mine", kTime + 100);
+  GtaivCloudSavesStart();
+  EXPECT([Read(Cloud(rel)) isEqualToString:@"mine"]);
+  EXPECT([Backups(rel) isEqualToArray:(@[ @"canonical", @"conflict" ])]);
+
+  NSString* locked = @"user_h/SGTA400";
+  Write(Cloud(locked), @"canonical", kTime + 10);
+  [fm setAttributes:@{NSFilePosixPermissions : @0} ofItemAtPath:Cloud(locked) error:nil];
+  WriteCloud(@"user_h/SGTA400 2", @"conflict", kTime + 20);
+  Write(Local(locked), @"mine", kTime + 100);
+  GtaivCloudSavesFlush();
+  [fm setAttributes:@{NSFilePosixPermissions : @0600} ofItemAtPath:Cloud(locked) error:nil];
+  EXPECT([Read(Cloud(locked)) isEqualToString:@"canonical"]);
+}
+
 }  // namespace
 
 int main() {
@@ -239,6 +262,7 @@ int main() {
     TestReplaceInPlace();
     TestNoBackupNoReplace();
     TestFailureDoesNotPileUp();
+    TestConflictCopy();
     [fm removeItemAtPath:root error:nil];
   }
   if (g_failures) return 1;

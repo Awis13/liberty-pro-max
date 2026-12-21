@@ -808,6 +808,30 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   NSScrollView* generalScroll = wrapScroll(grid);
   NSScrollView* extrasScroll = wrapScroll(extras);
   NSScrollView* networkScroll = wrapScroll(network);
+  // The Achievements page fills the tab, its table taking the spare height,
+  // and scrolls where the tab is shorter than the page can be.
+  NSScrollView* achievementsScroll = [NSScrollView new];
+  achievementsScroll.hasVerticalScroller = YES;
+  achievementsScroll.drawsBackground = NO;
+  achievementsScroll.borderType = NSNoBorder;
+  GtaivFlippedView* achievementsDoc = [GtaivFlippedView new];
+  NSView* achievements = self.achievementsTab.view;
+  achievements.translatesAutoresizingMaskIntoConstraints = NO;
+  [achievementsDoc addSubview:achievements];
+  achievementsDoc.translatesAutoresizingMaskIntoConstraints = NO;
+  achievementsScroll.documentView = achievementsDoc;
+  NSLayoutConstraint* fill =
+      [achievementsDoc.heightAnchor constraintEqualToAnchor:achievementsScroll.contentView.heightAnchor];
+  fill.priority = NSLayoutPriorityDefaultLow;  // below what would resize the window
+  [NSLayoutConstraint activateConstraints:@[
+    [achievements.leadingAnchor constraintEqualToAnchor:achievementsDoc.leadingAnchor constant:14],
+    [achievements.trailingAnchor constraintEqualToAnchor:achievementsDoc.trailingAnchor constant:-4],
+    [achievements.topAnchor constraintEqualToAnchor:achievementsDoc.topAnchor constant:14],
+    [achievements.bottomAnchor constraintEqualToAnchor:achievementsDoc.bottomAnchor constant:-4],
+    [achievementsDoc.widthAnchor constraintEqualToAnchor:achievementsScroll.contentView.widthAnchor],
+    [achievementsDoc.heightAnchor constraintGreaterThanOrEqualToAnchor:achievementsScroll.contentView.heightAnchor],
+    fill,
+  ]];
 
   self.tabs = [NSTabView new];
   self.tabs.delegate = self;
@@ -816,7 +840,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [self.tabs setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                       forOrientation:NSLayoutConstraintOrientationVertical];
   for (NSArray* tab in @[ @[ @"General", generalScroll ], @[ @"Extras", extrasScroll ],
-                          @[ @"Achievements", self.achievementsTab.view ], @[ @"Network", networkScroll ],
+                          @[ @"Achievements", achievementsScroll ], @[ @"Network", networkScroll ],
                           @[ @"Advanced", advScroll ] ]) {
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:tab[0]];
     item.label = tab[0];
@@ -824,7 +848,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     NSView* g = tab[1];
     g.translatesAutoresizingMaskIntoConstraints = NO;
     [page addSubview:g];
-    const BOOL inset = (g == advScroll || g == self.achievementsTab.view);
+    const BOOL inset = g == advScroll;
     [NSLayoutConstraint activateConstraints:@[
       [g.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:inset ? 14 : 0],
       [g.topAnchor constraintEqualToAnchor:page.topAnchor constant:inset ? 14 : 0],

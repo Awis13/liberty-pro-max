@@ -86,7 +86,9 @@ iPad's touch controls are there too, but small on a phone).
 - **For the Apple TV** (experimental): an Apple TV 4K (3rd generation,
   A15) with tvOS 17 or newer, paired with Xcode (Window › Devices and
   Simulators) and in Developer Mode, on Ethernet (the game's 15 GB go over
-  the network), about 16 GB free; the same paid account; a controller.
+  the network), about 16 GB free; Xcode and a controller. The standard
+  install uses a paid account. An experimental Personal Team option is
+  available for local testing on your own Apple TV (see below).
 
 ## Install
 
@@ -163,6 +165,37 @@ say. Play it with a controller or a keyboard: the touch controls are laid out
 for the iPad's screen and come out small on a phone.
 
 ### Apple TV (experimental)
+
+**Experimental free Xcode Personal Team install (tvOS only).** Sign in
+with your Apple Account in Xcode, select your Personal Team and use its
+team ID. Pair one physical Apple TV and close the app first. After the
+Terminal Mac install, run:
+
+```bash
+./install-ios.sh --tv-personal YOUR_TEAM_ID
+```
+
+This path omits Extended Virtual Addressing and uses 16 MiB host worker
+stacks instead of 256 MiB in a separate copy of the pinned runtime. The
+main host stack and emulated stacks are unchanged. Personal Team signing
+and gameplay worked on an A15 development branch. This smaller upstream
+port still needs independent clean-install and sustained gameplay tests.
+Please report tvOS/Xcode versions and the last successful step, not device
+identifiers, provisioning profiles, game data or saves. The paid install and iOS settings are unchanged.
+
+**Free provisioning limits:**
+
+- The Personal Team profile expires after **7 days**. Close the app and
+  rerun the same command with the same team, device and bundle ID to
+  re-sign in place. Keep the upload state in `out/apple/`: the installer
+  skips completed items, so it need not resend the 15 GB on renewal.
+- Allow for at most **three free-provisioned apps per device** at a time.
+- tvOS can clear `Library/Caches`, including game data. Back up saves
+  separately. Do not uninstall to renew. If the game data was evicted,
+  move the matching `out/apple/push-tvos-personal-*.state` aside before
+  rerunning the installer so the files are actually copied again.
+
+**Standard paid-team installation:**
 
 After the Mac install, with the Apple TV paired:
 

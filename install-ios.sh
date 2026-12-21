@@ -1,5 +1,5 @@
 #!/bin/zsh
-# install-ios.sh [--ipad | --iphone | --tv] TEAM_ID [BUNDLE_ID]
+# install-ios.sh [--ipad | --iphone | --tv | --tv-personal] TEAM_ID [BUNDLE_ID]
 # Builds Liberty Pro Max for the iPad or iPhone connected by cable (the iPad
 # when both are; --ipad or --iphone says which. --tv: the Apple TV paired
 # with Xcode), installs it and copies the game's files (15 GB) into it. Run
@@ -8,7 +8,7 @@
 #   TEAM_ID    your Apple developer team (Xcode > Settings > Accounts)
 #   BUNDLE_ID  the app's identifier (default io.github.<team>.libertypromax,
 #              .libertypromax.tv for the Apple TV)
-# Needs a paid Apple developer account signed in to Xcode, the device in
+# Except for --tv-personal, needs a paid account in Xcode. Device in
 # Developer Mode.
 set -euo pipefail
 here=${0:A:h}
@@ -16,13 +16,14 @@ cd $here
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-tv=0 want=
+tv=0 personal=0 want=
 case ${1:-} in
   --tv) tv=1; shift ;;
+  --tv-personal) tv=1; personal=1; shift ;;
   --ipad) want=iPad; shift ;;
   --iphone) want=iPhone; shift ;;
 esac
-team=${1:-}; [[ -n $team ]] || die "give your Apple developer team id: ./install-ios.sh [--ipad | --iphone | --tv] TEAM_ID"
+team=${1:-}; [[ -n $team ]] || die "give your Apple developer team id: ./install-ios.sh [--ipad | --iphone | --tv | --tv-personal] TEAM_ID"
 if (( tv )); then
   p=tvos kind="Apple TV" preset=appletvos profile=libertypromax-tvos data=Library/Caches
   bundle=${2:-io.github.${(L)team}.libertypromax.tv}
@@ -36,6 +37,8 @@ fi
 [[ -d generated/native ]] || die "run ./install.sh first: no translated game code in generated/"
 xcode-select -p | grep -q Xcode.app || die "the $kind build needs Xcode (not only the Command Line Tools)"
 
+# Only the explicit CLI option selects the Personal Team profile.
+export LPM_TV_PERSONAL=$personal
 say "$kind"
 # The record of the files already sent (ios_push_game.py's STATE): the
 # iPad's is push-ios.state, the iPhone's push-iphone.state (below), the Apple
@@ -47,7 +50,12 @@ find_device() {
   xcrun devicectl list devices 2>/dev/null | awk -v k="$1" '$0 ~ k && /available/ && !/unavailable/ && /physical/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) print $i}' | head -1
 }
 if (( tv )); then
-  device=$(find_device 'Apple TV')
+  if (( personal )); then
+    device=$(xcrun devicectl list devices | awk '/Apple TV/ && /physical/ && / (available|connected) / {for(i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) print $i}')
+    [[ $device != *$'\n'* ]] || die "pair just one Apple TV for this install"
+  else
+    device=$(find_device 'Apple TV')
+  fi
 else
   # By the model's code ("iPad16,10", "iPhone18,1"), not the name its owner
   # gave it.
@@ -76,7 +84,11 @@ say "Signing profile"
 # (A profile made before this device was registered does not list it, and
 # the app would not install: made again then.)
 made=out/apple/profiles/$profile.mobileprovision
-if [[ ! -f $made ]] || { (( ! tv )) && ! security cms -D -i $made 2>/dev/null | grep -q "<string>$device</string>"; }; then
+if (( personal )); then
+  # Short-lived profiles: ask Xcode for a current one on each install.
+  state=out/apple/push-tvos-personal-$device-$bundle.state
+  PLATFORM=tvos tools/ios_profile.sh $team $bundle $device
+elif [[ ! -f $made ]] || { (( ! tv )) && ! security cms -D -i $made 2>/dev/null | grep -q "<string>$device</string>"; }; then
   PLATFORM=$p tools/ios_profile.sh $team $bundle $device
 fi
 
@@ -87,11 +99,19 @@ if (( tv )); then
 fi
 
 say "The game for $kind"
-cmake --preset $preset > /dev/null
-cmake --build --preset $preset
+build=out/apple/build-$p
+if (( personal )); then
+  build=out/apple/build-tvos-personal
+  runtime=$(tools/tvos_personal_runtime.sh)
+  cmake --preset appletvos -B "$build" -DX86RECOMP_DIR="$runtime" > /dev/null
+  cmake --build "$build"
+else
+  cmake --preset $preset > /dev/null
+  cmake --build --preset $preset
+fi
 
 say "Installing"
-PLATFORM=$p BUILD=out/apple/build-$p PREFIX=out/apple/prefix-$p ICONS=out/icons tools/ios_bundle.sh $device
+PLATFORM=$p BUILD=$build PREFIX=out/apple/prefix-$p ICONS=out/icons tools/ios_bundle.sh $device
 
 say "The game's files (15 GB; on the Apple TV over the network, use Ethernet)"
 DEST=$data/game STATE=$state python3 tools/ios_push_game.py "$GTAIV_GAME_DIR" $device $bundle

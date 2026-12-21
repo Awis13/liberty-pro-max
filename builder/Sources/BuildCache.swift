@@ -121,6 +121,14 @@ struct BuildCache {
     for name in stages.map(\.marker) + stages.flatMap(\.outputs) { try remove(name) }
   }
 
+  /// After a compile or a link that failed: a translation can be cut short
+  /// and still pass for whole (the lifter does not see its last write fail),
+  /// so the next build makes everything again. A cancel keeps it all.
+  func discardAfterFailure() {
+    // Markers go first: what cannot be removed is not reused.
+    if !Task.isCancelled { try? discard(from: .lift) }
+  }
+
   /// The Clear cache button: everything a build leaves, finished or not.
   func clear() throws {
     let held = try lock()

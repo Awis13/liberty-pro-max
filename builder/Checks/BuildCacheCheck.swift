@@ -9,12 +9,13 @@ struct BuildCacheCheck {
   static let fm = FileManager.default
   static let frameworks = "app/\(Kit.appName)/Contents/Frameworks"
 
-  static func main() throws {
+  static func main() async throws {
     let root = fm.temporaryDirectory.appendingPathComponent("cache-check-\(UUID().uuidString)")
     defer { try? fm.removeItem(at: root) }
     try checkKeys(root.appendingPathComponent("kit"))
     try checkOutputs(root.appendingPathComponent("work"))
     try checkLock(root.appendingPathComponent("locked"))
+    try await checkFailure(root.appendingPathComponent("failed"))
     print("PASS: cache keys follow every input; stale, partial and purged outputs are not reused")
   }
 
@@ -82,6 +83,26 @@ struct BuildCacheCheck {
     held = nil
     try cache.clear()
     try require(!fm.fileExists(atPath: object.path), "Once it is free, the cache clears")
+  }
+
+  private static func checkFailure(_ work: URL) async throws {
+    let cache = BuildCache(work: work)
+    let source = work.appendingPathComponent("generated/gen_000.cpp")
+    func fill() throws {
+      try write("cut short", source)
+      try cache.record(.lift, "key")
+    }
+    try fill()
+    let cancelled = Task {
+      while !Task.isCancelled { await Task.yield() }
+      cache.discardAfterFailure()
+    }
+    cancelled.cancel()
+    await cancelled.value
+    try require(cache.isCurrent(.lift, "key", outputs: [source]), "A cancelled build keeps its translation")
+    cache.discardAfterFailure()
+    try require(!cache.isCurrent(.lift, "key") && !fm.fileExists(atPath: source.path),
+                "After a failed compile the translation is made again")
   }
 
   private static func checkOutputs(_ work: URL) throws {

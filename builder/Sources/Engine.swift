@@ -588,6 +588,11 @@ final class Engine: ObservableObject {
       try cache.record(.native, keys[.native]!)
     }
 
+    // A compile or a link that fails takes the translation with it (a cancel
+    // does not).
+    var linked = false
+    defer { if !linked { cache.discardAfterFailure() } }
+
     // 3. Compiled with the Mac's own compiler. The compiler puts an object in
     // place only when it is whole, so those of a stopped build are kept.
     if !cache.isCurrent(.compile, keys[.compile]!) {
@@ -643,6 +648,7 @@ final class Engine: ObservableObject {
       guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
       try cache.record(.link, keys[.link]!)
     }
+    linked = true
 
     // 5. The app: the kit's bundle with this executable, signed for this Mac
     // and without the quarantine a downloaded Builder passes on to its files.

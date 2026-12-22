@@ -263,6 +263,9 @@ void hook_00C78091(Ctx& c) {  // mov esi, [esp+8]: the ped
 // previous station inputs (the pad's +29D8, +29E8, just before they are
 // read) are let go, as the wheel is theirs too; and the jump's first help
 // text is FusionFix's for the mouse (USJ_FRST_KMB), when it is loaded.
+// They are let go too while a script mod's menu uses the wheel
+// (dotnet_mods.cpp).
+bool GtaivDotnetUsesWheel();
 namespace {
 bool StuntWheel() {
   static const bool on = OptionOn("GTAIV_WHEEL_STUNT_CAMERA", true);
@@ -276,7 +279,7 @@ bool WheelSteering() {
   return g_wheel_seen && Rd32(kFrame) - g_wheel_frame <= 2;
 }
 void RadioInput(uint32_t io) {
-  if (StuntWheel() && WheelSteering()) Wr8(io + 6, Rd8(io + 4));  // not down
+  if ((StuntWheel() && WheelSteering()) || GtaivDotnetUsesWheel()) Wr8(io + 6, Rd8(io + 4));  // not down
 }
 
 // A call of CText::Get (thiscall, the key pushed; ret 4).

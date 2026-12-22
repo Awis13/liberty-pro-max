@@ -17,6 +17,7 @@
 
 #include "achievement_overlay.h"
 #include "achievements.h"
+#include "dotnet_mods_draw.h"
 
 #include "runtime/achievements.h"
 
@@ -423,7 +424,13 @@ extern "C" bool gtaiv_achievement_overlay(int view_px_w, int view_px_h, float sc
                           .count();
   const ToastFrame frame = gtaiv::achievements::PresentToastAt(scene, now);
   if (frame.chime) PlayChime(gtaiv::achievements::MakeUnlockChime());
-  if (!frame.visible) return false;
+  if (!frame.visible) {
+#if TARGET_OS_OSX
+    return GtaivDotnetOverlay(view_px_w, view_px_h, out);
+#else
+    return false;
+#endif
+  }
   return Publish(frame, view_px_w, view_px_h, out);
 }
 

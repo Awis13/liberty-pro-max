@@ -593,9 +593,10 @@ bool Enabled() {
 }
 
 void OnUnlock(uint32_t gfwl_id) {
-  // Not while the trainer is on, as with the local store (achievements.cpp):
-  // god mode or a spawned car would earn them, here on a real account.
-  static const bool trainer = OptionOn("GTAIV_TRAINER", false);
+  // Not while the trainer or script mods are on, as with the local store
+  // (achievements.cpp): god mode or a spawned car would earn them, here on a
+  // real account.
+  static const bool trainer = OptionOn("GTAIV_TRAINER", false) || OptionOn("GTAIV_DOTNET_MODS_ACTIVE", false);
   if (!Enabled() || trainer || gfwl_id == 0) return;
   {
     std::lock_guard<std::mutex> l(St().mu);

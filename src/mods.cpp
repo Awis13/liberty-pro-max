@@ -9,7 +9,9 @@
 // reads of its install are pointed at the files, case-insensitively like NTFS;
 // of two mods with the same file the later name wins, and a mod's files win
 // over the update folder's. The install is never touched. GTAIV_MODS=0 turns
-// it off; GTAIV_MODS_LOG=1 logs one line per file served this way.
+// it off; GTAIV_MODS_LOG=1 logs one line per file served this way. On the Mac
+// archives in the folder are unpacked first, and script mods run from it too
+// (dotnet_mods.cpp).
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -32,6 +34,7 @@ std::string UpdateFolderAddModFile(const std::string& rel, const std::string& gu
 void UpdateFolderEndMod();
 bool UpdateFolderEpisodeData(const std::string& rel);
 }  // namespace recomp::gen
+void GtaivScriptModsInit(const std::string& folder, bool mods_on);  // dotnet_mods.cpp
 
 namespace {
 
@@ -88,12 +91,14 @@ void GtaivModsInit() {
     const char* e = std::getenv("GTAIV_MODS_LOG");
     return e && *e && *e != '0';
   }();
-  if (!OptionOn("GTAIV_MODS", true)) return;
+  const bool on = OptionOn("GTAIV_MODS", true);
   const std::string root = DataRoot() + "/drive_c/mods";
+  GtaivScriptModsInit(root, on);
+  if (!on) return;
   std::vector<std::string> mods;
   if (DIR* d = opendir(root.c_str())) {
     while (dirent* e = readdir(d))
-      if (e->d_name[0] != '.') mods.push_back(e->d_name);
+      if (e->d_name[0] != '.' && std::strcmp(e->d_name, "Installed archives") != 0) mods.push_back(e->d_name);
     closedir(d);
   }
   std::sort(mods.begin(), mods.end());

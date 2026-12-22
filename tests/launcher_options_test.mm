@@ -43,6 +43,11 @@ void TestExtras() {
   const Fix* trainer = Find(@"Trainer");
   EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
   EXPECT(trainer && !IpadExtraShown(*trainer) && !IpadFixShown(*trainer));
+  // Script mods run on the Mac only, and there without a tick: nothing of
+  // it does anything until one is in the mods folder.
+  const Fix* scripts = Find(@"DotnetMods");
+  EXPECT(scripts && scripts->extra && scripts->on && !scripts->hidden);
+  EXPECT(scripts && !IpadExtraShown(*scripts) && !IpadFixShown(*scripts));
   // The higher TLAD bike camera changes the stock camera: off.
   const Fix* bike = Find(@"TladBikeCamera");
   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);

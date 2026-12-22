@@ -49,6 +49,7 @@ void f_00B4D910_lifted(Ctx& c);  // IS_BUTTON_PRESSED
 void f_00B4DC60_lifted(Ctx& c);  // IS_BUTTON_JUST_PRESSED
 void f_00B4DA90_lifted(Ctx& c);  // IS_CONTROL_PRESSED
 void f_00B4DC90_lifted(Ctx& c);  // IS_CONTROL_JUST_PRESSED
+void GtaivDotnetFromWait(Ctx& c);  // dotnet_mods.cpp
 void f_00B4DB50_lifted(Ctx& c);  // IS_GAME_KEYBOARD_KEY_PRESSED
 void f_00B4DC20_lifted(Ctx& c);  // IS_GAME_KEYBOARD_KEY_JUST_PRESSED
 void f_00B4DAE0_lifted(Ctx& c);  // IS_GAME_KEYBOARD_NAV_UP_PRESSED
@@ -831,6 +832,7 @@ void NoInputWhileMenu(Ctx& c) {
 // which is only set while scripts run: outside, it crashed).
 void f_00625750(Ctx& c) {
   f_00625750_lifted(c);
+  GtaivDotnetFromWait(c);
   if (!On() || g_ran_frame == g_main_frame || !Rd32(kCurrentThread)) return;
   g_ran_frame = g_main_frame;
   static bool said = false;

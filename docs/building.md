@@ -16,6 +16,10 @@ The app is `out/build/release/Liberty Pro Max.app`; the plain executable,
 launcher. For the app's icon, before the last build (with Pillow):
 `python3 tools/make_ios_icon.py "$GTAIV_GAME_DIR" out/icons --mac`.
 
+Script mods for ScriptHookDotNet (Mac) need a .NET 10 SDK for macOS arm64,
+which goes into the app in part: add `-DGTAIV_DOTNET_SDK=/path/to/dotnet` to
+the last `cmake --preset release`. Without it the app is built without them.
+
 Building and testing: `cmake --preset release -DGTAIV_TESTS=ON`, build, then
 `ctest --test-dir out/build/release`. That runs the port's unit tests and the
 tools' Python tests (`python3 -m unittest discover -s tests` runs those
@@ -50,6 +54,8 @@ Like everything in `out/`, none of it is in the repository.
 - `src/` is the port: the game's settings and fixes, the launcher, the
   protection layer and Games for Windows Live answered offline, thread
   priorities, and the FusionFix and ZolikaPatch fixes.
+- `dotnet/` is the process that runs .NET script mods, and
+  `src/dotnet_mods.cpp` the game's end of it (dotnet/README.md).
 - `src/launcher_mac.mm` and `src/launcher_ios.mm` are the two launchers;
   `src/launcher_options.h` the options they share.
 - The Metal renderer, audio and Windows layer live in x86recomp, on the

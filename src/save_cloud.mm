@@ -20,6 +20,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
 #include <TargetConditionals.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -92,7 +93,9 @@ NSString* Sha256(NSString* path) {
 bool IsSave(NSString* rel) {
   NSString* name = rel.lastPathComponent;
   return rel.pathComponents.count == 2 && save_paths::IsProfileFolder(rel.pathComponents[0].UTF8String) &&
-         ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]) && ![name hasSuffix:@".json"];
+         ([name hasPrefix:@"SGTA4"] || [name isEqualToString:@"ControlMap.dat"]) && ![name hasSuffix:@".json"] &&
+         // Temporary files: Replace's, and save_sync_mac.mm's.
+         ![name hasSuffix:@".part"] && ![name hasSuffix:@".sync"];
 }
 
 NSDate* MTime(NSString* path) {
@@ -141,23 +144,41 @@ void Fetch(NSString* file) {
 #endif
 }
 
-void Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
-  static NSString* stamp = [] {
-    NSDateFormatter* f = [NSDateFormatter new];
-    f.dateFormat = @"yyyy-MM-dd HH-mm-ss";
-    return [f stringFromDate:NSDate.date];
-  }();
-  NSString* dest = [[[cloud stringByAppendingPathComponent:@"Backups"]
-      stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %@ (%@)", stamp, DeviceName(), side]]
-      stringByAppendingPathComponent:rel];
+// Keeps the file at `path`, about to be replaced, in Backups; false when
+// that failed, and it must then be left as it is. Every backup gets a folder
+// of its own: one already there is never written over (a second one in the
+// same second gets "-2", and so on). Called under g_mu.
+bool Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
   NSFileManager* fm = NSFileManager.defaultManager;
+  // The last backup of each file. A replacement that keeps failing is tried
+  // again every round: while that backup holds what is there, it will do.
+  static NSMutableDictionary<NSString*, NSString*>* last = [NSMutableDictionary dictionary];
+  NSString* key = [NSString stringWithFormat:@"%@\n%@", side, path];
+  if (last[key] && [fm contentsEqualAtPath:path andPath:last[key]]) return true;
+  NSDateFormatter* f = [NSDateFormatter new];
+  f.dateFormat = @"yyyy-MM-dd HH-mm-ss";
+  NSString* folder = [NSString stringWithFormat:@"%@ %@ (%@)", [f stringFromDate:NSDate.date], DeviceName(), side];
+  NSString* backups = [cloud stringByAppendingPathComponent:@"Backups"];
+  NSString* dest = [[backups stringByAppendingPathComponent:folder] stringByAppendingPathComponent:rel];
+  for (int n = 2; [fm fileExistsAtPath:dest]; ++n)
+    dest = [[backups stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d", folder, n]]
+        stringByAppendingPathComponent:rel];
   [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil
                       error:nil];
-  [fm removeItemAtPath:dest error:nil];
-  [fm copyItemAtPath:path toPath:dest error:nil];
+  if ([fm copyItemAtPath:path toPath:dest error:nil]) {
+    last[key] = dest;
+    return true;
+  }
+  // The folders just made for it, if empty (rmdir takes no other).
+  for (NSString* d = dest.stringByDeletingLastPathComponent; ![d isEqualToString:backups];
+       d = d.stringByDeletingLastPathComponent)
+    if (rmdir(d.fileSystemRepresentation) != 0) break;
+  Say([NSString stringWithFormat:@"%@ not backed up, so not replaced", rel]);
+  return false;
 }
 
-// Copies `from` over `to` through a temporary file next to it.
+// Copies `from` over `to` through a temporary file next to it, renamed onto
+// `to` in one step: `to` is the old file or the new one at any moment.
 bool Replace(NSString* from, NSString* to) {
   NSFileManager* fm = NSFileManager.defaultManager;
   [fm createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil
@@ -165,8 +186,9 @@ bool Replace(NSString* from, NSString* to) {
   NSString* tmp = [to stringByAppendingString:@".part"];
   [fm removeItemAtPath:tmp error:nil];
   if (![fm copyItemAtPath:from toPath:tmp error:nil]) return false;
-  [fm removeItemAtPath:to error:nil];
-  return [fm moveItemAtPath:tmp toPath:to error:nil];
+  if (std::rename(tmp.fileSystemRepresentation, to.fileSystemRepresentation) == 0) return true;
+  [fm removeItemAtPath:tmp error:nil];
+  return false;
 }
 
 std::mutex g_mu;
@@ -248,17 +270,20 @@ void Round(bool down, bool up) {
       // not downloaded yet) is not sent over: it is left for the next round.
       const bool waiting = [arriving containsObject:rel] || claimed > lt + 1;
       if (down && meta && ct > lt + 1) {
-        if (haveLocal) Backup(cloud, lp, rel, @"replaced here");
-        if (Replace(cp, lp)) {
+        const bool kept = !haveLocal || Backup(cloud, lp, rel, @"replaced here");
+        if (kept && Replace(cp, lp)) {
           [fm setAttributes:@{NSFileModificationDate : [NSDate dateWithTimeIntervalSince1970:ct]} ofItemAtPath:lp
                       error:nil];
           Say([NSString stringWithFormat:@"%@ from iCloud (%@)", rel, meta[@"device"]]);
         }
       } else if (up && haveLocal && settled && !waiting && lt > ct + 1) {
-        if (meta) Backup(cloud, cp, rel, @"replaced in iCloud");
-        else if ([fm fileExistsAtPath:canonicalCopy]) Backup(cloud, canonicalCopy, rel, @"replaced in iCloud");
+        // Kept first: the copy written over, and the newest one where that
+        // is another (a conflict copy).
+        const bool kept =
+            (![fm fileExistsAtPath:canonicalCopy] || Backup(cloud, canonicalCopy, rel, @"replaced in iCloud")) &&
+            (!cp || [cp isEqualToString:canonicalCopy] || Backup(cloud, cp, rel, @"replaced in iCloud"));
         NSDictionary* m = @{@"time" : @(lt), @"sha256" : Sha256(lp) ?: @"", @"device" : DeviceName()};
-        if (Replace(lp, canonicalCopy)) {
+        if (kept && Replace(lp, canonicalCopy)) {
           // The save's own time on the copy as well: when two devices send
           // the same file before seeing each other's, iCloud keeps the one
           // modified last, the newer save; the other stays a conflict

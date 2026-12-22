@@ -34,7 +34,7 @@ const Fix* Find(NSString* key) {
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"WeaponWheel", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
@@ -46,9 +46,6 @@ void TestExtras() {
   // The higher TLAD bike camera changes the stock camera: off.
   const Fix* bike = Find(@"TladBikeCamera");
   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
-  // The weapon and radio wheel is experimental: off, among the fixes.
-  const Fix* wheel = Find(@"WeaponWheel");
-  EXPECT(wheel && !wheel->extra && !wheel->on && !wheel->hidden && AdvancedFixShown(*wheel));
   // The Steam sync needs the Mac's Steam client: off until turned on.
   const Fix* steam = Find(@"SteamAchievements");
   EXPECT(steam && steam->extra && !steam->on && !IpadExtraShown(*steam));

@@ -104,6 +104,7 @@ class FallbackTests(unittest.TestCase):
         'GTAIV_RT_FORWARD_LIGHTS': "ray tracing: the forward shaders' lamps shadowed, a development switch",
         'GTAIV_RT_FORWARD_LIGHTS_HALF': 'ray tracing: more lamp rays in forward shaders, a development switch',
         'GTAIV_RT_CASCADE_CLEAR_SKIP': "ray tracing: the nearer cascades' map not cleared, a development switch",
+        'GTAIV_DOTNET_MODS_ACTIVE': 'set at the start (dotnet_mods.cpp): GTAIV_DOTNET_MODS, and a script mod is there',
         'GTAIV_ACHIEVEMENT_VEHICLE_TEST': 'a vehicle-name toast for development, not a launcher option',
     }
 

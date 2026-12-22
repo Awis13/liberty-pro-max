@@ -36,8 +36,8 @@ void Expect(bool ok, const char* what, int line) {
 
 int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
-  if (mode != "off" && mode != "on" && mode != "trainer") {
-    std::fprintf(stderr, "usage: %s off|on|trainer\n", argv[0]);
+  if (mode != "off" && mode != "on" && mode != "trainer" && mode != "mods") {
+    std::fprintf(stderr, "usage: %s off|on|trainer|mods\n", argv[0]);
     return 2;
   }
   char dir[] = "/tmp/gtaiv_steam_test_XXXXXX";
@@ -46,6 +46,7 @@ int main(int argc, char** argv) {
   unsetenv("GTAIV_STEAMCLIENT");
   setenv("GTAIV_STEAM_ACHIEVEMENTS", mode == "off" ? "0" : "1", 1);
   setenv("GTAIV_TRAINER", mode == "trainer" ? "1" : "0", 1);
+  setenv("GTAIV_DOTNET_MODS_ACTIVE", mode == "mods" ? "1" : "0", 1);
   const std::filesystem::path pending =
       std::filesystem::path(dir) / "Library/Application Support/gtaiv/steam_achievements_pending.txt";
 

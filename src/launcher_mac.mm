@@ -531,6 +531,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   self.window.title = @"Liberty Pro Max";
   self.window.releasedWhenClosed = NO;
   self.window.delegate = self;
+  [self.window registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];  // mods (performDragOperation:)
 
   NSTextField* title = [NSTextField labelWithString:@"Liberty Pro Max"];
   title.font = [NSFont systemFontOfSize:22 weight:NSFontWeightBold];
@@ -600,8 +601,11 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   self.mods.state = [d boolForKey:kModsKey] ? NSControlStateValueOn : NSControlStateValueOff;
   NSButton* modsFolder = [NSButton buttonWithTitle:@"Open Mods Folder" target:self action:@selector(openMods:)];
   self.modsNote = [NSTextField
-      wrappingLabelWithString:@"Each folder there is a mod: its files replace the game's at the same path. "
-                               "Your game folder is not changed."];
+      wrappingLabelWithString:HasScriptMods()
+                                  ? @"Drag a mod onto this window, or into the folder, as downloaded (.zip, .7z, .rar) "
+                                     "or unpacked. Your game folder is not changed."
+                                  : @"Each folder there is a mod: its files replace the game's at the same path. "
+                                     "Your game folder is not changed."];
   self.modsNote.textColor = NSColor.secondaryLabelColor;
   self.modsNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
   // The folder the game reads its saves from (SGTA400 to SGTA414).
@@ -1058,6 +1062,90 @@ static NSString* DefaultPlayerName() {
   [NSFileManager.defaultManager createDirectoryAtPath:ModsFolder() withIntermediateDirectories:YES
                                            attributes:nil error:nil];
   [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:ModsFolder()]];
+}
+
+// Mods dragged onto the window (it hands these to its delegate): folders,
+// archives and scripts, copied to the mods folder.
+- (NSArray<NSURL*>*)modsIn:(id<NSDraggingInfo>)info {
+  NSArray<NSURL*>* urls = [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
+                                                                 options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+  return [urls filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSURL* u, NSDictionary* b) {
+    if ([u.path isEqualToString:ModsFolder()] || [ModsFolder() hasPrefix:[u.path stringByAppendingString:@"/"]]) return NO;
+    NSNumber* folder = nil;
+    [u getResourceValue:&folder forKey:NSURLIsDirectoryKey error:nil];
+    if (folder.boolValue || !HasScriptMods()) return folder.boolValue;
+    return
+           [@[ @"zip", @"7z", @"rar", @"cs", @"vb", @"net" ] containsObject:u.pathExtension.lowercaseString] ||
+           [u.lastPathComponent.lowercaseString hasSuffix:@".net.dll"];
+  }]];
+}
+
+// Whether all a mod's folder has to run is Windows code: an .asi, and neither
+// a script mod nor files of the game's (as Archives.cs has it for archives).
+static BOOL OnlyWindowsCode(NSURL* folder) {
+  BOOL asi = NO;
+  for (NSURL* u in [NSFileManager.defaultManager enumeratorAtURL:folder
+                                      includingPropertiesForKeys:@[ NSURLIsDirectoryKey ]
+                                                         options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                    errorHandler:nil]) {
+    NSString* name = u.lastPathComponent.lowercaseString;
+    NSNumber* dir = nil;
+    [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
+    if (dir.boolValue ? [@[ @"pc", @"common", @"tlad", @"tbogt" ] containsObject:name]
+                      : [@[ @"cs", @"vb", @"net", @"img" ] containsObject:name.pathExtension] || [name hasSuffix:@".net.dll"])
+      return NO;
+    asi |= !dir.boolValue && [name.pathExtension isEqualToString:@"asi"];
+  }
+  return asi;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
+  return self.play.enabled && [self modsIn:info].count ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+  NSArray<NSURL*>* urls = [self modsIn:info];
+  if (!urls.count || !self.play.enabled) return NO;
+  self.play.enabled = NO;  // not with half a mod there
+  self.modsNote.stringValue = @"Adding…";
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSFileManager* fm = [NSFileManager new];
+    NSString* to = ModsFolder();
+    [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableArray<NSString*>* added = [NSMutableArray new];
+    NSError* error = nil;
+    for (NSURL* u in urls) {
+      if (OnlyWindowsCode(u)) {
+        error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                    code:NSFileReadUnsupportedSchemeError
+                                userInfo:@{NSLocalizedDescriptionKey : [NSString stringWithFormat:
+                                    @"%@ is an .asi mod, Windows code that cannot run here.", u.lastPathComponent]}];
+        continue;
+      }
+      // Hidden until it is whole. "Name (1)" beside "Name" updates it (Archives.cs).
+      NSString* temp = [to stringByAppendingPathComponent:[@".adding-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+      NSString* name = u.lastPathComponent;
+      NSNumber* folder = nil;
+      [u getResourceValue:&folder forKey:NSURLIsDirectoryKey error:nil];
+      for (int i = 1; folder.boolValue && [fm fileExistsAtPath:[to stringByAppendingPathComponent:name]]; i++)
+        name = [NSString stringWithFormat:@"%@ (%d)", u.lastPathComponent, i];
+      // (rename: a file of the same name is replaced.)
+      if ([fm copyItemAtPath:u.path toPath:temp error:&error] &&
+          (rename(temp.fileSystemRepresentation, [to stringByAppendingPathComponent:name].fileSystemRepresentation) == 0 ||
+           [fm moveItemAtPath:temp toPath:[to stringByAppendingPathComponent:name] error:&error]))
+        [added addObject:u.lastPathComponent];
+      else
+        [fm removeItemAtPath:temp error:nil];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.play.enabled = YES;
+      self.modsNote.stringValue =
+          added.count < urls.count
+              ? [NSString stringWithFormat:@"Not added: %@", error.localizedDescription]
+              : [NSString stringWithFormat:@"Added: %@. Press Play.", [added componentsJoinedByString:@", "]];
+    });
+  });
+  return YES;
 }
 
 // The saves' folder of the profile the game reads (save_paths.h), made if

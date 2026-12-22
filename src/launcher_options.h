@@ -325,6 +325,7 @@ const Fix kFixes[] = {
     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
     {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
     {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
+    {@"DotnetMods", "GTAIV_DOTNET_MODS", @"Script mods for ScriptHookDotNet (.net.dll, .cs, .vb) in the mods folder run. They are other people's programs: only use ones you trust; achievements are not recorded with one there (Mac)", true, true},
     {@"SteamAchievements", "GTAIV_STEAM_ACHIEVEMENTS", @"Steam achievements (Mac): unlock them on your Steam account (needs the game on Steam and the Steam client open; unofficial, at your own risk)", false, true},
     {@"SteamNotify", "GTAIV_STEAM_NOTIFY", @"Steam achievements: also show a macOS notification for each unlock (needs Steam achievements)", false, true},
 };
@@ -362,7 +363,7 @@ inline const Fix& ShownFix(NSInteger row) {
 // keeps it off there whatever is stored).
 inline bool IpadExtraShown(const Fix& f) {
   return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"] &&
-         ![f.key isEqualToString:@"SteamAchievements"] && ![f.key isEqualToString:@"SteamNotify"];
+         ![f.key isEqualToString:@"DotnetMods"] && ![f.key isEqualToString:@"SteamAchievements"] && ![f.key isEqualToString:@"SteamNotify"];
 }
 inline NSInteger ExtraCount() {
   NSInteger n = 0;
@@ -454,6 +455,13 @@ NSString* DataFolder() {
 }
 
 // The mods' folder (mods.cpp reads it from the port's data directory).
+// Whether this app has the part that runs script mods and unpacks archives
+// (GTAIV_DOTNET_SDK in CMakeLists.txt).
+[[maybe_unused]] BOOL HasScriptMods() {
+  return [NSFileManager.defaultManager
+      isExecutableFileAtPath:[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"dotnet-mods/lpm-mods"]];
+}
+
 NSString* ModsFolder() {
   return [DataFolder() stringByAppendingPathComponent:@"drive_c/mods"];
 }

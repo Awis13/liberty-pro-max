@@ -47,6 +47,7 @@ if(TARGET gtaiv_lifted)
     src/community_fixes.cpp
     src/bloom_menu.cpp
     src/trainer.cpp
+    src/dotnet_mods.cpp
     src/cjk_font.cpp
     src/high_fps_fixes.cpp
     src/update_folder.cpp
@@ -111,10 +112,10 @@ if(TARGET gtaiv_lifted)
     target_link_libraries(gtaiv PRIVATE "-framework UIKit" "-framework Foundation" "-framework CoreGraphics")
   elseif(APPLE)
     # The app's launcher window (Objective-C++, ARC).
-    target_sources(gtaiv PRIVATE src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm)
-    set_source_files_properties(src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm
+    target_sources(gtaiv PRIVATE src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm src/dotnet_mods_draw.mm)
+    set_source_files_properties(src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm src/dotnet_mods_draw.mm
                                 PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(gtaiv PRIVATE "-framework AppKit" "-framework Metal")  # Metal: runtime/gfx/rt_support.h
+    target_link_libraries(gtaiv PRIVATE "-framework AppKit" "-framework ImageIO" "-framework Metal")  # Metal: runtime/gfx/rt_support.h
     # "Liberty Pro Max.app" next to the plain executable: a bundle that says
     # it is a game (macos/Info.plist), so that macOS turns Game Mode on
     # while it runs full screen in front. Its executable is the same build;
@@ -135,6 +136,27 @@ if(TARGET gtaiv_lifted)
       COMMAND sh -c "[ ! -f '${CMAKE_CURRENT_SOURCE_DIR}/out/icons/AppIcon.icns' ] || { mkdir -p '${app}/Contents/Resources' && cp -f '${CMAKE_CURRENT_SOURCE_DIR}/out/icons/AppIcon.icns' '${app}/Contents/Resources/'; }"
       COMMAND codesign --force --sign - "${app}"
       VERBATIM)
+    # The process that runs .NET script mods (dotnet/, src/dotnet_mods.cpp),
+    # with Microsoft's .NET in it: only with GTAIV_DOTNET_SDK, the folder of
+    # a .NET 10 SDK for macOS arm64. Without it the app has no script mods.
+    set(GTAIV_DOTNET_SDK "" CACHE PATH "Folder of a .NET 10 SDK, to build in .NET script mods")
+    if(GTAIV_DOTNET_SDK)
+      file(GLOB_RECURSE dotnet_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dotnet/*")
+      set(dotnet_out "${CMAKE_BINARY_DIR}/dotnet-mods")
+      add_custom_command(OUTPUT "${dotnet_out}/lpm-mods"
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/dotnet/build.sh" "${GTAIV_DOTNET_SDK}" "${dotnet_out}"
+        DEPENDS ${dotnet_sources} src/dotnet_mods_shm.h
+        VERBATIM)
+      add_custom_target(gtaiv_dotnet ALL DEPENDS "${dotnet_out}/lpm-mods")
+      add_dependencies(gtaiv gtaiv_dotnet)
+      # So that a change there alone reaches the app too.
+      set_property(TARGET gtaiv APPEND PROPERTY LINK_DEPENDS "${dotnet_out}/lpm-mods")
+      add_custom_command(TARGET gtaiv POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${app}/Contents/Resources"
+        COMMAND rsync -a --delete "${dotnet_out}/" "${app}/Contents/Resources/dotnet-mods/"
+        COMMAND codesign --force --sign - "${app}"
+        VERBATIM)
+    endif()
   endif()
 endif()
 
@@ -335,11 +357,11 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_link_libraries(gtaiv_launch_failure_test PRIVATE "-framework Foundation")
     add_test(NAME launch_failure COMMAND gtaiv_launch_failure_test)
     # Which unlocks the Steam sync keeps to send (src/steam_achievements.h):
-    # none with the sync off or the trainer on. No Steam client is loaded.
+    # none with the sync off, or the trainer or script mods on. No Steam client is loaded.
     add_executable(gtaiv_steam_achievements_test tests/steam_achievements_test.cpp src/steam_achievements.cpp)
     target_include_directories(gtaiv_steam_achievements_test PRIVATE src "${X86RECOMP_DIR}/src")
     target_link_libraries(gtaiv_steam_achievements_test PRIVATE "-framework CoreFoundation")
-    foreach(state off on trainer)
+    foreach(state off on trainer mods)
       add_test(NAME steam_achievements_${state} COMMAND gtaiv_steam_achievements_test ${state})
     endforeach()
   endif()

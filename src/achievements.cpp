@@ -921,8 +921,9 @@ std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
 }
 
 bool RecordUnlock(uint32_t id) {
-  // Not while the trainer is on: god mode or a spawned car would earn them.
-  static const bool trainer = OptionOn("GTAIV_TRAINER", false);
+  // Not while the trainer or script mods are on: god mode or a spawned car
+  // would earn them.
+  static const bool trainer = OptionOn("GTAIV_TRAINER", false) || OptionOn("GTAIV_DOTNET_MODS_ACTIVE", false);
   if (!Enabled() || trainer || id == 0) return false;
   std::lock_guard<std::mutex> lock(g_mu);
   Store store = Store::Load(DefaultPath());

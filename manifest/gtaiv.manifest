@@ -866,6 +866,8 @@ replace 0085A5F0 Episodes_NewEpisode   # no question about a downloaded episode
 replace 008AE060 RegisterNatives   # the Complete Edition scripts' multiplayer native, answered 0 (SCRT70 without it)
 replace 008905E0 ExtraContent_Load   # an episode's radio only in that episode (GTAIV_EPISODE_RADIO_OWN)
 replace 008906B0 ExtraContent_LoadAudio   #   the same, the audio lists alone
+# Script mods (src/dotnet_mods.cpp).
+replace 005B4B70 Mouse_Update   # clicks in a script mod's menu are not the game's (GTAIV_DOTNET_MODS)
 # The icons of the pad in use (src/pad_icons.cpp).
 hook 0088798D 0088798E   # the game's button textures loaded (push ebp): the other pads' sets beside them (GTAIV_PAD_ICONS)
 replace 00887E80 MenuManager_ReleaseButtonTextures   # the other pad sets released, the game's own given back

@@ -191,8 +191,19 @@ folder is not changed, and **Load mods** turns them off.
 The game's own `update` folder is read the same way, so mods already there keep
 working.
 
-Liberty Pro Max loads mod data files. Windows `.asi` plugins and `.dll`
-libraries require the Windows game. Get mod data from its original
+On the Mac, in an app built with the .NET part ([Build by hand](building.md)), a mod can go
+there as it was downloaded (`.zip`, `.7z`, `.rar`), or be dragged onto the
+launcher's window: the next start unpacks it and puts the archive in
+`Installed archives`. A newer version of a script mod, packed or not, updates
+the one there and keeps its settings.
+
+Script mods made for ScriptHookDotNet (`.net.dll`, `.cs`, `.vb`) go in the same
+folder and run there too (**Extras** turns them off). They are other people's
+programs, so only use ones you trust; they get no network and can write only to
+the mods folder and the temporary one. Achievements are not recorded with one
+there. `ScriptHookDotNet.log` in the folder says why one does not work.
+
+Windows `.asi` plugins and other `.dll` libraries require the Windows game. Get mod data from its original
 distributor. Add mods before `install-ios.sh` to copy them to the iPad,
 iPhone or Apple TV.
 

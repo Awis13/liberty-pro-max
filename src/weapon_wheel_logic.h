@@ -357,4 +357,12 @@ inline const char* NameOf(std::string_view model, bool german) {
   return nullptr;
 }
 
+// The world's sound under a wheel that is `open` (0..1): its volume in dB, its
+// pitch in cents and its low-pass filter in Hz (from 23900, none).
+inline float WorldVolume(float open) { return -10.0f * open; }
+inline int WorldPitch(float open) { return int(std::lround(-1200.0f * open)); }
+inline uint16_t WorldLowPass(float open) {
+  return uint16_t(std::lround(23900.0f * std::pow(1500.0f / 23900.0f, std::clamp(open, 0.0f, 1.0f))));
+}
+
 }  // namespace weapon_wheel

@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -94,6 +95,11 @@ enum Command : uint32_t {
 };
 
 constexpr gaddr kTimeScale = 0x00F2E090;      // the game's speed, and at +4 its copy (SET_TIME_SCALE sets both)
+constexpr gaddr kWorldSounds = 0x010F5540;    // the audio category GAME_WORLD: all but the radio, the menus and cutscenes
+constexpr gaddr kOtherRadios = 0x010F5528;    // POSITIONED_RADIO: the radios of other cars, shops and flats
+constexpr uint32_t kCategoryVolume = 0x28;    // its volume, dB
+constexpr uint32_t kCategoryLowPass = 0x46;   // its low-pass filter, Hz
+constexpr uint16_t kNoLowPass = 0x5D5C;       // (as the game starts it)
 constexpr gaddr kShowHud = 0x011FD1EC;        // DISPLAY_HUD's: 0 leaves the radar and the subtitles
 constexpr gaddr kShowRadar = 0x011FD1EF;      // DISPLAY_RADAR's
 // The hint box: its text (IS_THIS_HELP_MESSAGE_BEING_DISPLAYED compares it)
@@ -324,32 +330,48 @@ struct Shown {
 std::mutex g_draw_mu;
 Shown g_draw;
 
+// A picture takes 10 to 25 ms to draw: on a thread of its own, or every other
+// weapon pointed at would cost a frame. Until it is done the one before stays.
+struct Drawn {
+  std::shared_ptr<const Files> files;
+  View view;
+  std::shared_ptr<const RadioView> radio;
+  int w = 0, h = 0;
+  Picture pictures[2];
+  bool Is(const Shown& s, int width, int height) const {
+    return s.files == files && s.radio == radio && (radio || s.view == view) && width == w && height == h;
+  }
+};
+
+Drawn Draw(Shown now, int w, int h) {
+  Drawn d{now.files, now.view, now.radio, w, h, {}};
+  d.pictures[0] = d.radio ? DrawRadio(*d.files, *d.radio, w, h) : DrawWheel(*d.files, d.view, w, h);
+  if (!d.radio) d.pictures[1] = DrawStats(*d.files, d.view, w, h);
+  return d;
+}
+
 int Layers(int w, int h, PresentLayer* out) {
-  static std::shared_ptr<const Files> files;
-  static View view;
-  static std::shared_ptr<const RadioView> radio;
-  static int width = 0, height = 0;
-  static Picture pictures[2];
+  static Drawn drawn;
+  static std::future<Drawn> next;
+  static bool fresh = false;  // drawn since the wheel opened
   static uint64_t serial = 0;
   Shown now;
   {
     std::lock_guard<std::mutex> l(g_draw_mu);
-    if (g_draw.alpha <= 0) return 0;
     now = g_draw;
   }
-  if (!now.files || w < 320 || h < 240) return 0;
-  if (now.files != files || now.radio != radio || (!radio && !(now.view == view)) || w != width || h != height) {
-    files = now.files;
-    view = now.view;
-    radio = now.radio;
-    width = w;
-    height = h;
-    pictures[0] = radio ? DrawRadio(*files, *radio, w, h) : DrawWheel(*files, view, w, h);
-    pictures[1] = radio ? Picture{} : DrawStats(*files, view, w, h);
+  if (now.alpha <= 0) fresh = false;
+  if (now.alpha <= 0 || !now.files || w < 320 || h < 240) return 0;
+  if (next.valid() && next.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    drawn = next.get();
     serial++;
   }
+  if (drawn.Is(now, w, h)) fresh = true;
+  else if (!next.valid()) next = std::async(std::launch::async, Draw, now, w, h);
+  // Not the last wheel's picture on a new one, nor the weapons' on the radio.
+  if (!fresh || !drawn.radio != !now.radio || drawn.w != w || drawn.h != h) return 0;
   int n = 0;
-  for (const Picture& p : pictures) {
+  for (const Picture& p : drawn.pictures) {
     PresentLayer& l = out[n++];
     l = {p.w ? p.rgba.data() : nullptr, p.w, p.h, p.x, p.y, serial, now.alpha};
   }
@@ -776,6 +798,9 @@ void Tap(Ctx& c, uint32_t base, uint32_t ped, int in_hand) {
   TakeInHand(c, base, ped, number);
 }
 
+// How far the wheel is open, 0..1, for the sound.
+std::atomic<float> g_sound{0};
+
 // The game's speed, its HUD and the picture, as far as the wheel is open.
 void Show(float seconds, bool at_once) {
   const float step = seconds / (g.open ? kOpenSeconds : kCloseSeconds);
@@ -797,6 +822,7 @@ void Show(float seconds, bool at_once) {
     g.speed = 1;
     g_radio_shown = false;
   }
+  g_sound = eased;
   PresentDim dim;
   dim.amount = eased;
   // The radar, where the frame is dimmed with the HUD on it (hud.dat).
@@ -956,6 +982,39 @@ void GtaivWeaponWheelFrame(Ctx& c) {
   if (g_radio_shown && Rd32(kRadioHudShown)) CallGuest(c, kRadioHudOff, {1});
   Hud(now);
   c.esp = esp;
+}
+
+// The world's sound under a wheel: quieter, dull and deep. The game's own
+// slow motion lowers it by 2.5 semitones at most, and over game time, so late:
+// an engine sounded as before. The radio and the wheel's own sounds are not
+// in this category. Under the weapon wheel the radios around you go down too
+// (without the pitch: a station's place in its song hangs on it).
+bool OtherRadiosDown() { return g_sound.load(std::memory_order_relaxed) > 0 && !g_radio_shown.load(std::memory_order_relaxed); }
+
+void hook_007BB608(Ctx& c) {  // call 00C0CA90: POSITIONED_RADIO's volume
+  const float volume = RdF32(c.esp);
+  WrF32(c.ecx + kCategoryVolume, OtherRadiosDown() ? volume + WorldVolume(g_sound.load(std::memory_order_relaxed)) : volume);
+  c.esp += 4;  // its argument
+}
+
+void hook_007BAFCB(Ctx& c) {  // mov ecx, [0117C12C]: GAME_WORLD's volume has just been set
+  const uint32_t world = Rd32(kWorldSounds);
+  const float open = g_sound.load(std::memory_order_relaxed);
+  if (world && open > 0) WrF32(world + kCategoryVolume, RdF32(world + kCategoryVolume) + WorldVolume(open));
+  c.ecx = Rd32(0x0117C12C);
+}
+
+void hook_007BBFB8(Ctx& c) {  // mov ecx, [010F5540]: GAME_WORLD is about to get edi as its pitch, in cents
+  static bool dull = false;
+  c.ecx = Rd32(kWorldSounds);
+  const float open = g_sound.load(std::memory_order_relaxed);
+  if (!c.ecx || (open <= 0 && !dull)) return;
+  if (open > 0 && !dull) WarnF("gtaiv: wheel: the world's sound goes down\n");
+  dull = open > 0;
+  Wr16(c.ecx + kCategoryLowPass, dull ? WorldLowPass(open) : kNoLowPass);
+  if (const uint32_t radios = Rd32(kOtherRadios))
+    Wr16(radios + kCategoryLowPass, OtherRadiosDown() ? WorldLowPass(open) : kNoLowPass);
+  if (dull) c.edi = uint16_t(std::min<int>(int16_t(c.edi), WorldPitch(open)));
 }
 
 // Whether the radio wheel is on screen (any thread).

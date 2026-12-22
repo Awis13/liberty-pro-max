@@ -123,7 +123,8 @@ weapon with the right stick or the mouse; letting go takes it in hand. In a
 vehicle, hold d-pad left or Q for the radio stations; one rested on for a
 second is tuned in, "Radio Off" is at the bottom. Meanwhile the game runs at a
 fifth of its speed (`GTAIV_WEAPON_WHEEL_SLOW`, in percent) behind a blurred
-picture. A short press stays the game's own, but for Tab in IV and TBoGT,
+picture, and the world, engines included, sounds quieter, duller and deeper;
+your radio stays as it is. A short press stays the game's own, but for Tab in IV and TBoGT,
 where it puts the weapon away and takes it out again. Icons, logos, typeface
 and sounds are read from your game, a mod's where one is installed; the bars
 for damage, accuracy and range come from `WeaponInfo.xml`. Not in LAN play.

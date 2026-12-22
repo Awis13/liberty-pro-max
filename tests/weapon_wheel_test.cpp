@@ -193,6 +193,12 @@ void TestAmmo() {
   EXPECT(AmmoOf(6, 1, -1, kThrown).rest == 6 && AmmoOf(6, 1, -1, kThrown).clip == -1);
 }
 
+void TestWorldSound() {
+  EXPECT(WorldVolume(0) == 0 && WorldPitch(0) == 0 && WorldLowPass(0) == 23900);
+  EXPECT(WorldVolume(1) == -10 && WorldPitch(1) == -1200 && WorldLowPass(1) == 1500);
+  EXPECT(WorldLowPass(0.5f) > 1500 && WorldLowPass(0.5f) < 23900 && WorldPitch(0.5f) == -600);
+}
+
 }  // namespace
 
 int main() {
@@ -209,6 +215,7 @@ int main() {
   TestMouse();
   TestWeaponInfo();
   TestAmmo();
+  TestWorldSound();
   if (!g_failures) std::puts("weapon_wheel_test: ok");
   return g_failures != 0;
 }

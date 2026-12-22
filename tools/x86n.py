@@ -17,10 +17,16 @@ SYMBOLS = os.path.join(HERE, 'symbols', 'gtaiv')
 start, end, name = int(sys.argv[1], 16), int(sys.argv[2], 16), sys.argv[3]
 
 
+UNMODELLED = 3  # the exit status of fail(): the code, not a tool, is the reason
+
+
 def disasm(lo, hi):
-    raw = subprocess.run([OBJDUMP, '-d', '--x86-asm-syntax=intel', '--no-show-raw-insn',
+    run = subprocess.run([OBJDUMP, '-d', '--x86-asm-syntax=intel', '--no-show-raw-insn',
                           f'--start-address={lo}', f'--stop-address={hi}', EXE],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True)
+    if run.returncode:
+        sys.exit(f'{OBJDUMP} failed ({run.returncode}): {run.stderr.strip()}')
+    raw = run.stdout
     out = []
     for l in raw.split('\n'):
         m = re.match(r'^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$', l)
@@ -42,7 +48,8 @@ IMM = re.compile(r'^-?(0x[0-9a-f]+|\d+)$')
 
 
 def fail(a, msg):
-    sys.exit(f'{a:08X}: {msg}')
+    print(f'{a:08X}: {msg}', file=sys.stderr)
+    sys.exit(UNMODELLED)
 
 
 def split_ops(s):
@@ -144,6 +151,8 @@ def callee_float(t):
                 break
         if mx is not None and '--ret-fd' not in sys.argv:
             r = subprocess.run([sys.executable, __file__, f'{t:X}', f'{mx + 1:X}', 'N', '--ret-fd'], capture_output=True, text=True)
+            if r.returncode not in (0, UNMODELLED):
+                sys.exit(f'{t:08X}: translating this callee failed ({r.returncode}): {r.stderr.strip()}')
             float_of[t] = r.stdout.strip() == '1'
     return float_of[t]
 

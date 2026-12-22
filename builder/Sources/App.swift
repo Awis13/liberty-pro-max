@@ -70,7 +70,7 @@ struct BuilderApp: App {
 
 struct ContentView: View {
   @EnvironmentObject var engine: Engine
-  @State private var showLog = false
+  private var _showLog = SwiftUI.State(initialValue: false)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -191,13 +191,18 @@ struct ContentView: View {
       }
     } else if engine.building {
       VStack(alignment: .leading, spacing: 8) {
-        Text(engine.step).font(.headline)
+        HStack {
+          Text(engine.step).font(.headline)
+          Spacer()
+          Button(engine.cancelling ? "Cancelling…" : "Cancel") { engine.cancelBuild() }
+            .disabled(engine.cancelling || engine.installing)
+        }
         if engine.progress >= 0 {
           ProgressView(value: engine.progress)
         } else {
           ProgressView().progressViewStyle(.linear)
         }
-        Text("This takes 10 to 20 minutes. The Mac may get warm and loud.")
+        Text("The first build takes 10 to 20 minutes, later ones reuse its files. The Mac may get warm and loud.")
           .font(.caption).foregroundStyle(.secondary)
       }
     } else {
@@ -210,6 +215,13 @@ struct ContentView: View {
           Text("The finished app goes to Applications.").foregroundStyle(.secondary)
         }
         Spacer()
+        if engine.cacheBytes > 0 {
+          Button("Clear cache (\(ByteCountFormatter.string(fromByteCount: engine.cacheBytes, countStyle: .file)))") {
+            engine.clearCache()
+          }
+          .controlSize(.small)
+          .disabled(engine.clearing)
+        }
         if let folder = engine.existingRadioMod {
           Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         }
@@ -221,7 +233,7 @@ struct ContentView: View {
     }
 
     if !engine.log.isEmpty || engine.failure != nil {
-      DisclosureGroup("Details", isExpanded: $showLog) {
+      DisclosureGroup("Details", isExpanded: _showLog.projectedValue) {
         ScrollView {
           Text((engine.failure.map { [$0] } ?? []).joined() + "\n" + engine.log.suffix(200).joined(separator: "\n"))
             .font(.system(size: 11, design: .monospaced))
@@ -283,7 +295,7 @@ struct DropZone: View {
   let symbol: String
   var allowsDirectories = true
   let onURL: (URL) -> Void
-  @State private var targeted = false
+  private var _targeted = SwiftUI.State(initialValue: false)
 
   var body: some View {
     HStack(spacing: 10) {
@@ -295,8 +307,8 @@ struct DropZone: View {
     .padding(12)
     .background(RoundedRectangle(cornerRadius: 10)
       .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-      .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.5)))
-    .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+      .foregroundStyle(_targeted.wrappedValue ? Color.accentColor : Color.secondary.opacity(0.5)))
+    .onDrop(of: [.fileURL], isTargeted: _targeted.projectedValue) { providers in
       guard let p = providers.first else { return false }
       _ = p.loadObject(ofClass: URL.self) { url, _ in
         if let url { DispatchQueue.main.async { onURL(url) } }

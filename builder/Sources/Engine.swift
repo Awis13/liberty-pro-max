@@ -169,9 +169,15 @@ final class Engine: ObservableObject {
   private var developerDir: String?
   // The build.
   @Published var building = false
+  @Published private(set) var cancelling = false
+  /// The app is being copied into place: too late to cancel.
+  @Published private(set) var installing = false
   @Published var step = ""
   @Published var progress: Double = 0  // 0...1; negative: a step without a count
   @Published var built: URL?
+  /// What the work folder keeps for the next build, and its removal.
+  @Published private(set) var cacheBytes: Int64 = 0
+  @Published private(set) var clearing = false
   @Published var failure: String? {
     didSet { if failure == nil { existingRadioMod = nil } }
   }
@@ -180,7 +186,7 @@ final class Engine: ObservableObject {
   @Published var log: [String] = []
 
   // BUILDER_WORK, BUILDER_DEST: another work folder and destination (tests).
-  nonisolated static let work: URL = ProcessInfo.processInfo.environment["BUILDER_WORK"].map { URL(fileURLWithPath: $0) }
+  nonisolated static let cacheFolder: URL = ProcessInfo.processInfo.environment["BUILDER_WORK"].map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Liberty Pro Max Builder")
   nonisolated static let destination: String = ProcessInfo.processInfo.environment["BUILDER_DEST"] ?? "/Applications"
@@ -192,7 +198,7 @@ final class Engine: ObservableObject {
   private var buildTask: Task<Void, Never>?
 
   var canBuild: Bool {
-    if building || (needsPatch && (patch == nil || GameInput.extractor == nil))
+    if building || clearing || (needsPatch && (patch == nil || GameInput.extractor == nil))
       || (restoreRadio && radioInput == nil) {
       return false
     }
@@ -208,6 +214,7 @@ final class Engine: ObservableObject {
       Task { await self.startGame(saved: saved) }
     }
     if loadSavedGame { Task { await checkTools() } }
+    if loadSavedGame { Task { await refreshCacheSize() } }
     // Tools updated or installed outside the Builder are seen on return to it.
     if loadSavedGame {
       NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
@@ -418,13 +425,49 @@ final class Engine: ObservableObject {
         built = app
         step = "Done"
         progress = 1
-      } catch is CancellationError {
-        step = "Stopped"
       } catch {
-        stopped(by: error)
+        // A step whose process was stopped fails in its own words.
+        if Task.isCancelled {
+          step = "Cancelled"
+          say("== build cancelled")
+        } else {
+          stopped(by: error)
+        }
       }
+      cancelling = false
+      installing = false
       building = false
+      await refreshCacheSize()
     }
+  }
+
+  private func refreshCacheSize() async {
+    cacheBytes = await Task.detached { BuildCache(root: Engine.cacheFolder).bytes() }.value
+  }
+
+  /// Not during a build, and no build starts until it is done.
+  func clearCache() {
+    guard !building, !clearing else { return }
+    clearing = true
+    failure = nil
+    Task {
+      do {
+        try await Task.detached { try BuildCache(root: Engine.cacheFolder).clear() }.value
+      } catch {
+        failure = "Could not clear the cache. " + error.localizedDescription
+      }
+      await refreshCacheSize()
+      clearing = false
+    }
+  }
+
+  /// Stops the build and the tools it runs.
+  func cancelBuild() {
+    guard building, !cancelling, !installing else { return }
+    cancelling = true
+    step = "Cancelling…"
+    progress = -1
+    buildTask?.cancel()
   }
 
   /// A build that did not finish: its message, and the folder in its way.
@@ -437,15 +480,22 @@ final class Engine: ObservableObject {
   func again() { built = nil }
 
   private func runBuild(input: GameInput, patch: URL?, radio: RadioRequest?, fusionFix: URL?) async throws -> URL {
-    let work = Engine.work
+    let cache = BuildCache(root: Engine.cacheFolder)
+    let work = cache.work
     let gen = work.appendingPathComponent("generated")
-    try FileManager.default.createDirectory(at: gen.appendingPathComponent("native"), withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: work.appendingPathComponent("obj"), withIntermediateDirectories: true)
+    // Until the build ends: no other Builder writes or clears the work folder.
+    let held = try cache.lock()
+    defer { withExtendedLifetime(held) {} }
+    try cache.removeLeftovers()
+    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
-    // Room: the translated code, its objects and the app take about 3 GB.
+    // Room: the translated code, its objects and the app take about 3 GB;
+    // what is cached has its room already, but the app is copied anew.
     let gbNeeded: Int64 = radio == nil ? 4 : 7
+    let cached = await Task.detached { cache.bytes() }.value
     if let free = try? work.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-      .volumeAvailableCapacityForImportantUsage, free < gbNeeded * 1_000_000_000 {
+      .volumeAvailableCapacityForImportantUsage,
+      free + cached < gbNeeded * 1_000_000_000 || free < 1_000_000_000 {
       throw Failure("The build needs about \(gbNeeded) GB. \(free / 1_000_000_000) GB is free.")
     }
     // One developer directory for the SDK lookup, the compiler, the linker,
@@ -459,6 +509,16 @@ final class Engine: ObservableObject {
           let objdump = await Run.line("/usr/bin/xcrun", ["--find", "objdump"], env: toolchain) else {
       throw Failure("Apple's Command Line Tools are not ready.")
     }
+    // What the cache is keyed by. Not the SDK's name: an update of the tools
+    // keeps MacOSX.sdk.
+    let clang = await Run.line("/usr/bin/xcrun", ["clang++", "--version"], env: toolchain)
+    let sdkBuild = await Run.line("/usr/bin/xcrun", ["--show-sdk-build-version"], env: toolchain)
+    try Task.checkCancellation()
+    guard let clang, let sdkBuild else { throw Failure("Apple's Command Line Tools are not ready.") }
+    let sdkPath = URL(fileURLWithPath: sdk).resolvingSymlinksInPath().path
+    let keys = try await Task.detached {
+      try BuildCache.keys(kit: Kit.root, exeSHA256: Kit.exeSHA256, toolchain: clang, sdk: [sdkPath, sdkBuild])
+    }.value
 
     let fm = FileManager.default
     let staging = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -488,55 +548,119 @@ final class Engine: ObservableObject {
     try Task.checkCancellation()
 
     // 1. The game's code, translated from its x86 to C++.
-    step = "Translating the game's code"
-    progress = -1
-    say("== translating GTAIV.exe")
-    let lift = await Run.run(Kit.path("bin/recomp_lift"),
-                             ["--exe", executable.path, "--symbols", Kit.path("symbols/gtaiv"),
-                              "--manifest", Kit.path("manifest/gtaiv.manifest"), "--out", gen.path],
-                             cwd: game.path)
-    lift.output.split(separator: "\n").suffix(20).forEach { say(String($0)) }
-    try Task.checkCancellation()
-    guard lift.ok else { throw Failure("Translating the game's code failed:\n" + lift.output.suffix(2000)) }
+    let recipe = try Recipe.load()
+    func expanded(_ path: String) -> URL { URL(fileURLWithPath: path.expanded(work: work.path, sdk: sdk)) }
+    let lifted = recipe.compile.filter { $0.src.hasPrefix("@WORK@/generated/") }.map { expanded($0.src) }
+    if cache.isCurrent(.lift, keys[.lift]!, outputs: lifted) {
+      say("== using the cached translation of the game's code")
+    } else {
+      try cache.discard(from: .lift)
+      try fm.createDirectory(at: gen, withIntermediateDirectories: true)
+      step = "Translating the game's code"
+      progress = -1
+      say("== translating GTAIV.exe")
+      let lift = await Run.run(Kit.path("bin/recomp_lift"),
+                               ["--exe", executable.path, "--symbols", Kit.path("symbols/gtaiv"),
+                                "--manifest", Kit.path("manifest/gtaiv.manifest"), "--out", gen.path],
+                               cwd: game.path)
+      lift.output.split(separator: "\n").suffix(20).forEach { say(String($0)) }
+      try Task.checkCancellation()
+      guard lift.ok else { throw Failure("Translating the game's code failed:\n" + lift.output.suffix(2000)) }
+      try cache.record(.lift, keys[.lift]!)
+    }
 
     // 2. Its hottest functions, as plain C++.
     let natives = try String(contentsOfFile: Kit.path("manifest/native.list"), encoding: .utf8)
       .split(separator: "\n").map { $0.split(separator: " ").map(String.init) }.filter { $0.count >= 3 }
-    say("== \(natives.count) hot functions")
-    let exe = executable.path
-    try await parallel(natives, label: "Translating the hottest functions") { n in
-      let end = String(format: "%08X", (UInt32(n[1], radix: 16) ?? 0) + 1)
-      let r = await Run.run("/usr/bin/python3", [Kit.path("tools/x86n.py"), n[0], end, n[2]],
-                            env: toolchain.merging(["GTAIV_EXE": exe, "OBJDUMP": objdump]) { $1 },
-                            stdoutFile: gen.appendingPathComponent("native/\(n[0]).inc").path)
-      return r.ok ? nil : "\(n[2]): \(r.output.suffix(800))"
+    let included = natives.map { gen.appendingPathComponent("native/\($0[0]).inc") }
+    if cache.isCurrent(.native, keys[.native]!, outputs: included) {
+      say("== using \(natives.count) cached hot functions")
+    } else {
+      try cache.discard(from: .native)
+      try fm.createDirectory(at: gen.appendingPathComponent("native"), withIntermediateDirectories: true)
+      say("== \(natives.count) hot functions")
+      let exe = executable.path
+      try await parallel(natives, label: "Translating the hottest functions") { n in
+        let end = String(format: "%08X", (UInt32(n[1], radix: 16) ?? 0) + 1)
+        let r = await Run.run("/usr/bin/python3", [Kit.path("tools/x86n.py"), n[0], end, n[2]],
+                              env: toolchain.merging(["GTAIV_EXE": exe, "OBJDUMP": objdump]) { $1 },
+                              stdoutFile: gen.appendingPathComponent("native/\(n[0]).inc").path)
+        return r.ok ? nil : "\(n[2]): \(r.output.suffix(800))"
+      }
+      try cache.record(.native, keys[.native]!)
     }
 
-    // 3. Compiled with the Mac's own compiler.
-    let recipe = try Recipe.load()
-    say("== compiling \(recipe.compile.count) files")
-    try await parallel(recipe.compile, label: "Compiling") { u in
-      let out = u.out.expanded(work: work.path, sdk: sdk)
-      try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
-                                               withIntermediateDirectories: true)
-      let r = await Run.run("/usr/bin/xcrun", ["clang++"] + u.args.map { $0.expanded(work: work.path, sdk: sdk) },
-                            env: toolchain)
-      return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
+    // A compile or a link that fails takes the translation with it (a cancel
+    // does not).
+    var linked = false
+    defer { if !linked { cache.discardAfterFailure() } }
+
+    // 3. Compiled with the Mac's own compiler. The compiler puts an object in
+    // place only when it is whole, so those of a stopped build are kept.
+    if !cache.isCurrent(.compile, keys[.compile]!) {
+      try cache.discard(from: .compile)
+      try cache.record(.compile, keys[.compile]!)
+    }
+    let pending = recipe.compile.filter { !BuildCache.isPresent(expanded($0.out)) }
+    say("== compiling \(pending.count) files (\(recipe.compile.count - pending.count) cached)")
+    if !pending.isEmpty {
+      try cache.discard(from: .link)
+      // Made anew whenever a file needs it: clang refuses one whose headers
+      // have moved or changed date, as in a Builder downloaded again.
+      var header: String?
+      if let pch = recipe.pch, pending.contains(where: { $0.pch == true }) {
+        step = "Precompiling the runtime header"
+        progress = -1
+        say("== precompiling runtime/lifted.h")
+        let out = expanded(pch.out)
+        try fm.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let r = await Run.run("/usr/bin/xcrun",
+                              ["clang++"] + pch.args.map { $0.expanded(work: work.path, sdk: sdk) },
+                              env: toolchain)
+        try Task.checkCancellation()
+        if r.ok {
+          header = out.path
+        } else {
+          say("== compiling without it: " + r.output.suffix(800))
+        }
+      }
+      defer { if let header { try? fm.removeItem(atPath: header) } }
+      try await parallel(pending, label: "Compiling") { [header] u in
+        let out = u.out.expanded(work: work.path, sdk: sdk)
+        try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent,
+                                                 withIntermediateDirectories: true)
+        var args = u.args.map { $0.expanded(work: work.path, sdk: sdk) }
+        if u.pch == true, let header { args = ["-include-pch", header] + args }
+        let r = await Run.run("/usr/bin/xcrun", ["clang++"] + args, env: toolchain)
+        return r.ok ? nil : "\(u.src):\n\(r.output.suffix(1500))"
+      }
     }
 
     // 4. Linked against the kit's runtime.
-    step = "Linking"
-    progress = -1
-    say("== linking")
-    let link = await Run.run("/usr/bin/xcrun", ["clang++"] + recipe.link.map { $0.expanded(work: work.path, sdk: sdk) },
-                             env: toolchain)
-    try Task.checkCancellation()
-    guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
+    if cache.isCurrent(.link, keys[.link]!, outputs: [work.appendingPathComponent("gtaiv")]) {
+      say("== using the cached executable")
+    } else {
+      try cache.discard(from: .link)
+      step = "Linking"
+      progress = -1
+      say("== linking")
+      let link = await Run.run("/usr/bin/xcrun", ["clang++"] + recipe.link.map { $0.expanded(work: work.path, sdk: sdk) },
+                               env: toolchain)
+      try Task.checkCancellation()
+      guard link.ok else { throw Failure("Linking failed:\n" + link.output.suffix(2000)) }
+      try cache.record(.link, keys[.link]!)
+    }
+    linked = true
 
     // 5. The app: the kit's bundle with this executable, signed for this Mac
     // and without the quarantine a downloaded Builder passes on to its files.
     step = "Putting the app together"
     let staged = work.appendingPathComponent(Kit.appName)
+    let iconWork = work.appendingPathComponent("icon", isDirectory: true)
+    defer {
+      try? fm.removeItem(at: staged)
+      try? fm.removeItem(at: iconWork)
+    }
     try await Task.detached {
       try Engine.assembleApp(at: staged, template: Kit.root.appendingPathComponent("app/\(Kit.appName)"),
                              binary: work.appendingPathComponent("gtaiv"), fusionData: fusionData,
@@ -546,7 +670,7 @@ final class Engine: ObservableObject {
     // (so none ships). A failure keeps the default icon and doesn't stop the build.
     let iconNote = await Task.detached {
       do {
-        let logo = try await AppIcon.make(game: game, in: work.appendingPathComponent("icon", isDirectory: true))
+        let logo = try await AppIcon.make(game: game, in: iconWork)
         let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         let target = resources.appendingPathComponent("AppIcon.icns")
@@ -557,6 +681,7 @@ final class Engine: ObservableObject {
         return "== app icon: the default (\(error.localizedDescription))"
       }
     }.value
+    try Task.checkCancellation()
     say(iconNote)
     // AppleDouble "._" files (a Builder zip opened with an unzipper other than
     // Archive Utility, or an older release) are unsealed contents to codesign,
@@ -568,10 +693,14 @@ final class Engine: ObservableObject {
       _ = await Run.run("/usr/bin/codesign", ["--force", "--sign", "-", fw.appendingPathComponent(d).path])
     }
     let sign = await Run.run("/usr/bin/codesign", ["--force", "--sign", "-", staged.path])
+    // Before the result: a cancelled codesign has not failed, and a cancelled
+    // build installs nothing.
+    try Task.checkCancellation()
     guard sign.ok else { throw Failure("Signing the app failed:\n" + sign.output) }
 
-    // 6. Into Applications (the user's own when the shared one is closed),
-    // then the work folder is emptied (about 3 GB).
+    // 6. Into Applications (the user's own when the shared one is closed). The
+    // work folder keeps about 3 GB for the next build.
+    installing = true
     let dest = try await Task.detached { () -> URL in
       let fm = FileManager.default
       var dest = URL(fileURLWithPath: Engine.destination).appendingPathComponent(Kit.appName)
@@ -582,7 +711,6 @@ final class Engine: ObservableObject {
       }
       if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
       try fm.copyItem(at: staged, to: dest)
-      try? fm.removeItem(at: work)
       return dest
     }.value
     say("== installed: \(dest.path)")
@@ -652,8 +780,10 @@ final class Engine: ObservableObject {
       for _ in 0..<min(width, items.count) { add() }
       for await result in group {
         done += 1
-        progress = Double(done) / Double(max(items.count, 1))
-        step = "\(label) (\(done) of \(items.count))"
+        if !Task.isCancelled {
+          progress = Double(done) / Double(max(items.count, 1))
+          step = "\(label) (\(done) of \(items.count))"
+        }
         if let result, failed == nil {
           failed = result
           group.cancelAll()

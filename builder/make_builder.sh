@@ -89,7 +89,12 @@ for f in "$app"/Contents/Frameworks/*.dylib $kit/bin/recomp_lift; do
     [[ $rp == @* ]] || install_name_tool -delete_rpath "$rp" "$f"
   done
 done
-# The lifter loads librecomp_image.dylib from the app's Frameworks.
+# The lifter loads librecomp_image.dylib from the app's Frameworks, and the
+# Builder's cache of its output is keyed by that one library (BuildCache.swift).
+if otool -L $kit/bin/recomp_lift "$app/Contents/Frameworks/librecomp_image.dylib" |
+   grep '@rpath/' | grep -v '@rpath/librecomp_image\.dylib'; then
+  echo "recomp_lift loads more of the kit: add it to the lift's inputs" >&2; exit 1
+fi
 install_name_tool -add_rpath "@executable_path/../app/Liberty Pro Max.app/Contents/Frameworks" $kit/bin/recomp_lift
 python3 builder/make_recipe.py $kitbuild $here $deps $kit
 

@@ -24,11 +24,16 @@ case "${1:-}" in
     compile_check ToolsAdviceCheck
     compile_check IconCheck
     compile_check SteamLibraryCheck
+    compile_check RunCheck
+    compile_check BuildCacheCheck
     "$checks/GameInputCheck"
     "$checks/RadioRestorationCheck"
     "$checks/ToolsAdviceCheck"
     "$checks/IconCheck"
     "$checks/SteamLibraryCheck"
+    "$checks/RunCheck"
+    "$checks/BuildCacheCheck"
+    python3 -B tests/test_x86n.py
     ;;
   game)
     shift

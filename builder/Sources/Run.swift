@@ -1,5 +1,6 @@
 // Running the tools: one process, its output collected (or sent to a
-// file), awaited without blocking a thread; cancelling the task stops it.
+// file), awaited without blocking a thread; cancelling the task stops it
+// and the processes it started.
 
 import Foundation
 
@@ -14,6 +15,7 @@ enum Run {
   /// first), or stdout goes to `stdoutFile` when given.
   static func run(_ exe: String, _ args: [String], cwd: String? = nil, env: [String: String] = [:],
                   stdoutFile: String? = nil) async -> RunResult {
+    if Task.isCancelled { return RunResult(status: -1, output: "") }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     p.arguments = args
@@ -43,14 +45,16 @@ enum Run {
     done.enter()
     p.terminationHandler = { _ in done.leave() }
 
+    let child = Child(p)
     let status: Int32 = await withTaskCancellationHandler {
       await withCheckedContinuation { cont in
-        var started = true
+        var started = false
         do {
-          try p.run()
+          started = try child.start()
         } catch {
-          started = false
           err.note("cannot start \(exe): \(error.localizedDescription)")
+        }
+        if !started {
           p.terminationHandler = nil
           done.leave()
           err.close()
@@ -60,7 +64,7 @@ enum Run {
         done.notify(queue: .global()) { cont.resume(returning: ran ? p.terminationStatus : -1) }
       }
     } onCancel: {
-      if p.isRunning { p.terminate() }
+      child.cancel()
     }
     try? file?.close()
     return RunResult(status: status, output: (out?.text ?? "") + err.text)
@@ -71,6 +75,34 @@ enum Run {
     let r = await run(exe, args, env: env)
     guard r.ok else { return nil }
     return r.output.split(separator: "\n").first.map(String.init)
+  }
+}
+
+/// A process and its cancellation, which may come before, during or after
+/// the launch.
+private final class Child: @unchecked Sendable {
+  private let process: Process
+  private let lock = NSLock()
+  private var cancelled = false
+
+  init(_ process: Process) { self.process = process }
+
+  /// Launches the process, or returns false when it was cancelled first.
+  func start() throws -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if cancelled { return false }
+    try process.run()
+    return true
+  }
+
+  func cancel() {
+    lock.lock()
+    defer { lock.unlock() }
+    cancelled = true
+    // Foundation signals the process's own group: what it started stops too
+    // (the linker of the clang driver).
+    if process.isRunning { process.terminate() }
   }
 }
 

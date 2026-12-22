@@ -1,0 +1,332 @@
+// The layout follows the wheel of the game after this one, in this game's
+// own typeface, icons and colours. Sizes are for a picture 1080 lines high.
+
+#include "weapon_wheel_draw.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace weapon_wheel {
+namespace {
+
+struct Colour {
+  float r, g, b;
+};
+constexpr Colour kWhite = {235, 235, 235}, kGrey = {150, 150, 150}, kBlack = {0, 0, 0};
+// The menus' own colours of each game.
+constexpr Colour kAccent[3] = {{240, 160, 0}, {170, 26, 28}, {215, 17, 110}};
+
+constexpr float kPi = 3.14159265f;
+constexpr float kCentreY = 0.412f, kOuter = 0.278f, kInner = 0.63f, kIconsAt = 0.815f;
+constexpr float kHalf = 0.365f;  // of the wheel's own picture
+
+struct Canvas {
+  Picture p;
+  Canvas(int x, int y, int w, int h) {
+    p.x = x;
+    p.y = y;
+    p.w = w;
+    p.h = h;
+    p.rgba.resize(size_t(w) * size_t(h) * 4);
+  }
+  // `c` over what is there, by `a` (0..1).
+  void Put(int x, int y, Colour c, float a) {
+    if (x < 0 || y < 0 || x >= p.w || y >= p.h || a <= 0) return;
+    uint8_t* o = &p.rgba[(size_t(y) * size_t(p.w) + size_t(x)) * 4];
+    a = std::min(a, 1.0f);
+    const float rest = 1 - a;
+    o[0] = uint8_t(std::min(255.0f, c.r * a + o[0] * rest + 0.5f));
+    o[1] = uint8_t(std::min(255.0f, c.g * a + o[1] * rest + 0.5f));
+    o[2] = uint8_t(std::min(255.0f, c.b * a + o[2] * rest + 0.5f));
+    o[3] = uint8_t(std::min(255.0f, 255 * a + o[3] * rest + 0.5f));
+  }
+  void Rect(float x0, float y0, float x1, float y1, Colour c, float a) {
+    for (int y = int(y0); y < int(std::ceil(y1)); y++)
+      for (int x = int(x0); x < int(std::ceil(x1)); x++) {
+        const float cover = std::clamp(std::min(x1, x + 1.0f) - std::max(x0, float(x)), 0.0f, 1.0f) *
+                            std::clamp(std::min(y1, y + 1.0f) - std::max(y0, float(y)), 0.0f, 1.0f);
+        Put(x, y, c, a * cover);
+      }
+  }
+  // A part of a sheet (sx, sy, sw, sh) as `dw` x `dh` at (dx, dy), its
+  // colours times `tint`: each pixel the mean of what it covers.
+  void Draw(const Image& im, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh,
+            Colour tint = {255, 255, 255}, float alpha = 1) {
+    if (!im || dw <= 0 || dh <= 0) return;
+    const float kx = sw / dw, ky = sh / dh;
+    const int nx = std::max(1, int(std::ceil(kx * 2))), ny = std::max(1, int(std::ceil(ky * 2)));
+    auto texel = [&](int x, int y, float w, float sum[4]) {
+      if (x < int(sx) || y < int(sy) || x >= int(sx + sw) || y >= int(sy + sh)) return;
+      const uint8_t* t = &im.rgba[(size_t(y) * size_t(im.w) + size_t(x)) * 4];
+      const float a = w * t[3];
+      sum[0] += a * t[0];
+      sum[1] += a * t[1];
+      sum[2] += a * t[2];
+      sum[3] += a;
+    };
+    for (int y = int(std::floor(dy)); y < int(std::ceil(dy + dh)); y++)
+      for (int x = int(std::floor(dx)); x < int(std::ceil(dx + dw)); x++) {
+        float sum[4] = {};
+        for (int j = 0; j < ny; j++)
+          for (int i = 0; i < nx; i++) {
+            const float u = sx + (x + (i + 0.5f) / nx - dx) * kx - 0.5f, v = sy + (y + (j + 0.5f) / ny - dy) * ky - 0.5f;
+            const int u0 = int(std::floor(u)), v0 = int(std::floor(v));
+            const float fu = u - u0, fv = v - v0;
+            texel(u0, v0, (1 - fu) * (1 - fv), sum);
+            texel(u0 + 1, v0, fu * (1 - fv), sum);
+            texel(u0, v0 + 1, (1 - fu) * fv, sum);
+            texel(u0 + 1, v0 + 1, fu * fv, sum);
+          }
+        if (sum[3] <= 0) continue;
+        const float inv = 1 / (sum[3] * 255);
+        Put(x, y, {sum[0] * inv * tint.r, sum[1] * inv * tint.g, sum[2] * inv * tint.b},
+            alpha * sum[3] / (255.0f * nx * ny));
+      }
+  }
+};
+
+std::vector<uint32_t> Characters(const std::string& s) {  // UTF-8
+  std::vector<uint32_t> v;
+  for (size_t i = 0; i < s.size();) {
+    const uint8_t c = uint8_t(s[i++]);
+    if (c >= 0xC0 && c < 0xE0 && i < s.size()) v.push_back((uint32_t(c & 31) << 6) | (uint8_t(s[i++]) & 63));
+    else if (c < 0x80) v.push_back(c);
+  }
+  return v;
+}
+
+// Text `size` high (the sheet's whole cell), its left edge and top at x, y;
+// returns its width. With no canvas it is only measured.
+float Text(Canvas* to, const Font& f, const std::string& s, float x, float y, float size, Colour c,
+           bool digits = false) {
+  const auto& set = digits ? f.digits : f.letters;
+  const float k = size / Font::kCellH, from = x;
+  for (uint32_t ch : Characters(s)) {
+    const auto it = set.find(ch);
+    if (it == set.end()) {
+      x += 20 * k;
+      continue;
+    }
+    const auto [cell, w] = it->second;
+    if (to) {
+      // The letter once, then its dark edge from that. (The digits of the
+      // money display have an edge of their own.)
+      const int edge = digits ? 0 : std::max(1, int(std::lround(size * 0.05f)));
+      const int x0 = int(std::floor(x)) - edge, y0 = int(std::floor(y)) - edge;
+      Canvas letter(0, 0, int(std::ceil(w * k)) + 2 * edge + 1, int(std::ceil(size)) + 2 * edge + 1);
+      letter.Draw(f.sheet, float(cell % Font::kColumns * Font::kCellW) * f.fine,
+                  float(cell / Font::kColumns * Font::kCellH) * f.fine, float(w) * f.fine, float(Font::kCellH) * f.fine,
+                  x - x0, y - y0, w * k, size, c);
+      auto cover = [&](int u, int v) -> int {
+        if (u < 0 || v < 0 || u >= letter.p.w || v >= letter.p.h) return 0;
+        return letter.p.rgba[(size_t(v) * size_t(letter.p.w) + size_t(u)) * 4 + 3];
+      };
+      for (int v = 0; v < letter.p.h; v++)
+        for (int u = 0; u < letter.p.w; u++) {
+          int around = 0;
+          for (int b = -edge; edge && b <= edge; b++)
+            for (int a = -edge; a <= edge; a++)
+              if (a * a + b * b <= edge * edge + 1) around = std::max(around, cover(u + a, v + b));
+          if (around) to->Put(x0 + u, y0 + v, kBlack, around / 255.0f * 0.8f);
+          if (const int a = cover(u, v)) {
+            const uint8_t* t = &letter.p.rgba[(size_t(v) * size_t(letter.p.w) + size_t(u)) * 4];
+            const float un = 255.0f / a;
+            to->Put(x0 + u, y0 + v, {t[0] * un, t[1] * un, t[2] * un}, a / 255.0f);
+          }
+        }
+    }
+    x += float(digits ? w - 2 : w) * k;
+  }
+  return x - from;
+}
+void Centred(Canvas& to, const Font& f, const std::string& s, float x, float y, float size, Colour c) {
+  Text(&to, f, s, x - Text(nullptr, f, s, 0, 0, size, c) / 2, y - size / 2, size, c);
+}
+
+// A picture as large as fits `w` x `h`, its centre at x, y.
+void Icon(Canvas& to, const Image& im, float x, float y, float w, float h, float alpha = 1) {
+  if (!im) return;
+  const float k = std::min(w / im.w, h / im.h);
+  to.Draw(im, 0, 0, float(im.w), float(im.h), x - im.w * k / 2, y - im.h * k / 2, im.w * k, im.h * k,
+          {255, 255, 255}, alpha);
+}
+
+const Image* IconOf(const Files& files, int number) {
+  const auto w = files.weapons.find(number);
+  if (w == files.weapons.end()) return nullptr;
+  if (w->second.slot == kUnarmed) return &files.fists;
+  if (const auto it = files.icons.find(w->second.model); it != files.icons.end()) return &it->second;
+  return w->second.slot == kThrown ? &files.thrown : nullptr;
+}
+
+void Ring(Canvas& to, const Files& files, const View& view, float cx, float cy, float outer, float s) {
+  const float inner = outer * kInner;
+  const Colour accent = kAccent[std::clamp(view.episode, 0, 2)];
+  auto edge = [](float d) { return std::clamp(d + 0.5f, 0.0f, 1.0f); };  // d: pixels inside
+  auto band = [&](float d, float out, float in) { return edge(out - d) * edge(d - in); };
+  for (int y = 0; y < to.p.h; y++)
+    for (int x = 0; x < to.p.w; x++) {
+      const float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = std::hypot(dx, dy);
+      if (d < inner - 1 || d > outer + 2 * s + 1) continue;
+      const float ring = band(d, outer, inner);
+      const float turn = std::atan2(dx, -dy) / (2 * kPi) * kParts + kParts + 0.5f;
+      const int part = int(turn) % kParts;
+      const bool chosen = part == view.part;
+      if (!chosen) to.Put(x, y, kBlack, ring * (92 / 255.0f));
+      if (view.episode == 1 && files.scratches) {  // faint, as on that game's own HUD
+        const Image& g = files.scratches;
+        const int u = int((x + to.p.x) / (310 * s) * g.w) % g.w, v = int((y + to.p.y) / (310 * s) * g.h) % g.h;
+        to.Put(x, y, kBlack, ring * g.rgba[(size_t(v) * size_t(g.w) + size_t(u)) * 4 + 3] / 255.0f * (120 / 255.0f));
+      }
+      // How far (in pixels along the circle) from the middle line between
+      // two parts.
+      const float frac = turn - std::floor(turn);
+      const float line = std::min(frac, 1 - frac) * (2 * kPi / kParts) * d;
+      if (chosen) to.Put(x, y, accent, ring * (105 / 255.0f));
+      else to.Put(x, y, {255, 255, 255}, ring * edge(1.5f * s - line) * (190 / 255.0f));
+      to.Put(x, y, kBlack, band(d, outer + 2 * s, outer - s) * (150 / 255.0f));
+      if (chosen) to.Put(x, y, accent, band(d, outer + 2 * s, outer - 7 * s));
+    }
+}
+
+}  // namespace
+
+bool View::operator==(const View& o) const {
+  for (int i = 0; i < kParts; i++)
+    if (weapon[i] != o.weapon[i] || ammo[i].rest != o.ammo[i].rest || ammo[i].clip != o.ammo[i].clip) return false;
+  return episode == o.episode && german == o.german && part == o.part && hand_at == o.hand_at && hand_of == o.hand_of &&
+         parachute == o.parachute;
+}
+
+Picture DrawWheel(const Files& files, const View& view, int w, int h) {
+  const float s = h / 1080.0f, outer = kOuter * h;
+  const int half = int(std::ceil(kHalf * h));
+  const int left = w / 2 - half, top = int(kCentreY * h) - half;
+  Canvas to(left, top, 2 * half, 2 * half);
+  const float cx = float(half), cy = float(half);
+  Ring(to, files, view, cx, cy, outer, s);
+  const Colour accent = kAccent[std::clamp(view.episode, 0, 2)];
+  for (int i = 0; i < kParts; i++) {
+    if (view.weapon[i] < 0) continue;
+    const Image* icon = IconOf(files, view.weapon[i]);
+    const float a = i * 2 * kPi / kParts, at = outer * kIconsAt;
+    const float x = cx + at * std::sin(a), y = cy - at * std::cos(a);
+    const bool rounds = i != kHandPart;
+    if (icon) Icon(to, *icon, x, y, (icon == &files.fists ? 60 : i == kHandPart ? 190 : i == 7 ? 110 : 250) * s, 62 * s);
+    if (!rounds) continue;
+    const std::string rest = std::to_string(view.ammo[i].rest);
+    const std::string clip = view.ammo[i].clip >= 0 ? " /" + std::to_string(view.ammo[i].clip) : "";
+    const float size = 27 * s, wide = Text(nullptr, files.font, rest + clip, 0, 0, size, kWhite);
+    const float after = Text(&to, files.font, rest, x - wide / 2, y + 38 * s, size, kWhite);
+    Text(&to, files.font, clip, x - wide / 2 + after, y + 38 * s, size, kGrey);
+  }
+  const auto chosen = files.weapons.find(view.weapon[view.part]);
+  if (chosen != files.weapons.end()) {
+    const Weapon& weapon = chosen->second;
+    const char* name = weapon.slot == kUnarmed || !weapon.model.empty() ? NameOf(weapon.model, view.german) : nullptr;
+    // As large as the ring's middle has room for.
+    if (name) {
+      const float wide = Text(nullptr, files.font, name, 0, 0, 34 * s, kWhite), room = outer * kInner * 1.6f;
+      Centred(to, files.font, name, cx, cy - 99 * s, 34 * s * std::min(1.0f, room / std::max(wide, 1.0f)), kWhite);
+    }
+  }
+  if (view.part == kHandPart && view.hand_of > 1) {
+    Centred(to, files.font, std::to_string(view.hand_at) + " / " + std::to_string(view.hand_of), cx, cy - 62 * s, 30 * s,
+            kWhite);
+    Centred(to, files.font, "<", cx - 52 * s, cy - 62 * s, 30 * s, accent);
+    Centred(to, files.font, ">", cx + 52 * s, cy - 62 * s, 30 * s, accent);
+  }
+  if (view.parachute) Icon(to, files.parachute, cx + outer * kIconsAt, cy + outer * kIconsAt, 60 * s, 58 * s);
+  return std::move(to.p);
+}
+
+Picture DrawStats(const Files& files, const View& view, int w, int h) {
+  const auto chosen = files.weapons.find(view.weapon[view.part]);
+  if (chosen == files.weapons.end() || !HasBars(chosen->second)) return {};
+  const float s = h / 1080.0f;
+  constexpr float kPanelW = 186, kPanelY = 48, kPad = 11, kBar = 9, kStep = 43;
+  const Bars bars = BarsOf(chosen->second);
+  const float kPanelH = 11 + kStep * float(std::count_if(bars.v, bars.v + 3, [](float v) { return v >= 0; }));
+  const int wide = int(std::ceil(330 * s)), high = int(std::ceil((kPanelY + kPanelH + 1) * s));
+  const int left = w - wide - int(22 * s), top = int(10 * s);
+  Canvas to(left, top, wide, high);
+  const float right = float(wide);
+  const Ammo& ammo = view.ammo[view.part];
+  if (ammo.clip >= 0) {
+    const std::string clip = std::to_string(ammo.clip), rest = std::to_string(ammo.rest);
+    const float size = 38 * s, cw = Text(nullptr, files.font, clip, 0, 0, size, kGrey, true);
+    Text(&to, files.font, clip, right - cw, 2 * s, size, kGrey, true);
+    const float rw = Text(nullptr, files.font, rest, 0, 0, size, kWhite, true);
+    Text(&to, files.font, rest, right - cw - 6 * s - rw, 2 * s, size, kWhite, true);
+  }
+  static constexpr const char* kLabels[2][3] = {{"Damage", "Accuracy", "Range"},
+                                                {"Schaden", "Genauigkeit", "Reichweite"}};
+  to.Rect(right - kPanelW * s, kPanelY * s, right, (kPanelY + kPanelH) * s, kBlack, 200 / 255.0f);
+  const float x0 = right - (kPanelW - kPad) * s, x1 = right - kPad * s;
+  for (int i = 0, row = 0; i < 3; i++) {
+    if (bars.v[i] < 0) continue;
+    const float y = (kPanelY + kStep * float(row++)) * s;
+    Text(&to, files.font, kLabels[view.german][i], x0, y + 7 * s, 26 * s, kWhite);
+    to.Rect(x0, y + 35 * s, x1, y + (35 + kBar) * s, {110, 110, 110}, 1);
+    to.Rect(x0, y + 35 * s, x0 + (x1 - x0) * bars.v[i], y + (35 + kBar) * s, kWhite, 1);
+  }
+  return std::move(to.p);
+}
+
+Picture DrawRadio(const Files& files, const RadioView& view, int w, int h) {
+  // Measured, as the weapon wheel is, from the wheel of the game after this.
+  constexpr float kRadioY = 0.46f, kRadius = 0.302f, kTextY = 0.406f;
+  const float s = h / 1080.0f, radius = kRadius * h;
+  const int half = int(std::ceil(kHalf * h));
+  Canvas to(w / 2 - half, int(kRadioY * h) - half, 2 * half, 2 * half);
+  const float cx = float(half), cy = float(half);
+  const Colour accent = kAccent[std::clamp(view.episode, 0, 2)];
+  const int count = int(view.places.size());
+  if (!count) return {};
+  // As large as they have room for beside each other.
+  const float k = s * std::min(1.0f, 2 * kPi * kRadius * 1080 / float(count) / 94);
+  auto one = [&](int i, bool chosen) {
+    const float a = kPi + float(i) * 2 * kPi / float(count);
+    const float x = cx + radius * std::sin(a), y = cy - radius * std::cos(a), r = (chosen ? 56 : 44) * k;
+    auto edge = [](float d) { return std::clamp(d + 0.5f, 0.0f, 1.0f); };
+    for (int v = int(y - r - 2); v <= int(y + r + 2); v++)
+      for (int u = int(x - r - 2); u <= int(x + r + 2); u++) {
+        const float dx = u + 0.5f - x, dy = v + 0.5f - y, d = std::hypot(dx, dy), in = edge(r - d);
+        if (in <= 0) continue;
+        to.Put(u, v, kBlack, in * (chosen ? 0.72f : 0.36f));
+        if (view.episode == 1 && files.scratches) {
+          const Image& g = files.scratches;
+          const int gu = int((u + to.p.x) / (310 * s) * g.w) % g.w, gv = int((v + to.p.y) / (310 * s) * g.h) % g.h;
+          to.Put(u, v, kBlack, in * g.rgba[(size_t(gv) * size_t(g.w) + size_t(gu)) * 4 + 3] / 255.0f * 0.4f);
+        }
+        if (!i) {  // "Radio Off": a circle, struck through
+          const float ro = r * 0.72f, thick = r * 0.085f;
+          const float circle = edge(thick - std::fabs(d - ro)), bar = edge(thick - std::fabs(dx - dy) * 0.7071f) * edge(ro - d);
+          to.Put(u, v, kWhite, std::max(circle, bar) * (chosen ? 1.0f : 0.6f));
+        }
+        if (chosen) to.Put(u, v, accent, in * edge(d - (r - 5 * k)));
+      }
+    if (!i) return;
+    const RadioView::Place& place = view.places[size_t(i)];
+    auto logo = files.logos.find(chosen ? place.colour : place.grey);
+    if (logo == files.logos.end()) logo = files.logos.find(chosen ? place.grey : place.colour);
+    if (logo == files.logos.end()) return;
+    Icon(to, logo->second, x, y, (chosen ? 90 : 76) * k, (chosen ? 66 : 56) * k, chosen ? 1.0f : 0.75f);
+  };
+  for (int i = 0; i < count; i++)
+    if (i != view.place) one(i, false);
+  if (view.place >= 0 && view.place < count) one(view.place, true);
+
+  const float room = 2 * (radius - 70 * s), top = cy + (kTextY - kRadioY) * h;
+  auto line = [&](const std::string& text, float y, float size, Colour c) {
+    if (text.empty()) return;
+    const float wide = Text(nullptr, files.font, text, 0, 0, size, c);
+    Centred(to, files.font, text, cx, y, size * std::min(1.0f, room / std::max(wide, 1.0f)), c);
+  };
+  line(view.name, top, 38 * s, kWhite);
+  line(view.artist, top + 42 * s, 30 * s, kWhite);
+  line(view.song, top + 74 * s, 30 * s, kGrey);
+  return std::move(to.p);
+}
+
+}  // namespace weapon_wheel

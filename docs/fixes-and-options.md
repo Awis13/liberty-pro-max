@@ -117,6 +117,17 @@ comes in the game's language and font; the DJs, the adverts and the talk
 stations show nothing. `GTAIV_NOW_PLAYING_LOG=1` logs each track id read and
 its text.
 
+**Weapon and radio wheel** (experimental, off by default, on the Advanced
+tab; GTA IV and both episodes): on foot, hold LB / L1 or Tab and point at a
+weapon with the right stick or the mouse; letting go takes it in hand. In a
+vehicle, hold d-pad left or Q for the radio stations; one rested on for a
+second is tuned in, "Radio Off" is at the bottom. Meanwhile the game runs at a
+fifth of its speed (`GTAIV_WEAPON_WHEEL_SLOW`, in percent) behind a blurred
+picture. A short press stays the game's own, but for Tab in IV and TBoGT,
+where it puts the weapon away and takes it out again. Icons, logos, typeface
+and sounds are read from your game, a mod's where one is installed; the bars
+for damage, accuracy and range come from `WeaponInfo.xml`. Not in LAN play.
+
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes
 its sound into six channels, as it does on a PC with a surround system: a
@@ -141,7 +152,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-116 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+117 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -264,6 +275,7 @@ Its mission and model fixes need its update folder in the game folder. Its shade
 | Parked vehicles keep their wheels turned | off |
 | Always run (tap sprint: run or jog, hold: sprint) | off |
 | Sniper rifles aim over the shoulder; Jump toggles the scope | off |
+| Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before | off |
 | Distant traffic on every road at any height | on |
 | Missions play the alternative car banter | off |
 

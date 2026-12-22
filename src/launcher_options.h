@@ -311,6 +311,7 @@ const Fix kFixes[] = {
     {@"OutOfCommissionFix", "GTAIV_OUT_OF_COMMISSION_FIX", @"Final mission: helicopter climb not harder at high frame rates"},
     {@"AltDialogue", "GTAIV_ALT_DIALOGUE", @"Missions play the alternative car banter", false},
     {@"AimProjectileFix", "GTAIV_AIM_PROJECTILE_FIX", @"No crash when someone other than the player aims a thrown weapon"},
+    {@"WeaponWheel", "GTAIV_WEAPON_WHEEL", @"Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before", false},
     // Extras (Fix::extra), in the order shown.
     {@"Episodes", "GTAIV_EPISODES", @"The episodes, when their folders are in the game's", false, true},
     {@"EpisodeRadioOwn", "GTAIV_EPISODE_RADIO_OWN", @"Episodes' radio songs only in their own episode, not in IV", true, true},

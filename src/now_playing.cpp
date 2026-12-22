@@ -37,6 +37,12 @@ namespace recomp::gen {
 
 using namespace hook;
 
+#if defined(__APPLE__)
+bool GtaivRadioWheelShown();  // weapon_wheel.cpp
+#else
+static bool GtaivRadioWheelShown() { return false; }
+#endif
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -201,6 +207,24 @@ void Draw(Ctx& c, uint32_t base, const std::string& text, uint8_t alpha) {
 
 }  // namespace
 
+// For the radio wheel (weapon_wheel.cpp): a label's key, a text of the
+// game's, and the song on the radio now ("ARTIST: Song", or empty). base:
+// guest stack for a command (natives::kSize).
+uint32_t GtaivTextKey(const std::string& label) { return LabelKey(label); }
+std::string GtaivGuestText(uint32_t at, uint32_t max) { return GuestString(at, max); }
+std::string GtaivSongPlaying(Ctx& c, uint32_t base) {
+  const uint32_t track = Native(c, base, GET_AUDIBLE_MUSIC_TRACK_TEXT_ID, {});
+  if (track <= 1) return {};
+  const uint32_t key = LabelKey("TM_82_" + std::to_string(track));
+  return now_playing::Title(GuestString(Native(c, base, GET_STRING_FROM_HASH_KEY, {key}), 0x200));
+}
+
+// The player's radio is silent while the game's speed is below 1 (the 1.0
+// of 00810453's comparison, loaded here): below 0 under the radio wheel.
+void hook_0081044B(Ctx& c) {  // movss xmm0, [1.0]
+  LoadSs(c.xmm[0], GtaivRadioWheelShown() ? 0.0f : 1.0f);
+}
+
 // Once a frame, from the main loop.
 void GtaivNowPlayingFrame(Ctx& c) {
   if (!On()) return;
@@ -255,7 +279,7 @@ void f_008B07C0_lifted(Ctx& c);
 // shows, is the frame's first text.
 void f_008B07C0(Ctx& c) {
   f_008B07C0_lifted(c);
-  if (!On() || !g_listening || g_shown.text.empty()) return;
+  if (!On() || !g_listening || g_shown.text.empty() || GtaivRadioWheelShown()) return;
   static uint32_t drawn_frame = 0;
   const uint32_t frame = Rd32(0x010FCC30);
   if (frame == drawn_frame) return;

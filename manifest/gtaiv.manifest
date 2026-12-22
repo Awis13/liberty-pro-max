@@ -737,6 +737,7 @@ hook 00B686DF 00B686E4   # auto ladders in water: short range, wait after gettin
 hook 00C76B75 00C76B7D   # ladder scan: 1.5 m range for the automatic one
 hook 00C78091 00C78095   # ladder clean-up: when the player got off
 hook 00A8D00D 00A8D015   # stunt jumps: mouse wheel sets the slow motion (option, on)
+hook 0081044B 00810453   # radio: not silenced by the slow motion of the radio wheel (option)
 hook 0080EDAE 0080EDB4   # radio next station: not while the wheel steers a stunt jump
 hook 0080EDD6 0080EDDC   # radio previous station: the same
 hook 00CC3ED4 00CC3ED9   # stunt jump help text for the mouse (FusionFix's, if loaded)

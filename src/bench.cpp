@@ -132,6 +132,9 @@ void GtaivAchievementVehicleFrame(Ctx& c);  // vehicles_misc.cpp
 void GtaivBloomSettingsFrame(Ctx& c);  // bloom_menu.cpp
 void GtaivTrainerFrame(Ctx& c);  // trainer.cpp
 void GtaivNowPlayingFrame(Ctx& c);  // now_playing.cpp
+#if defined(__APPLE__)
+void GtaivWeaponWheelFrame(Ctx& c);  // weapon_wheel.cpp
+#endif
 
 // The main loop's wait for the render thread (thiscall, no arguments).
 void f_008A1860(Ctx& c) {
@@ -142,6 +145,9 @@ void f_008A1860(Ctx& c) {
   GtaivPadFeedbackFrame(c);
   GtaivAchievementVehicleFrame(c);
   GtaivNowPlayingFrame(c);
+#if defined(__APPLE__)
+  GtaivWeaponWheelFrame(c);
+#endif
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   // The touch controls' layout, a few times a second.
   static uint32_t touch_frames = 0;

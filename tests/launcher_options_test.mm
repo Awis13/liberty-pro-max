@@ -46,6 +46,9 @@ void TestExtras() {
   // The higher TLAD bike camera changes the stock camera: off.
   const Fix* bike = Find(@"TladBikeCamera");
   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
+  // The weapon and radio wheel is experimental: off, among the fixes.
+  const Fix* wheel = Find(@"WeaponWheel");
+  EXPECT(wheel && !wheel->extra && !wheel->on && !wheel->hidden && AdvancedFixShown(*wheel));
   // The Steam sync needs the Mac's Steam client: off until turned on.
   const Fix* steam = Find(@"SteamAchievements");
   EXPECT(steam && steam->extra && !steam->on && !IpadExtraShown(*steam));

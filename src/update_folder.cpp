@@ -438,6 +438,17 @@ static bool ArchiveForEpisode(const std::string& lower, uint32_t episode) {
   return episode == 0 ? iv : episode == 1 ? tlad : episode == 2 && tbogt;
 }
 
+// The archives (guest paths) added to the game's for an episode, in load
+// order: of two with the same file the later one's counts.
+std::vector<std::string> UpdateFolderArchives(uint32_t episode) {
+  std::vector<std::string> v;
+  if (!FfData()) return v;
+  for (const auto& [relative, guest] : Folder().imgs)
+    if (ArchiveForEpisode(relative, episode)) v.push_back(guest);
+  if (episode == 0) v.insert(v.end(), g_mod_imgs.begin(), g_mod_imgs.end());  // after: a mod's files win
+  return v;
+}
+
 // The start of the IMG list's reading (the function at 00AC6590, after
 // its stack cookie): mov [esp+44], eax; mov eax, [esp+4C]. The update
 // folder's archives go in first, each through CImgManager::addImgFile
@@ -458,16 +469,12 @@ void hook_00AC659A(Ctx& c) {
       c.esp += room;
       WarnF("gtaiv: update folder: archive %s added\n", path.c_str());
     };
-    for (const auto& [relative, guest] : Folder().imgs) {
-      if (!ArchiveForEpisode(relative, episode)) continue;
+    for (const std::string& guest : UpdateFolderArchives(episode)) {
       // Keep the game's update device for files in the original update folder.
       const auto prefix = Game().guest_dir + "\\update\\";
       std::string path = guest.rfind(prefix, 0) == 0 ? "update:/" + guest.substr(prefix.size()) : guest;
       std::replace(path.begin(), path.end(), '\\', '/');
       add(path);
-    }
-    if (episode == 0) {
-      for (const std::string& path : g_mod_imgs) add(path);  // after: a mod's files win
     }
   }
   c.eax = list;

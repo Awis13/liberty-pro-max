@@ -34,6 +34,7 @@
 
 #include "hook_util.h"
 #include "option.h"
+#include "redirect_path.h"
 #include "runtime/hle/kernel32_state.h"
 #include "runtime/lifted.h"
 #include "runtime/log.h"
@@ -59,8 +60,10 @@ bool FfShaders() {
   return on;
 }
 
+char LowerChar(char c) { return char(std::tolower(uint8_t(c))); }
+
 std::string Lower(std::string s) {
-  for (char& c : s) c = char(std::tolower(uint8_t(c)));
+  for (char& c : s) c = LowerChar(c);
   return s;
 }
 
@@ -395,14 +398,16 @@ bool UpdateFolderEpisodeData(const std::string& rel) {
 std::string UpdateFolderRedirect(const std::string& guest_path) {
   if (!FfData()) return {};
   const std::string& dir = Game().guest_dir;
-  if (guest_path.size() <= dir.size() + 1 || Lower(guest_path.substr(0, dir.size())) != Lower(dir) ||
-      guest_path[dir.size()] != '\\')
-    return {};
-  std::string rel = Lower(guest_path.substr(dir.size() + 1));
-  std::replace(rel.begin(), rel.end(), '/', '\\');
-  if (rel.rfind("update\\", 0) == 0) return {};
+  if (guest_path.size() <= dir.size() + 1 || !redirect_path::Below(guest_path, dir, LowerChar)) return {};
+  const size_t start = dir.size() + 1;
+  if (redirect_path::TailStartsWith(guest_path, start, "update\\", LowerChar)) return {};
   const UpdateFolder& f = Folder();
-  if (!FfShaders()) {
+  // (Complete once Folder() has run and the mods have been read at startup.)
+  const bool mod_shaders = !FfShaders() && (!g_mod_fxc.empty() || !g_mod_shader_files.empty());
+  if (f.files.empty() && !mod_shaders) return {};
+  thread_local std::string rel;
+  redirect_path::Tail(guest_path, start, LowerChar, '/', '\\', rel);
+  if (mod_shaders) {
     const std::string own = ModShaderFile(rel);
     if (!own.empty()) {
       WarnF("gtaiv: mods: %s read from %s\n", rel.c_str(), own.c_str());

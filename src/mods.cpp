@@ -19,11 +19,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "option.h"
+#include "redirect_path.h"
 #include "runtime/platform.h"
 #include "runtime/runtime.h"
 
@@ -38,12 +39,13 @@ namespace {
 // Install-relative path (lowercase, '/' separated) -> the file's path below
 // C:\ (guest form) in its mod. Built once at startup, before any guest
 // thread runs, and read-only afterwards.
-std::map<std::string, std::string> g_files;
+std::unordered_map<std::string, std::string> g_files;
 bool g_log = false;
 
+char LowerChar(char ch) { return ch >= 'A' && ch <= 'Z' ? char(ch - 'A' + 'a') : ch; }
+
 std::string Lower(std::string s) {
-  for (char& ch : s)
-    if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+  for (char& ch : s) ch = LowerChar(ch);
   return s;
 }
 
@@ -109,17 +111,15 @@ void GtaivModsInit() {
 // or "" for the file itself. Paths arrive absolute and normalised (the
 // runtime's AbsGuest).
 std::string GtaivModsRedirect(const std::string& guest_path) {
+  if (g_files.empty()) return {};
   const std::string& install = recomp::Game().guest_dir;
-  const std::string lg = Lower(guest_path), li = Lower(install);
-  if (lg.size() <= li.size() || lg.compare(0, li.size(), li) != 0 || guest_path[li.size()] != '\\')
-    return {};
-  const std::string rel = Lower(guest_path.substr(li.size() + 1));
-  std::string key = rel;
-  for (char& ch : key)
-    if (ch == '\\') ch = '/';
+  if (!redirect_path::Below(guest_path, install, LowerChar)) return {};
+  const size_t start = install.size() + 1;
+  thread_local std::string key;
+  redirect_path::Tail(guest_path, start, LowerChar, '\\', '/', key);
   auto it = g_files.find(key);
   if (it == g_files.end()) return {};
-  if (recomp::gen::UpdateFolderEpisodeData(rel)) return {};
+  if (recomp::gen::UpdateFolderEpisodeData(Lower(guest_path.substr(start)))) return {};
   if (g_log) std::fprintf(stderr, "mods: %s -> %s\n", guest_path.c_str(), it->second.c_str());
   return it->second;
 }

@@ -149,6 +149,11 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_now_playing_title_test tests/now_playing_title_test.cpp)
   target_include_directories(gtaiv_now_playing_title_test PRIVATE src)
   add_test(NAME now_playing_title COMMAND gtaiv_now_playing_title_test)
+  # The read redirects' path work (src/redirect_path.h) against the copying
+  # code it replaced.
+  add_executable(gtaiv_redirect_path_test tests/redirect_path_test.cpp)
+  target_include_directories(gtaiv_redirect_path_test PRIVATE src)
+  add_test(NAME redirect_path COMMAND gtaiv_redirect_path_test)
   add_executable(gtaiv_first_menu_test tests/first_menu_test.cpp)
   target_include_directories(gtaiv_first_menu_test PRIVATE src)
   add_test(NAME first_menu COMMAND gtaiv_first_menu_test)

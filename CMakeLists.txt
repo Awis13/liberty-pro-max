@@ -326,6 +326,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_launcher_mobile_options_test PRIVATE -fobjc-arc -std=c++20)
     target_link_libraries(gtaiv_launcher_mobile_options_test PRIVATE "-framework Foundation")
     add_test(NAME launcher_mobile_options COMMAND gtaiv_launcher_mobile_options_test)
+    # The Mac launcher's window height (src/launcher_height.h).
+    add_executable(gtaiv_launcher_height_test tests/launcher_height_test.cpp)
+    target_include_directories(gtaiv_launcher_height_test PRIVATE src)
+    add_test(NAME launcher_height COMMAND gtaiv_launcher_height_test)
     # The reason the Mac launcher gives when macOS did not start the game
     # (src/launch_failure.h), on errors made by the test. The alert that
     # shows it is not opened.

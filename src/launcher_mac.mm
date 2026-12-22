@@ -37,6 +37,7 @@
 #include "achievements.h"
 #include "game_exe.h"
 #include "launch_failure.h"
+#include "launcher_height.h"
 #include "launcher_options.h"
 #include "save_paths.h"
 #include "runtime/gfx/prewarm.h"
@@ -487,6 +488,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSButton* skip;
 @property(strong) NSButton* play;
 @property(strong) NSTextField* preparing;
+@property CGFloat preparingAdded;  // to the frame's height, by showPreparing:
 @property(strong) NSStackView* stack;
 @property(strong) GtaivAchievementsTab* achievementsTab;
 @property(strong) NSButton* netLan;
@@ -524,13 +526,16 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 }
 
 - (void)build:(NSUserDefaults*)d {
-  self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 620, 560)
-                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-                                              backing:NSBackingStoreBuffered
-                                                defer:NO];
+  self.window = [[NSWindow alloc]
+      initWithContentRect:NSMakeRect(0, 0, kWindowWidth, 620)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
   self.window.title = @"Liberty Pro Max";
   self.window.releasedWhenClosed = NO;
   self.window.delegate = self;
+  self.window.minSize = NSMakeSize(kWindowWidth, 500);
+  self.window.maxSize = NSMakeSize(kWindowWidth, CGFLOAT_MAX);
 
   NSTextField* title = [NSTextField labelWithString:@"Liberty Pro Max"];
   title.font = [NSFont systemFontOfSize:22 weight:NSFontWeightBold];
@@ -634,7 +639,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ NSGridCell.emptyContentView, self.modsNote ],
     @[ [self label:@"Saves:"], savesFolder ],
   ]];
-  grid.rowSpacing = 10;
+  grid.rowSpacing = 8;
   BOOL notch = NO;
   for (NSScreen* s in NSScreen.screens) notch = notch || s.safeAreaInsets.top > 0;
   [grid cellForView:self.overNotch].row.hidden = !notch;
@@ -780,30 +785,76 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 
   NSGridView* network = [self networkGrid:d];
 
+  auto wrapScroll = [](NSView* inner) -> NSScrollView* {
+    NSScrollView* scroll = [NSScrollView new];
+    scroll.hasVerticalScroller = YES;
+    scroll.drawsBackground = NO;
+    scroll.borderType = NSNoBorder;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    GtaivFlippedView* doc = [GtaivFlippedView new];
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [doc addSubview:inner];
+    doc.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.documentView = doc;
+    [NSLayoutConstraint activateConstraints:@[
+      [inner.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:14],
+      [inner.trailingAnchor constraintLessThanOrEqualToAnchor:doc.trailingAnchor constant:-14],
+      [inner.topAnchor constraintEqualToAnchor:doc.topAnchor constant:14],
+      [inner.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor constant:-14],
+      [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
+    ]];
+    return scroll;
+  };
+  NSScrollView* generalScroll = wrapScroll(grid);
+  NSScrollView* extrasScroll = wrapScroll(extras);
+  NSScrollView* networkScroll = wrapScroll(network);
+  // The Achievements page fills the tab, its table taking the spare height,
+  // and scrolls where the tab is shorter than the page can be.
+  NSScrollView* achievementsScroll = [NSScrollView new];
+  achievementsScroll.hasVerticalScroller = YES;
+  achievementsScroll.drawsBackground = NO;
+  achievementsScroll.borderType = NSNoBorder;
+  GtaivFlippedView* achievementsDoc = [GtaivFlippedView new];
+  NSView* achievements = self.achievementsTab.view;
+  achievements.translatesAutoresizingMaskIntoConstraints = NO;
+  [achievementsDoc addSubview:achievements];
+  achievementsDoc.translatesAutoresizingMaskIntoConstraints = NO;
+  achievementsScroll.documentView = achievementsDoc;
+  NSLayoutConstraint* fill =
+      [achievementsDoc.heightAnchor constraintEqualToAnchor:achievementsScroll.contentView.heightAnchor];
+  fill.priority = NSLayoutPriorityDefaultLow;  // below what would resize the window
+  [NSLayoutConstraint activateConstraints:@[
+    [achievements.leadingAnchor constraintEqualToAnchor:achievementsDoc.leadingAnchor constant:14],
+    [achievements.trailingAnchor constraintEqualToAnchor:achievementsDoc.trailingAnchor constant:-4],
+    [achievements.topAnchor constraintEqualToAnchor:achievementsDoc.topAnchor constant:14],
+    [achievements.bottomAnchor constraintEqualToAnchor:achievementsDoc.bottomAnchor constant:-4],
+    [achievementsDoc.widthAnchor constraintEqualToAnchor:achievementsScroll.contentView.widthAnchor],
+    [achievementsDoc.heightAnchor constraintGreaterThanOrEqualToAnchor:achievementsScroll.contentView.heightAnchor],
+    fill,
+  ]];
+
   self.tabs = [NSTabView new];
   self.tabs.delegate = self;
-  for (NSArray* tab in @[ @[ @"General", grid ], @[ @"Extras", extras ], @[ @"Achievements", self.achievementsTab.view ],
-                          @[ @"Network", network ], @[ @"Advanced", advScroll ] ]) {
+  [self.tabs setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                        forOrientation:NSLayoutConstraintOrientationVertical];
+  [self.tabs setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationVertical];
+  for (NSArray* tab in @[ @[ @"General", generalScroll ], @[ @"Extras", extrasScroll ],
+                          @[ @"Achievements", achievementsScroll ], @[ @"Network", networkScroll ],
+                          @[ @"Advanced", advScroll ] ]) {
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:tab[0]];
     item.label = tab[0];
     NSView* page = [NSView new];
     NSView* g = tab[1];
     g.translatesAutoresizingMaskIntoConstraints = NO;
     [page addSubview:g];
+    const BOOL inset = g == advScroll;
     [NSLayoutConstraint activateConstraints:@[
-      [g.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:14],
-      [g.topAnchor constraintEqualToAnchor:page.topAnchor constant:14],
+      [g.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:inset ? 14 : 0],
+      [g.topAnchor constraintEqualToAnchor:page.topAnchor constant:inset ? 14 : 0],
+      [g.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:inset ? -4 : 0],
+      [g.bottomAnchor constraintEqualToAnchor:page.bottomAnchor constant:inset ? -4 : 0],
     ]];
-    if (g == advScroll || g == self.achievementsTab.view)  // fills the page, scrolls inside
-      [NSLayoutConstraint activateConstraints:@[
-        [g.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-4],
-        [g.bottomAnchor constraintEqualToAnchor:page.bottomAnchor constant:-4],
-      ]];
-    else  // the page grows to the whole grid
-      [NSLayoutConstraint activateConstraints:@[
-        [g.trailingAnchor constraintLessThanOrEqualToAnchor:page.trailingAnchor constant:-14],
-        [g.bottomAnchor constraintLessThanOrEqualToAnchor:page.bottomAnchor constant:-14],
-      ]];
     item.view = page;
     [self.tabs addTabViewItem:item];
   }
@@ -835,10 +886,10 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   self.stack = all;
   all.orientation = NSUserInterfaceLayoutOrientationVertical;
   all.alignment = NSLayoutAttributeLeading;
-  all.spacing = 14;
+  all.spacing = 12;
   [all setCustomSpacing:4 afterView:title];
-  [all setCustomSpacing:20 afterView:subtitle];
-  all.edgeInsets = NSEdgeInsetsMake(24, 28, 22, 28);
+  [all setCustomSpacing:14 afterView:subtitle];
+  all.edgeInsets = NSEdgeInsetsMake(18, 24, 18, 24);
   all.translatesAutoresizingMaskIntoConstraints = NO;
   NSView* content = self.window.contentView;
   [content addSubview:all];
@@ -847,16 +898,26 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     [all.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
     [all.topAnchor constraintEqualToAnchor:content.topAnchor],
     [all.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
-    [buttons.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56],
-    [self.tabs.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-56],
-    [self.tabs.heightAnchor constraintGreaterThanOrEqualToConstant:360],
+    [buttons.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-48],
+    [self.tabs.widthAnchor constraintEqualToAnchor:all.widthAnchor constant:-48],
+    [self.tabs.heightAnchor constraintGreaterThanOrEqualToConstant:280],
     [all.widthAnchor constraintEqualToConstant:kWindowWidth],
     [self.folderField.widthAnchor constraintGreaterThanOrEqualToConstant:300],
   ]];
   [self showFolder];
-  // As tall as its content (the General tab's grid sets the minimum).
+  // Fit the General tab's content without ever exceeding the visible screen
+  // height so the Play and Quit buttons at the bottom stay reachable on
+  // compact laptop displays (tabs scroll smoothly when clamped).
   [self.window layoutIfNeeded];
-  [self.window setContentSize:all.fittingSize];
+  NSScreen* scr = self.window.screen ?: NSScreen.mainScreen;
+  const NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1280, 760);
+  const CGFloat maxFrameH = launcher_height::MaxFrameHeight(vis.size.height);
+  const CGFloat maxContentH =
+      [self.window contentRectForFrameRect:NSMakeRect(0, 0, kWindowWidth, maxFrameH)].size.height;
+  const CGFloat contentH = launcher_height::InitialContentHeight(
+      content.frame.size.height, generalScroll.documentView.frame.size.height,
+      generalScroll.contentView.bounds.size.height, maxContentH);
+  [self.window setContentSize:NSMakeSize(kWindowWidth, contentH)];
   [self.window center];
 }
 
@@ -957,20 +1018,28 @@ static NSString* DefaultPlayerName() {
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
-// The line under the buttons: `text`, or none (nil). The window grows or
-// shrinks by its height, its top staying where it is.
+// The line under the buttons: `text`, or none (nil). The window grows by its
+// height as far as the screen's visible frame allows, its top staying where
+// it is while it can, and gives back what it grew by.
 - (void)showPreparing:(NSString*)text {
   const BOOL hide = text == nil;
   if (!hide) self.preparing.stringValue = text;
   if (self.preparing.hidden == hide) return;
+  // Before the layout, which may itself make a short window taller.
+  const CGFloat before = self.window.frame.size.height;
   self.preparing.hidden = hide;
   [self.window layoutIfNeeded];
+  NSScreen* scr = self.window.screen ?: NSScreen.mainScreen;
+  const NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1280, 760);
   NSRect frame = self.window.frame;
-  const NSRect content = [self.window contentRectForFrameRect:frame];
-  NSRect fitted = [self.window frameRectForContentRect:NSMakeRect(content.origin.x, content.origin.y,
-                                                                  content.size.width, self.stack.fittingSize.height)];
-  fitted.origin.y = NSMaxY(frame) - fitted.size.height;
-  [self.window setFrame:fitted display:YES];
+  NSRect next = frame;
+  next.size.height = hide ? launcher_height::HiddenHeight(frame.size.height, self.preparingAdded)
+                          : launcher_height::ShownHeight(frame.size.height,
+                                                         launcher_height::MaxFrameHeight(vis.size.height));
+  next.origin.y = NSMaxY(frame) - next.size.height;
+  if (next.origin.y < vis.origin.y + 8) next.origin.y = vis.origin.y + 8;
+  [self.window setFrame:next display:YES];
+  self.preparingAdded = hide ? 0 : self.window.frame.size.height - before;
 }
 
 - (void)showFolder {
@@ -1052,6 +1121,18 @@ static NSString* DefaultPlayerName() {
 
 - (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {
   if ([item.identifier isEqual:@"Achievements"]) [self.achievementsTab reload];
+  [self flashScrollers];
+}
+
+// Overlay scrollers are hidden until used: shows the selected tab's for a
+// moment where its page does not fit, so that the rest of it is not missed.
+- (void)flashScrollers {
+  [self.window layoutIfNeeded];
+  for (NSView* v in self.tabs.selectedTabViewItem.view.subviews) {
+    if (![v isKindOfClass:NSScrollView.class]) continue;
+    NSScrollView* scroll = (NSScrollView*)v;
+    if (scroll.documentView.frame.size.height > scroll.contentView.bounds.size.height) [scroll flashScrollers];
+  }
 }
 
 - (void)openMods:(id)sender {
@@ -1219,6 +1300,7 @@ void RunLauncherIfWanted(int argc, char** argv) {
       LaunchFailed(Launch(l.folder, d, args));
     [l.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    dispatch_async(dispatch_get_main_queue(), ^{ [l flashScrollers]; });  // once it is on screen
     [l startPrewarm];
     // A modal session suppresses Command-Q and defers system quit Apple events.
     [NSApp run];

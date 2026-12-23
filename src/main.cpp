@@ -216,14 +216,7 @@ int main(int argc, char** argv) {
   setenv("RECOMP_UPSCALER", "smaa", 0);
   setenv("GTAIV_VSYNC", "1", 0);
 #if !TARGET_OS_TV
-  // An iPhone's display mode is portrait and the app runs in landscape:
-  // the game is given the screen that way round, and the launcher's
-  // resolutions as display modes (the game keeps only a resolution it
-  // finds among them when its graphics menu applies).
-  if (std::string modes; IosPhoneDisplay(&modes)) {
-    setenv("GTAIV_DISPLAY_LANDSCAPE", "1", 0);
-    setenv("GTAIV_DISPLAY_EXTRA_MODES", modes.c_str(), 0);
-  }
+  SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1");
 #endif
   setenv("GTAIV_SKIP_INTRO", "1", 0);
   setenv("GTAIV_FPS_REPORT", "10", 0);
@@ -237,6 +230,14 @@ int main(int argc, char** argv) {
   // Documents/gtaiv/drive_c/mods).
   RunIosLauncher(&launcher_args);
 #if !TARGET_OS_TV
+  // An iPhone's display mode is portrait and the app runs in landscape:
+  // the game is given the screen that way round, and the launcher's
+  // resolutions as display modes (the game keeps only a resolution it
+  // finds among them when its graphics menu applies).
+  if (std::string modes; IosPhoneDisplay(&modes)) {
+    setenv("GTAIV_DISPLAY_LANDSCAPE", "1", 0);
+    setenv("GTAIV_DISPLAY_EXTRA_MODES", modes.c_str(), 0);
+  }
   GtaivTouchStart();
 #endif
 #endif

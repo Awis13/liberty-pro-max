@@ -8,6 +8,15 @@ int main() {
     auto check = [&](bool ok, const char* what) { if (!ok) { std::fprintf(stderr,"FAIL: %s\n",what); failures++; } };
     NSString* suite = [@"launcher-mobile-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    const auto local = PlanIosDisplay(0, false, false);
+    check(!local.tvMode && local.requestExternal, "Auto listens for an external display after launch");
+    check(PlanIosDisplay(0, true, false).tvMode, "Auto sees an external scene without mirroring");
+    check(PlanIosDisplay(0, false, true).tvMode, "Auto detects a mirrored receiver");
+    const auto device = PlanIosDisplay(1, true, true);
+    check(!device.tvMode && !device.requestExternal, "Device overrides a connected receiver");
+    const auto forced = PlanIosDisplay(2, false, false);
+    check(forced.tvMode && forced.requestExternal, "TV keeps 16:9 if the receiver connects later");
+    check(![MobileResolutionKey(true) isEqual:MobileResolutionKey(false)], "TV and device resolutions are independent");
     RegisterMobileDefaults(d, true);
     check([d integerForKey:kTvResolutionKey] == 2,"TV keeps 1080p default");
     check([d integerForKey:kTvFrameLimitKey] == 3,"TV keeps uncapped default");

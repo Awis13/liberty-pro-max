@@ -1,0 +1,115 @@
+--- metal_device.mm
++++ metal_device.mm
+@@ -33,6 +33,7 @@
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <QuartzCore/QuartzCore.h>
+ #import <MetalFX/MetalFX.h>
++#import "game_display.h"
+ #if TARGET_OS_OSX
+ #import <AppKit/AppKit.h>
+ #else
+@@ -518,6 +519,8 @@
+         return false;
+       }
+       queue_ = [dev_ newCommandQueue];
++      // SDL's UIKit controller uses this flag for prefersStatusBarHidden.
++      SDL_SetWindowBordered(window_, false);
+       view_ = SDL_Metal_CreateView(window_);
+       if (!view_) {
+         WarnF("gfx: SDL_Metal_CreateView: %s\n", SDL_GetError());
+@@ -557,6 +560,11 @@
+         layer_.maximumDrawableCount = std::clamp(std::atoi(e), 2, 3);
+       else
+         layer_.maximumDrawableCount = 3;
++      const char* external = std::getenv("RECOMP_EXTERNAL_DISPLAY");
++      if (external && *external == '1') {
++        display_ = [LPMGameDisplay new];
++        [display_ startWithLayer:layer_];
++      }
+       // Constant buffers' offset alignment: 256 bytes on Mac GPUs, less on
+       // Apple's.
+       uniform_align_ = [dev_ supportsFamily:MTLGPUFamilyApple1] ? 16 : 256;
+@@ -819,6 +827,7 @@
+     if (archive_) archive_->Close(2.0);
+     step("the pipeline archive");
+     StopDisplayLink();
++    [display_ stop];
+     if (view_) SDL_Metal_DestroyView(view_);
+   }
+
+@@ -8987,23 +8996,32 @@
+     // not: a frame that got no drawable is written as dropped, 0, so that a
+     // reader counting them stays in step with the "p" lines when the window
+     // is hidden or covered for a while.)
+-    if (SDL_GetWindowFlags(window_) &
+-        (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) {
++    // Keep the target alive through this present even if UIKit disconnects
++    // it mid-frame. Only one layer receives a drawable per image.
++    LPMTVOutput* tv = display_.output;
++    if (!tv && (SDL_GetWindowFlags(window_) &
++        (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED))) {
+       FrameLogLine("s 0");
+       return;
+     }
+     int pw = 0, ph = 0;
+-    SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+-    if (pw <= 0 || ph <= 0) {
+-      FrameLogLine("s 0");
+-      return;
+-    }
+-    if (layer_.drawableSize.width != pw || layer_.drawableSize.height != ph)
+-      layer_.drawableSize = CGSizeMake(pw, ph);
++    if (!tv) {
++      SDL_GetWindowSizeInPixels(window_, &pw, &ph);
++      if (pw <= 0 || ph <= 0) {
++        FrameLogLine("s 0");
++        return;
++      }
++      if (layer_.drawableSize.width != pw || layer_.drawableSize.height != ph)
++        layer_.drawableSize = CGSizeMake(pw, ph);
++    }
+     id<CAMetalDrawable> drawable = nil;
+     // (For the perf line: how long the encoding thread waits here.)
+     const uint64_t wait_t0 = perf_.load(std::memory_order_relaxed) ? NowNs() : 0;
+-    if (link_on_) {
++    if (tv) {
++      drawable = [tv.layer nextDrawable];
++      pw = int(drawable.texture.width);
++      ph = int(drawable.texture.height);
++    } else if (link_on_) {
+       // The display's drawable for its next refresh: wait at most ~3
+       // refreshes (none comes while the window cannot be seen).
+       std::unique_lock<std::mutex> l(link_slot_.mu);
+@@ -9049,8 +9067,8 @@
+                float(pw), float(ph), r, !same, output_curve_);
+     }
+     int lw = 0, lh = 0;
+-    SDL_GetWindowSize(window_, &lw, &lh);
+-    const float scale = lw > 0 ? std::max(1.f, float(pw) / float(lw)) : 1.f;
++    if (!tv) SDL_GetWindowSize(window_, &lw, &lh);
++    const float scale = tv ? std::max(1.f, float(ph) / 720.f) : lw > 0 ? std::max(1.f, float(pw) / float(lw)) : 1.f;
+     DrawAchievementOverlay(e, pw, ph, scale, scene);
+     [e endEncoding];
+     // When the display really showed it (what Metal's HUD graphs).
+@@ -9072,9 +9090,10 @@
+     // after the last: a variable-refresh display (ProMotion, Adaptive-Sync
+     // set to Variable) then shows each frame when it is ready instead of
+     // on a fixed 120 Hz grid (an 85 fps game shown 8.3 or 16.7 ms apart).
+-    if (vsync_ && !link_on_)
+-      [cmd_ presentDrawable:drawable afterMinimumDuration:MinFrameDuration()];
+-    else
++    if (vsync_ && (tv || !link_on_)) {
++      double duration = tv ? 1.0 / double(tv.refresh > 0 ? tv.refresh : 60) : MinFrameDuration();
++      [cmd_ presentDrawable:drawable afterMinimumDuration:duration];
++    } else
+       [cmd_ presentDrawable:drawable];
+     NotePresentation({bw, bh, pw, ph, r});
+   }
+@@ -9179,6 +9198,7 @@
+   id<MTLDevice> dev_ = nil;
+   id<MTLCommandQueue> queue_ = nil;
+   CAMetalLayer* layer_ = nil;
++  LPMGameDisplay* display_ = nil;
+   size_t uniform_align_ = 256;
+   bool back_buffer_alpha_ = false;  // SetBackBufferAlpha
+   bool bc_ = true;  // the GPU samples BC1-3 (else DXT is decoded on upload)

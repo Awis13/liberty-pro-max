@@ -15,18 +15,31 @@
 #include <vector>
 
 #include "achievements.h"
-#include "launcher_options.h"
+#include "launcher_mobile_options.h"
 #if !TARGET_OS_TV
 #include "launcher_shader_preparation.h"
+#import "../port/ios/game_display.h"
 #endif
 
 namespace {
 
-// The game's resolution (its -width/-height) and frame limit.
-NSString* const kIosResolutionKey = @"IosResolution";  // index into Resolutions()
-// 0: 60 (the display's own pace where it shows no more), 1: 40, 2: 30,
-// 3: off (no limiter; the display still paces).
-NSString* const kIosFrameLimitKey = @"IosFrameLimit";
+NSString* const kTVModeKey = @"IosTVMode";
+
+// Freeze the game's aspect at Play. Its display mode list and startup
+// arguments must agree even when an AirPlay session changes later.
+bool g_tvMode = false;
+
+bool HasMirror() {
+  // A receiver may only offer mirroring. A screen recording by itself
+  // also sets isCaptured, so don't use that as a reason to select TV.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  for (UIScreen* display in UIScreen.screens)
+    if (display.mirroredScreen == UIScreen.mainScreen) return true;
+#pragma clang diagnostic pop
+  return false;
+}
+
 struct Resolution {
   int w, h;
   NSString* title;
@@ -37,6 +50,11 @@ bool IsPhone() { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInter
 // The resolutions the launcher offers. On an iPhone they are also the
 // display modes the game is given besides the usual ones (IosPhoneDisplay).
 const std::array<Resolution, 4>& Resolutions() {
+  static const std::array<Resolution, 4> tv = {{
+    {1280, 720, @"1280×720"}, {1600, 900, @"1600×900"},
+    {1920, 1080, @"1920×1080"}, {2560, 1440, @"2560×1440"}
+  }};
+  if (g_tvMode) return tv;
   // Match the device's native landscape aspect at every quality level.
   // The renderer preserves the back buffer's aspect; fixed 4:3 iPad
   // resolutions therefore leave bars on the iPad's wider display.
@@ -112,11 +130,17 @@ bool g_play = false;
 @property(strong) UITableView* table;
 @property(strong) LpmShaderPreparation* shaderPreparation;
 @property(strong) LpmShaderProgress* shaderProgress;
+#if __has_include(<UIKit/UISceneAccessory.h>)
+@property(strong) UISceneAccessoryRegistration* displayProbe API_AVAILABLE(ios(27.0));
+#endif
 @end
 
 @implementation LpmLauncher {
   NSUserDefaults* _d;
 }
+
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
 // (kShaders is not shown: FixShown.)
 typedef NS_ENUM(NSInteger, LpmSection) { kGame, kExtrasSection, kGraphics, kFixesSection, kSectionCount, kShaders };
@@ -128,6 +152,10 @@ typedef NS_ENUM(NSInteger, LpmSection) { kGame, kExtrasSection, kGraphics, kFixe
 
 - (void)viewDidLoad {
   [super viewDidLoad];
+  g_tvMode = PlanIosDisplay([_d integerForKey:kTVModeKey], false, HasMirror()).tvMode;
+#if __has_include(<UIKit/UISceneAccessory.h>)
+  if (@available(iOS 27.0, *)) self.displayProbe = [LPMGameDisplay probeOn:self];
+#endif
   self.shaderPreparation = [LpmShaderPreparation new];
   __weak LpmLauncher* weak = self;
   self.shaderPreparation.changed = ^{ [weak updateShaderPreparation]; };
@@ -191,6 +219,20 @@ typedef NS_ENUM(NSInteger, LpmSection) { kGame, kExtrasSection, kGraphics, kFixe
   g_play = true;
 }
 
+#if __has_include(<UIKit/UISceneAccessory.h>)
+// Availability is tracked by UIKit when read in updateProperties.
+- (void)updateProperties {
+  if (@available(iOS 26.0, *)) [super updateProperties];
+  if (@available(iOS 27.0, *)) {
+    if (g_play || !self.displayProbe) return;
+    const bool tv = PlanIosDisplay([_d integerForKey:kTVModeKey], self.displayProbe.available, HasMirror()).tvMode;
+    if (tv == g_tvMode) return;
+    g_tvMode = tv;
+    [self.table reloadSections:[NSIndexSet indexSetWithIndex:kGraphics] withRowAnimation:UITableViewRowAnimationNone];
+  }
+}
+
+#endif
 // ---- rows
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView*)t {
@@ -209,8 +251,7 @@ typedef NS_ENUM(NSInteger, LpmSection) { kGame, kExtrasSection, kGraphics, kFixe
 
 - (NSString*)tableView:(UITableView*)t titleForFooterInSection:(NSInteger)s {
   if (s == kGraphics)
-    return @"Lower resolutions keep 60 fps steadier in busy streets. SMAA smooths edges cheaply; TAA also "
-           @"steadies wires, fences and leaves. Relaunch the app after changing Performance overlay.";
+    return @"Connect AirPlay before Play for 16:9. Auto uses an external display when available. TV forces 16:9. Device keeps local rendering.";
   // An episode's folder the game will not take, if the game's folder
   // (main.cpp: Documents/game) has one.
   if (s == kExtrasSection)
@@ -233,8 +274,9 @@ static NSArray* GraphicsRows() {
   NSMutableArray* res = [NSMutableArray array];
   for (const Resolution& r : Resolutions()) [res addObject:r.title];
   return @[
-    @[ @"Resolution", kIosResolutionKey, res ],
+    @[ g_tvMode ? @"TV resolution" : @"Resolution", MobileResolutionKey(g_tvMode), res ],
     @[ @"Anti-aliasing", kAntiAliasingKey, @[ @"Off", @"SMAA", @"TAA" ] ],
+    @[ @"Display", kTVModeKey, @[ @"Auto", @"Device", @"TV" ] ],
     @[ @"Sharpening", kTaaSharpeningKey, @[ @"Off", @"Low", @"Medium", @"High" ] ],
     @[ @"Console gamma", kConsoleGammaKey, @[ @"Off", @"Xbox 360", @"PS3" ] ],
     @[ @"Frame limit", kIosFrameLimitKey, @[ @"60", @"40", @"30", @"Off" ] ],
@@ -375,6 +417,13 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     [_d setBool:seg.selectedSegmentIndex == 1 forKey:key];
   else
     [_d setInteger:seg.selectedSegmentIndex forKey:key];
+  if ([key isEqualToString:kTVModeKey]) {
+    g_tvMode = PlanIosDisplay(seg.selectedSegmentIndex, false, HasMirror()).tvMode;
+    [self.table reloadSections:[NSIndexSet indexSetWithIndex:kGraphics] withRowAnimation:UITableViewRowAnimationNone];
+#if __has_include(<UIKit/UISceneAccessory.h>)
+    if (@available(iOS 27.0, *)) [self setNeedsUpdateProperties];
+#endif
+  }
 }
 
 - (void)updateShaderPreparation {
@@ -617,7 +666,7 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 // main.cpp: whether this is an iPhone, and then its resolutions as a
 // display mode list ("WxH,WxH,...").
 bool IosPhoneDisplay(std::string* modes) {
-  if (!IsPhone()) return false;
+  if (!IsPhone() && !g_tvMode) return false;
   modes->clear();
   for (const Resolution& r : Resolutions()) {
     if (!modes->empty()) *modes += ',';
@@ -645,7 +694,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     // The defaults here: the second resolution (two thirds of the
     // device's screen) at 60, SMAA (TAA costs the GPU
     // time a 60 fps frame lacks here), the rest as on the Mac.
-    [d registerDefaults:@{kIosResolutionKey : @1, kIosFrameLimitKey : @0}];
+    [d registerDefaults:@{kIosResolutionKey : @1, kTvResolutionKey : @2, kIosFrameLimitKey : @0}];
     if (![d objectForKey:@"IosDefaultsV1"]) {
       [d setInteger:1 forKey:kAntiAliasingKey];
       [d setBool:NO forKey:kHudKey];
@@ -669,13 +718,15 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     UIWindowScene* scene = nil;
     for (int i = 0; i < 200 && !scene && !g_play; i++) {
       for (UIScene* s in UIApplication.sharedApplication.connectedScenes)
-        if ([s isKindOfClass:UIWindowScene.class]) scene = (UIWindowScene*)s;
+        if ([s isKindOfClass:UIWindowScene.class] &&
+            [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) scene = (UIWindowScene*)s;
       if (!scene)
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
     }
     UIWindow* window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
                              : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    window.rootViewController = [LpmLauncher new];
+    LpmLauncher* launcher = [LpmLauncher new];
+    window.rootViewController = launcher;
     window.windowLevel = UIWindowLevelNormal + 1;
     [window makeKeyAndVisible];
     while (!g_play) {
@@ -684,11 +735,27 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
       }
     }
     setenv("RECOMP_METAL_HUD", [d boolForKey:kHudKey] ? "1" : "0", 1);
+    bool available = false;
+#if __has_include(<UIKit/UISceneAccessory.h>)
+    if (@available(iOS 27.0, *)) {
+      available = launcher.displayProbe.available;
+      if (launcher.displayProbe) [launcher unregisterSceneAccessory:launcher.displayProbe];
+      launcher.displayProbe = nil;
+    }
+#endif
+    const auto display = PlanIosDisplay([d integerForKey:kTVModeKey], available, HasMirror());
+    g_tvMode = display.tvMode;
     window.hidden = YES;
     window.rootViewController = nil;
 
     ApplyOptions(d);
     ApplyLauncherLanguage(d);
+    // Auto registers even without a receiver so hot-plug works during play.
+    setenv("RECOMP_EXTERNAL_DISPLAY", display.requestExternal ? "1" : "0", 1);
+    if (g_tvMode) {
+      setenv("RECOMP_DRAWABLES", "2", 1);
+      setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+    }
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a
     // frame wait for the display's next refresh (there is no tearing to
@@ -700,7 +767,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     const int limit = FrameLimit([d integerForKey:kIosFrameLimitKey]);
     if (limit) setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
     const auto& resolutions = Resolutions();
-    const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, NSInteger(resolutions.size()) - 1)];
+    const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:MobileResolutionKey(g_tvMode)], 0, NSInteger(resolutions.size()) - 1)];
     *launcher_args = {"-width", std::to_string(r.w), "-height", std::to_string(r.h)};
 #endif
   }

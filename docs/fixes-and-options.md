@@ -130,8 +130,8 @@ and sounds are read from your game, a mod's where one is installed; the bars
 for damage, accuracy and range come from `WeaponInfo.xml`. The controller gives
 a short rumble at each change of the selection. The player also changes weapons
 faster, with the wheel or without: the animations that put one away and draw the
-next run at 350% and 250% (`GTAIV_WEAPON_SWAP_SPEED`, in percent for the drawing;
-100 is the game's own speed). Not in LAN play.
+next run at 225% (`GTAIV_WEAPON_SWAP_SPEED`, in percent; 100 is the game's own
+speed), and the next is drawn as soon as the hand is free. Not in LAN play.
 
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes

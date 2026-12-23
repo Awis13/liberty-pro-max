@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,12 +41,21 @@ struct Picture {
   std::vector<uint8_t> rgba;       // premultiplied
 };
 
+// What does not change from one picture to the next (texts, icons, the ring
+// without a chosen part), kept so that pointing at another part draws little
+// more than that part. For one set of files, and one thread at a time.
+struct Memo {
+  int w = 0, h = 0;
+  Picture ring;
+  std::map<std::string, Picture> stamps;
+};
+
 // The wheel, and the chosen weapon's rounds and bars at the top right
 // (empty for a weapon without), for a picture of `w` x `h`.
-Picture DrawWheel(const Files& files, const View& view, int w, int h);
-Picture DrawStats(const Files& files, const View& view, int w, int h);
+Picture DrawWheel(const Files& files, const View& view, int w, int h, Memo* memo = nullptr);
+Picture DrawStats(const Files& files, const View& view, int w, int h, Memo* memo = nullptr);
 
 // The radio wheel.
-Picture DrawRadio(const Files& files, const RadioView& view, int w, int h);
+Picture DrawRadio(const Files& files, const RadioView& view, int w, int h, Memo* memo = nullptr);
 
 }  // namespace weapon_wheel

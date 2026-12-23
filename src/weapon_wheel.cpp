@@ -26,10 +26,11 @@
 //
 // With the wheel on, the player also changes weapons faster, however the
 // weapon was chosen: the game's own animations take 1.4 to 2.1 seconds to put
-// one away and draw the next (SwapFaster).
+// one away and draw the next. They run faster, and the next is drawn as soon
+// as the hand is free, from where it is (SwapFaster, hook_00CB9B97).
 //
 //   GTAIV_WEAPON_WHEEL_SLOW=<percent>  the game's speed under them (20)
-//   GTAIV_WEAPON_SWAP_SPEED=<percent>  how fast a weapon is drawn (250; 100: as the game has it)
+//   GTAIV_WEAPON_SWAP_SPEED=<percent>  how fast they run (225; 100: as the game has them)
 
 #include <algorithm>
 #include <atomic>
@@ -195,7 +196,7 @@ float SlowTo() {
 float SwapSpeed() {
   static const float speed = [] {
     const char* e = std::getenv("GTAIV_WEAPON_SWAP_SPEED");
-    const float v = e && *e ? float(std::atof(e)) / 100 : 2.5f;
+    const float v = e && *e ? float(std::atof(e)) / 100 : 2.25f;
     return std::clamp(v, 1.0f, 4.0f);
   }();
   return speed;
@@ -344,8 +345,8 @@ struct Shown {
 std::mutex g_draw_mu;
 Shown g_draw;
 
-// A picture takes 10 to 25 ms to draw: on a thread of its own, or every other
-// weapon pointed at would cost a frame. Until it is done the one before stays.
+// The first picture takes 10 to 25 ms to draw, the next ones 2 to 4: on a
+// thread of its own, so that none costs a frame. Until it is done the one before stays.
 struct Drawn {
   std::shared_ptr<const Files> files;
   View view;
@@ -358,9 +359,13 @@ struct Drawn {
 };
 
 Drawn Draw(Shown now, int w, int h) {
+  // (One drawing at a time: Layers starts the next once it has the last.)
+  static Memo memo;
+  static std::shared_ptr<const Files> memo_of;
+  if (memo_of != now.files) memo = {}, memo_of = now.files;
   Drawn d{now.files, now.view, now.radio, w, h, {}};
-  d.pictures[0] = d.radio ? DrawRadio(*d.files, *d.radio, w, h) : DrawWheel(*d.files, d.view, w, h);
-  if (!d.radio) d.pictures[1] = DrawStats(*d.files, d.view, w, h);
+  d.pictures[0] = d.radio ? DrawRadio(*d.files, *d.radio, w, h, &memo) : DrawWheel(*d.files, d.view, w, h, &memo);
+  if (!d.radio) d.pictures[1] = DrawStats(*d.files, d.view, w, h, &memo);
   return d;
 }
 
@@ -411,6 +416,9 @@ struct Wheel {
   bool settled = false;      // the player has the game in hand: no scene, no minigame
   bool own_speed = false;    // the game's speed is the wheel's
   float speed = 1;           // as last set
+  SoundFade sound;
+  uint32_t frames = 0, longest_ms = 0, timed_from = 0, timed_to = 0;  // since a wheel opened, for the log
+  float work_ms = 0, usual_ms = 16.7f;                                 // and a frame without one
   bool tab_sent = false;     // the game has Tab down from here
   uint32_t aim_again = 0;    // when the mouse aims again, 0: it was not let go
   bool hud_off = false;
@@ -815,6 +823,7 @@ void Tap(Ctx& c, uint32_t base, uint32_t ped, int in_hand) {
 
 // How far the wheel is open, 0..1, for the sound.
 std::atomic<float> g_sound{0};
+std::atomic<bool> g_sound_of_radio{false};  // the wheel it is, or was, down for
 
 // The game's speed, its HUD and the picture, as far as the wheel is open.
 void Show(float seconds, bool at_once) {
@@ -837,7 +846,8 @@ void Show(float seconds, bool at_once) {
     g.speed = 1;
     g_radio_shown = false;
   }
-  g_sound = eased;
+  if (at_once) g.sound.Reset();
+  if (g.open) g_sound_of_radio = g.radio;
   PresentDim dim;
   dim.amount = eased;
   // The radar, where the frame is dimmed with the HUD on it (hud.dat).
@@ -865,7 +875,30 @@ void GtaivWeaponWheelFrame(Ctx& c) {
   }
   const uint32_t now = NowMs();
   const float seconds = std::min(float(now - g.last_ms) / 1000, 0.1f);
+  if (g.timed_from) {
+    g.frames++;
+    g.longest_ms = std::max(g.longest_ms, now - g.last_ms);
+    if (g.open || g.shown > 0) g.timed_to = now + 1000;  // (and the weapon change after it)
+    else if (int32_t(now - g.timed_to) >= 0) {
+      WarnF("gtaiv: wheel: %u frames in %u ms (%.0f a second, %.0f before), the longest %u ms; its own work %.3f ms a frame\n",
+            g.frames, now - g.timed_from, 1000.0 * g.frames / std::max(now - g.timed_from, 1u), 1000.0 / g.usual_ms,
+            g.longest_ms, g.work_ms / std::max(g.frames, 1u));
+      g.timed_from = 0;
+    }
+  } else if (g.open) {
+    g.timed_from = now | 1;
+    g.frames = g.longest_ms = 0;
+    g.work_ms = 0;
+    g.timed_to = now + 1000;
+  }
+  if (!g.timed_from) g.usual_ms += (float(std::clamp(now - g.last_ms, 1u, 100u)) - g.usual_ms) * 0.02f;
   g.last_ms = now;
+  struct Work {  // of this function, for the log
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    ~Work() {
+      if (g.timed_from) g.work_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
+    }
+  } work;
 
   KeepRegs keep(c);
   const uint32_t esp = c.esp;  // (KeepRegs leaves it)
@@ -901,6 +934,8 @@ void GtaivWeaponWheelFrame(Ctx& c) {
       g_shown = false;
       Show(seconds, true);
     }
+    g.sound.Reset();
+    g_sound = 0;
     c.esp = esp;
     return;
   }
@@ -995,6 +1030,8 @@ void GtaivWeaponWheelFrame(Ctx& c) {
   // The pause menu, a cutscene or a black screen gets the game's own speed
   // and HUD back at once; anything else sees the wheel fade.
   if (g.open || g.shown > 0) Show(seconds, !(g.radio ? free : may) && !g.open);
+  g.sound.Update(g.open, seconds);
+  g_sound = g.sound.now();
   TuneStep(c, now);
   if (g_radio_shown && Rd32(kRadioHudShown)) CallGuest(c, kRadioHudOff, {1});
   Hud(now);
@@ -1006,27 +1043,56 @@ void GtaivWeaponWheelFrame(Ctx& c) {
 // weapon changes hands at marks in the animations, so it all stays in step;
 // everyone else swaps as before. (Set, not multiplied: a change broken off and
 // begun again gets the same player back, its speed still on it.)
-void SwapFaster(Ctx& c, bool putting_away) {
-  constexpr uint32_t kTaskAnim = 0x10, kAnimSpeed = 0x54, kTimeStep = 0x010FCB74;
+constexpr uint32_t kTaskAnim = 0x10, kTaskDraws = 0x1C, kAnimSpeed = 0x54;
+void SwapFaster(Ctx& c) {
+  constexpr uint32_t kTimeStep = 0x010FCB74;
   const uint32_t anim = Rd32(c.esi + kTaskAnim);
   if (!On() || !anim || !c.edi || c.edi != g.swaps_fast) return;
   // (A frame at full speed: the wheel's slow motion is about to end.)
   const float step = RdF32(kTimeStep) / std::max(RdF32(kTimeScale), 0.05f);
-  WrF32(anim + kAnimSpeed, SwapRate(SwapSpeed(), putting_away, step));
+  WrF32(anim + kAnimSpeed, SwapRate(SwapSpeed(), step));
   static bool said = false;
   if (!said) WarnF("gtaiv: weapon wheel: weapon changes at %.0f%%\n", double(SwapSpeed() * 100));
   said = true;
 }
 
 void hook_00CB9F95(Ctx& c) {  // pop ebx: the weapon in hand is being put away
-  SwapFaster(c, true);
+  SwapFaster(c);
   c.ebx = Rd32(c.esp);
   c.esp += 4;
 }
 
 void hook_00CB9E7E(Ctx& c) {  // cmp dword ptr [esi+0x1C], 5: the next one is being drawn
-  SwapFaster(c, false);
-  CmpFlags<4>(c, Rd32(c.esi + 0x1C), 5);
+  SwapFaster(c);
+  CmpFlags<4>(c, Rd32(c.esi + kTaskDraws), 5);
+}
+
+// mov ecx, [esi+0x10]: the task's animation, looked at each frame. The game
+// plays the putting away to its end, a third to three quarters of it with the
+// hand already empty, and only then reaches for the next weapon. The player's own
+// ends once the hand is empty and the next weapon is loaded, the way the task
+// ends one itself (00B02CA0: it fades in an eighth of a second, under the
+// drawing). And once the next is in hand, what fades runs at its own speed.
+void hook_00CB9B97(Ctx& c) {
+  constexpr uint32_t kAnimEvents = 0x74, kEventDrawn = 0x800, kTaskFlags = 0x14, kDrawsNext = 0x200, kTaskHad = 0x20;
+  constexpr uint32_t kPedWeaponObject = 0x2DC, kPedSlot = 0x2C8, kPedWeapons = 0x2EC, kPedLoaded = 0x2F4;
+  const uint32_t anim = Rd32(c.esi + kTaskAnim);
+  if (anim && c.edi && c.edi == g.swaps_fast && On() && SwapSpeed() > 1) {
+    if (int32_t(Rd32(c.esi + kTaskDraws)) > 0) {
+      if (Rd32(anim + kAnimEvents) & kEventDrawn) WrF32(anim + kAnimSpeed, 1);
+    } else if (!Rd32(c.edi + kPedWeaponObject) && (Rd32(c.esi + kTaskFlags) & kDrawsNext)) {
+      const uint32_t of_slot = c.edi + 12 * Rd32(c.edi + kPedSlot);
+      const uint32_t next = Rd32(of_slot + kPedWeapons);
+      if (next && next != Rd32(c.esi + kTaskHad) && Rd8(of_slot + kPedLoaded)) {
+        KeepRegs keep(c);
+        const uint32_t esp = c.esp;
+        c.ecx = c.esi;
+        CallGuest(c, 0x00B02CA0, {});
+        c.esp = esp;
+      }
+    }
+  }
+  c.ecx = Rd32(c.esi + kTaskAnim);
 }
 
 // The world's sound under a wheel: quieter, dull and deep. The game's own
@@ -1034,7 +1100,7 @@ void hook_00CB9E7E(Ctx& c) {  // cmp dword ptr [esi+0x1C], 5: the next one is be
 // an engine sounded as before. The radio and the wheel's own sounds are not
 // in this category. Under the weapon wheel the radios around you go down too
 // (without the pitch: a station's place in its song hangs on it).
-bool OtherRadiosDown() { return g_sound.load(std::memory_order_relaxed) > 0 && !g_radio_shown.load(std::memory_order_relaxed); }
+bool OtherRadiosDown() { return g_sound.load(std::memory_order_relaxed) > 0 && !g_sound_of_radio.load(std::memory_order_relaxed); }
 
 void hook_007BB608(Ctx& c) {  // call 00C0CA90: POSITIONED_RADIO's volume
   const float volume = RdF32(c.esp);
@@ -1054,7 +1120,6 @@ void hook_007BBFB8(Ctx& c) {  // mov ecx, [010F5540]: GAME_WORLD is about to get
   c.ecx = Rd32(kWorldSounds);
   const float open = g_sound.load(std::memory_order_relaxed);
   if (!c.ecx || (open <= 0 && !dull)) return;
-  if (open > 0 && !dull) WarnF("gtaiv: wheel: the world's sound goes down\n");
   dull = open > 0;
   Wr16(c.ecx + kCategoryLowPass, dull ? WorldLowPass(open) : kNoLowPass);
   if (const uint32_t radios = Rd32(kOtherRadios))

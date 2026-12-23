@@ -365,15 +365,31 @@ inline uint16_t WorldLowPass(float open) {
   return uint16_t(std::lround(23900.0f * std::pow(1500.0f / 23900.0f, std::clamp(open, 0.0f, 1.0f))));
 }
 
-// How fast the animations of a weapon change run (1: as the game has them).
-// `draw`: as asked for the drawing; putting away is quicker still, it is the
-// next weapon that is waited for. `step`: a frame's seconds. The weapon
-// leaves or comes to the hand at a mark, 6 of the animation's frames (30 a
-// second) or more before its end. The game misses a mark in the very frame
-// the animation ends and plays it all again: so at low frame rates no more
-// than half of the 6 go by in a frame.
-inline float SwapRate(float draw, bool putting_away, float step) {
-  const float rate = putting_away ? 1 + (draw - 1) * 5 / 3 : draw;
+// How far the world's sound is down (0..1). A quick pick leaves it alone: it
+// goes down only under a wheel held a moment, and comes and goes slower than
+// the picture, so that one pick after the other does not make it pump.
+class SoundFade {
+ public:
+  static constexpr float kWait = 0.2f, kDown = 0.3f, kUp = 0.3f;  // seconds
+  void Update(bool open, float seconds) {
+    held_ = open ? held_ + seconds : 0;
+    if (!open) at_ = std::max(0.0f, at_ - seconds / kUp);
+    else if (at_ > 0 || held_ >= kWait) at_ = std::min(1.0f, at_ + seconds / kDown);
+  }
+  void Reset() { at_ = held_ = 0; }
+  float now() const { return at_ * at_ * (3 - 2 * at_); }
+
+ private:
+  float at_ = 0, held_ = 0;
+};
+
+// How fast the animations of a weapon change run (1: as the game has them),
+// asked for `rate`. `step`: a frame's seconds. The weapon leaves or comes to
+// the hand at a mark, 6 of the animation's frames (30 a second) or more before
+// its end. The game misses a mark in the very frame the animation ends and
+// plays it all again: so at low frame rates no more than half of the 6 go by
+// in a frame.
+inline float SwapRate(float rate, float step) {
   return step > 0 ? std::clamp(rate, 1.0f, std::max(1.0f, 3 / (30 * step))) : rate;
 }
 

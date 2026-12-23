@@ -199,23 +199,45 @@ void TestWorldSound() {
   EXPECT(WorldLowPass(0.5f) > 1500 && WorldLowPass(0.5f) < 23900 && WorldPitch(0.5f) == -600);
 }
 
+void TestSoundFade() {
+  SoundFade f;
+  for (int pick = 0; pick < 20; pick++) {  // quick picks, one after the other
+    for (int i = 0; i < 11; i++) f.Update(true, 1 / 60.0f);
+    EXPECT(f.now() == 0);
+    for (int i = 0; i < 5; i++) f.Update(false, 1 / 60.0f);
+  }
+  float before = 0;
+  for (int i = 0; i < 40; i++) {  // held
+    f.Update(true, 1 / 60.0f);
+    EXPECT(f.now() >= before && f.now() - before < 0.1f);
+    before = f.now();
+  }
+  EXPECT(f.now() == 1);
+  f.Update(false, 0.1f);
+  EXPECT(f.now() > 0 && f.now() < 1);
+  before = f.now();
+  f.Update(true, 1 / 60.0f);  // open again: on from there, without the wait
+  EXPECT(f.now() > before);
+  for (int i = 0; i < 20; i++) f.Update(false, 1 / 60.0f);
+  EXPECT(f.now() == 0);
+}
+
 // Every mark of the games' own animations is seen in a frame before the one
 // that ends them, at any frame rate and wherever in a frame they begin.
 void TestSwapRate() {
-  EXPECT(SwapRate(2.5f, false, 1 / 60.0f) == 2.5f && SwapRate(2.5f, true, 1 / 60.0f) == 3.5f);
-  EXPECT(SwapRate(1, false, 1 / 60.0f) == 1 && SwapRate(1, true, 1 / 60.0f) == 1);
+  EXPECT(SwapRate(2.25f, 1 / 60.0f) == 2.25f && SwapRate(1, 1 / 60.0f) == 1);
+  EXPECT(SwapRate(2.25f, 1 / 15.0f) < 2.25f && SwapRate(2.25f, 1 / 5.0f) == 1);
   struct Anim {
     int frames, mark;
-    bool away;
   };
   // Frames and mark, from anim.img of GTA IV and both episodes.
-  constexpr Anim kAnims[] = {{18, 12, true}, {23, 9, true},   {24, 6, true},   {24, 12, true},  {31, 11, true},  {30, 21, true},
-                             {30, 7, true},  {23, 7, false},  {23, 8, false},  {30, 13, false}, {30, 18, false}, {33, 18, false}};
+  constexpr Anim kAnims[] = {{18, 12}, {23, 9},   {24, 6},   {24, 12},  {31, 11},  {30, 21},
+                             {30, 7},  {23, 7},  {23, 8},  {30, 13}, {30, 18}, {33, 18}};
   for (const Anim& a : kAnims)
     for (int fps = 10; fps <= 300; fps++)
-      for (float draw : {1.0f, 2.5f, 4.0f})
+      for (float draw : {1.0f, 2.25f, 4.0f})
         for (int begin = 0; begin < 8; begin++) {
-          const float step = 1.0f / float(fps), by = SwapRate(draw, a.away, step) * step * 30;
+          const float step = 1.0f / float(fps), by = SwapRate(draw, step) * step * 30;
           float at = by * float(begin) / 8;
           bool seen = false;
           while (at + by < float(a.frames)) {
@@ -243,6 +265,7 @@ int main() {
   TestWeaponInfo();
   TestAmmo();
   TestWorldSound();
+  TestSoundFade();
   TestSwapRate();
   if (!g_failures) std::puts("weapon_wheel_test: ok");
   return g_failures != 0;

@@ -34,7 +34,8 @@ constexpr Spot kSpots[kParts] = {{0, -252, 130, 56, 0, -218},      {182, -186, 1
 
 struct Canvas {
   Picture p;
-  Canvas(int x, int y, int w, int h) {
+  Memo* memo;
+  Canvas(int x, int y, int w, int h, Memo* memo = nullptr) : memo(memo) {
     p.x = x;
     p.y = y;
     p.w = w;
@@ -51,6 +52,33 @@ struct Canvas {
     o[1] = uint8_t(std::min(255.0f, c.g * a + o[1] * rest + 0.5f));
     o[2] = uint8_t(std::min(255.0f, c.b * a + o[2] * rest + 0.5f));
     o[3] = uint8_t(std::min(255.0f, 255 * a + o[3] * rest + 0.5f));
+  }
+  // A finished picture over what is there, its corner at x, y.
+  void Over(const Picture& s, int x, int y) {
+    for (int v = std::max(0, -y); v < std::min(s.h, p.h - y); v++)
+      for (int u = std::max(0, -x); u < std::min(s.w, p.w - x); u++) {
+        const uint8_t* t = &s.rgba[(size_t(v) * size_t(s.w) + size_t(u)) * 4];
+        if (!t[3]) continue;
+        uint8_t* o = &p.rgba[(size_t(y + v) * size_t(p.w) + size_t(x + u)) * 4];
+        for (int c = 0; c < 4; c++) o[c] = uint8_t(std::min(255, t[c] + (o[c] * (255 - t[3]) + 127) / 255));
+      }
+  }
+  // What `draw(canvas, x, y)` draws at x, y, in a box of `w` x `h` with some
+  // room around it: drawn once, then kept under `key`, where there is a memo.
+  template <class F>
+  void Stamp(std::string key, float x, float y, float w, float h, F draw) {
+    if (!memo) return draw(*this, x, y);
+    constexpr int kRoom = 8;
+    const int x0 = int(std::floor(x)) - kRoom, y0 = int(std::floor(y)) - kRoom;
+    for (float f : {x - float(x0), y - float(y0), w, h}) key += '|' + std::to_string(int(std::lround(f * 64)));
+    if (memo->stamps.size() > 300) memo->stamps.clear();  // (songs)
+    const auto [it, made] = memo->stamps.try_emplace(std::move(key));
+    if (made) {
+      Canvas to(0, 0, int(std::ceil(w)) + 2 * kRoom + 1, int(std::ceil(h)) + 2 * kRoom + 1);
+      draw(to, x - float(x0), y - float(y0));
+      it->second = std::move(to.p);
+    }
+    Over(it->second, x0, y0);
   }
   void Rect(float x0, float y0, float x1, float y1, Colour c, float a) {
     for (int y = int(y0); y < int(std::ceil(y1)); y++)
@@ -113,6 +141,12 @@ float Text(Canvas* to, const Font& f, const std::string& s, float x, float y, fl
            bool digits = false) {
   const auto& set = digits ? f.digits : f.letters;
   const float k = size / Font::kCellH, from = x;
+  if (to && to->memo) {
+    const float wide = Text(nullptr, f, s, 0, 0, size, c, digits);
+    to->Stamp("T" + std::to_string(int(c.r)) + (digits ? "d" : "l") + s, x, y, wide, size,
+              [&](Canvas& on, float at_x, float at_y) { Text(&on, f, s, at_x, at_y, size, c, digits); });
+    return wide;
+  }
   for (uint32_t ch : Characters(s)) {
     const auto it = set.find(ch);
     if (it == set.end()) {
@@ -159,8 +193,11 @@ void Centred(Canvas& to, const Font& f, const std::string& s, float x, float y, 
 void Icon(Canvas& to, const Image& im, float x, float y, float w, float h, float alpha = 1) {
   if (!im) return;
   const float k = std::min(w / im.w, h / im.h);
-  to.Draw(im, 0, 0, float(im.w), float(im.h), x - im.w * k / 2, y - im.h * k / 2, im.w * k, im.h * k,
-          {255, 255, 255}, alpha);
+  const float dw = im.w * k, dh = im.h * k;
+  to.Stamp("I" + std::to_string(uintptr_t(&im)) + (alpha < 1 ? "a" : ""), x - dw / 2, y - dh / 2, dw, dh,
+           [&](Canvas& on, float at_x, float at_y) {
+             on.Draw(im, 0, 0, float(im.w), float(im.h), at_x, at_y, dw, dh, {255, 255, 255}, alpha);
+           });
 }
 
 // How dark TLAD's scratches are (0..1) at a point of the screen, smoothly
@@ -186,20 +223,31 @@ const Image* IconOf(const Files& files, int number) {
   return w->second.slot == kThrown ? &files.thrown : nullptr;
 }
 
-void Ring(Canvas& to, const Files& files, const View& view, float cx, float cy, float outer, float s) {
+// The ring with `part` chosen (-1: none); `only`: just what is new around the
+// chosen part, on the ring without one.
+void Ring(Canvas& to, const Files& files, const View& view, int part, bool only, float cx, float cy, float outer,
+          float s) {
   const float inner = outer * kInner;
   const Colour accent = kAccent[std::clamp(view.episode, 0, 2)];
   auto edge = [](float d) { return std::clamp(d + 0.5f, 0.0f, 1.0f); };  // d: pixels inside
   auto band = [&](float d, float out, float in) { return edge(out - d) * edge(d - in); };
+  // (Half a part is 22.5 degrees; its edge reaches a little over it.)
+  const float mid = float(part) * 2 * kPi / kParts, mid_x = std::sin(mid), mid_y = -std::cos(mid);
+  const float near_by = std::cos(26 * kPi / 180), least = inner - 1, most = outer + 2 * s + 1;
   for (int y = 0; y < to.p.h; y++)
     for (int x = 0; x < to.p.w; x++) {
-      const float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = std::hypot(dx, dy);
-      if (d < inner - 1 || d > outer + 2 * s + 1) continue;
+      const float dx = x + 0.5f - cx, dy = y + 0.5f - cy, dd = dx * dx + dy * dy;
+      if (dd < least * least || dd > most * most) continue;
+      const float d = std::sqrt(dd);
+      if (only) {
+        if (dx * mid_x + dy * mid_y < near_by * d) continue;
+        std::fill_n(&to.p.rgba[(size_t(y) * size_t(to.p.w) + size_t(x)) * 4], 4, uint8_t(0));
+      }
       const float ring = band(d, outer, inner);
       const float turn = std::atan2(dx, -dy) / (2 * kPi) * kParts + kParts + 0.5f;
       // The chosen part: how far inside its sides (in pixels along the circle).
-      const float off = std::remainder(turn - 0.5f - float(view.part), float(kParts));
-      const float inside = (0.5f - std::fabs(off)) * (2 * kPi / kParts) * d, chosen = edge(inside);
+      const float off = std::remainder(turn - 0.5f - float(part), float(kParts));
+      const float inside = part < 0 ? -1e6f : (0.5f - std::fabs(off)) * (2 * kPi / kParts) * d, chosen = edge(inside);
       // (Some dark under its colour too, or a bright street washes it out.)
       to.Put(x, y, kBlack, ring * (92 - 42 * chosen) / 255.0f);
       if (view.episode == 1 && files.scratches) {  // faint, as on that game's own HUD
@@ -240,13 +288,28 @@ bool View::operator==(const View& o) const {
          parachute == o.parachute;
 }
 
-Picture DrawWheel(const Files& files, const View& view, int w, int h) {
+namespace {
+void For(Memo* memo, int w, int h) {  // a picture of another size: all anew
+  if (memo && (memo->w != w || memo->h != h)) *memo = {w, h, {}, {}};
+}
+}  // namespace
+
+Picture DrawWheel(const Files& files, const View& view, int w, int h, Memo* memo) {
+  For(memo, w, h);
   const float s = h / 1080.0f, outer = kOuter * h;
   const int half = int(std::ceil(kHalf * h));
   const int left = w / 2 - half, top = int(kCentreY * h) - half;
-  Canvas to(left, top, 2 * half, 2 * half);
+  Canvas to(left, top, 2 * half, 2 * half, memo);
   const float cx = float(half), cy = float(half);
-  Ring(to, files, view, cx, cy, outer, s);
+  if (memo) {
+    if (!memo->ring.w) {
+      Ring(to, files, view, -1, false, cx, cy, outer, s);
+      memo->ring = to.p;
+    } else {
+      to.p = memo->ring;
+    }
+  }
+  Ring(to, files, view, view.part, memo != nullptr, cx, cy, outer, s);
   for (int i = 0; i < kParts; i++) {
     if (view.weapon[i] < 0) continue;
     const Image* icon = IconOf(files, view.weapon[i]);
@@ -281,7 +344,8 @@ Picture DrawWheel(const Files& files, const View& view, int w, int h) {
   return std::move(to.p);
 }
 
-Picture DrawStats(const Files& files, const View& view, int w, int h) {
+Picture DrawStats(const Files& files, const View& view, int w, int h, Memo* memo) {
+  For(memo, w, h);
   const auto chosen = files.weapons.find(view.weapon[view.part]);
   if (chosen == files.weapons.end() || !HasBars(chosen->second)) return {};
   const float s = h / 1080.0f;
@@ -290,7 +354,7 @@ Picture DrawStats(const Files& files, const View& view, int w, int h) {
   const float kPanelH = 11 + kStep * float(std::count_if(bars.v, bars.v + 3, [](float v) { return v >= 0; }));
   const int wide = int(std::ceil(330 * s)), high = int(std::ceil((kPanelY + kPanelH + 1) * s));
   const int left = w - wide - int(22 * s), top = int(10 * s);
-  Canvas to(left, top, wide, high);
+  Canvas to(left, top, wide, high, memo);
   const float right = float(wide);
   const Ammo& ammo = view.ammo[view.part];
   if (ammo.clip >= 0) {
@@ -314,12 +378,13 @@ Picture DrawStats(const Files& files, const View& view, int w, int h) {
   return std::move(to.p);
 }
 
-Picture DrawRadio(const Files& files, const RadioView& view, int w, int h) {
+Picture DrawRadio(const Files& files, const RadioView& view, int w, int h, Memo* memo) {
+  For(memo, w, h);
   // Measured, as the weapon wheel is, from the wheel of the game after this.
   constexpr float kRadioY = 0.46f, kRadius = 0.302f, kTextY = 0.406f;
   const float s = h / 1080.0f, radius = kRadius * h;
   const int half = int(std::ceil(kHalf * h));
-  Canvas to(w / 2 - half, int(kRadioY * h) - half, 2 * half, 2 * half);
+  Canvas to(w / 2 - half, int(kRadioY * h) - half, 2 * half, 2 * half, memo);
   const float cx = float(half), cy = float(half);
   const Colour accent = kAccent[std::clamp(view.episode, 0, 2)];
   const int count = int(view.places.size());

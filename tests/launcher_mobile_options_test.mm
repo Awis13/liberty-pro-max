@@ -79,6 +79,27 @@ int main() {
         check(getenv(f.env) && std::strcmp(getenv(f.env),on ? "1" : "0") == 0,f.env);
       }
     }
+    // Bicubic takes over only on the iOS launcher path, after ApplyOptions.
+    [d setInteger:3 forKey:kAntiAliasingKey];
+    unsetenv("RECOMP_RENDER_SCALE");
+    ApplyOptions(d);
+    ApplyIosBicubic(d);
+    check(!IosBicubicScale(d) && !getenv("RECOMP_RENDER_SCALE"), "Bicubic defaults to off");
+    const char* scales[] = {nullptr, "0.67", "0.58", "0.5"};
+    for (NSInteger index : {1, 2, 3, 0, -1, 4}) {
+      [d setInteger:index forKey:kIosBicubicScaleKey];
+      unsetenv("RECOMP_RENDER_SCALE");  // Simulate a fresh launch.
+      ApplyOptions(d);
+      const char* original = getenv("RECOMP_UPSCALER");
+      check(original && !strcmp(original, "taa"), "shared launcher keeps the selected filter");
+      ApplyIosBicubic(d);
+      const bool active = index > 0 && index <= 3;
+      const char* filter = getenv("RECOMP_UPSCALER");
+      check(filter && !strcmp(filter, active ? "bicubic" : "taa"), "Off restores anti-aliasing");
+      const char* scale = getenv("RECOMP_RENDER_SCALE");
+      check(active ? scale && !strcmp(scale, scales[index]) : !scale, "Bicubic scale reaches the renderer");
+      check([d integerForKey:kAntiAliasingKey] == 3, "Bicubic never overwrites anti-aliasing");
+    }
     [d removePersistentDomainForName:suite];
     NSString* install = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     [NSFileManager.defaultManager createDirectoryAtPath:install withIntermediateDirectories:YES attributes:nil error:nil];

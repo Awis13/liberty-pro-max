@@ -49,6 +49,20 @@ inline int MacFrameLimitForMenuIndex(NSInteger index) {
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
 NSString* const kMetalFXScaleKey = @"MetalFXScale";  // 0 native, 1 quality, 2 balanced, 3 performance
+// iPhone and iPad only. Keep the saved anti-aliasing setting intact while
+// Bicubic occupies the same composite pass. A missing or invalid value is Off.
+NSString* const kIosBicubicScaleKey = @"IosBicubicScale";
+inline NSInteger IosBicubicScale(NSUserDefaults* d) {
+  const NSInteger index = [d integerForKey:kIosBicubicScaleKey];
+  return index >= 1 && index <= 3 ? index : 0;
+}
+inline void ApplyIosBicubic(NSUserDefaults* d) {
+  const NSInteger index = IosBicubicScale(d);
+  if (!index) return;
+  static const char* const scales[] = {"0.67", "0.58", "0.5"};
+  setenv("RECOMP_UPSCALER", "bicubic", 1);
+  setenv("RECOMP_RENDER_SCALE", scales[index - 1], 1);
+}
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
 NSString* const kTaaSharpeningKey = @"TaaSharpening";

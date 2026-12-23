@@ -1,0 +1,60 @@
+--- metal_device.mm
++++ metal_device.mm
+@@ -43,2 +43,3 @@
+ #include <SDL3/SDL_metal.h>
++#include "bicubic.h"
+ #include <TargetConditionals.h>
+@@ -313,2 +314,6 @@
+   return o;
++}
++fragment float4 bicubic_fs(QuadOut in [[stage_in]], texture2d<float> tex [[texture(0)]],
++                           sampler s [[sampler(0)]]) {
++  return pc_bicubic(tex, s, in.uv);
+ }
+@@ -504,3 +509,3 @@
+ constexpr uint32_t kQuadVs = 0x80000003, kQuadPs = 0x80000004;
+-constexpr uint32_t kQuadCurvePs = 0x80000005;
++constexpr uint32_t kQuadCurvePs = 0x80000005, kBicubicPs = 0x80000008;
+ constexpr uint32_t kQuadHdrPs = 0x80000006, kQuadAlphaHdrPs = 0x80000007;
+@@ -590,3 +595,3 @@
+       NSError* err = nil;
+-      id<MTLLibrary> lib = [dev_ newLibraryWithSource:@((std::string(kOutputCurveMsl) + kAutoHdrMsl + kInternalMsl + kRcasMsl).c_str())
++      id<MTLLibrary> lib = [dev_ newLibraryWithSource:@((std::string(kOutputCurveMsl) + kAutoHdrMsl + kBicubicMsl + kInternalMsl + kRcasMsl).c_str())
+                                                 options:nil
+@@ -616,2 +621,3 @@
+         else if (!std::strcmp(u, "bilinear")) upscaler_ = Upscaler::Bilinear;
++        else if (!std::strcmp(u, "bicubic")) upscaler_ = Upscaler::Bicubic;
+         else if (!std::strcmp(u, "metalfx-spatial")) upscaler_ = Upscaler::MetalFXSpatial;
+@@ -660,2 +666,3 @@
+                      : upscaler_ == Upscaler::MetalFXSpatial ? "SMAA and MetalFX (spatial)"
++                     : upscaler_ == Upscaler::Bicubic ? "Catmull-Rom bicubic"
+                      : upscaler_ == Upscaler::Taa   ? "TAA"
+@@ -664,3 +671,3 @@
+       for (auto [sid, name] : {std::pair{kClearVs, "clear_vs"}, {kClearPs, "clear_fs"},
+-                               {kQuadVs, "quad_vs"}, {kQuadPs, "quad_fs"},
++                               {kQuadVs, "quad_vs"}, {kQuadPs, "quad_fs"}, {kBicubicPs, "bicubic_fs"},
+                                {kQuadCurvePs, "quad_curve_fs"}, {kQuadHdrPs, "quad_hdr_fs"},
+@@ -3218,3 +3225,3 @@
+   // composite.
+-  enum class Upscaler { Off, Bilinear, MetalFX, MetalFXSpatial, Taa, Smaa, Denoise };
++  enum class Upscaler { Off, Bilinear, Bicubic, MetalFX, MetalFXSpatial, Taa, Smaa, Denoise };
+   // Temporal: the scene is jittered and resolved with its history.
+@@ -6013,2 +6020,3 @@
+     } else if (low != back) {
++      const bool bicubic = upscaler_ == Upscaler::Bicubic;
+       Rec([=, this] {
+@@ -6020,3 +6028,3 @@
+         DrawQuad(e, MTLPixelFormatBGRA8Unorm, low, 0, float(lw), float(lh), {0, 0, lw, lh}, float(bw),
+-                 float(bh), {0, 0, bw, bh}, true);
++                 float(bh), {0, 0, bw, bh}, true, {}, bicubic);
+         [e endEncoding];
+@@ -8841,3 +8849,3 @@
+                 float sw, float sh, const Rect& sr, float dw, float dh, const Rect& dr, bool linear,
+-                const OutputCurve& curve = {}) {
++                const OutputCurve& curve = {}, bool bicubic = false) {
+     PipeKey k;
+@@ -8845,3 +8853,3 @@
+     k.vs = kQuadVs;
+-    k.ps = curve.Active() ? kQuadCurvePs : kQuadPs;
++    k.ps = bicubic ? kBicubicPs : curve.Active() ? kQuadCurvePs : kQuadPs;
+     k.color[0] = uint16_t(pf);

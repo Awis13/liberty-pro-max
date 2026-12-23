@@ -235,6 +235,7 @@ static NSArray* GraphicsRows() {
   return @[
     @[ @"Resolution", kIosResolutionKey, res ],
     @[ @"Anti-aliasing", kAntiAliasingKey, @[ @"Off", @"SMAA", @"TAA" ] ],
+    @[ @"Bicubic scale", kIosBicubicScaleKey, @[ @"Off", @"67%", @"58%", @"50%" ] ],
     @[ @"Sharpening", kTaaSharpeningKey, @[ @"Off", @"Low", @"Medium", @"High" ] ],
     @[ @"Console gamma", kConsoleGammaKey, @[ @"Off", @"Xbox 360", @"PS3" ] ],
     @[ @"Frame limit", kIosFrameLimitKey, @[ @"60", @"40", @"30", @"Off" ] ],
@@ -353,9 +354,11 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
   UISegmentedControl* seg = [[UISegmentedControl alloc] initWithItems:items];
   seg.selectedSegmentIndex = std::clamp<NSInteger>(value, 0, NSInteger(items.count) - 1);
   seg.accessibilityIdentifier = key;
-  // Sharpening follows TAA only here (no MetalFX on the iPad): greyed with
-  // the others.
-  if ([key isEqualToString:kTaaSharpeningKey]) seg.enabled = SharpeningApplies([_d integerForKey:kAntiAliasingKey]);
+  const NSInteger scale = IosBicubicScale(_d);
+  if ([key isEqualToString:kIosBicubicScaleKey]) seg.selectedSegmentIndex = scale;
+  if ([key isEqualToString:kAntiAliasingKey]) seg.enabled = !scale;
+  if ([key isEqualToString:kTaaSharpeningKey])
+    seg.enabled = !scale && SharpeningApplies([_d integerForKey:kAntiAliasingKey]);
   [seg addTarget:self action:@selector(segmented:) forControlEvents:UIControlEventValueChanged];
   [seg sizeToFit];
   cell.accessoryView = seg;
@@ -368,8 +371,9 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 
 - (void)segmented:(UISegmentedControl*)seg {
   NSString* key = seg.accessibilityIdentifier;
-  if ([key isEqualToString:kAntiAliasingKey]) {
-    [_d setInteger:AaValue(seg.selectedSegmentIndex) forKey:key];
+  const bool aa = [key isEqualToString:kAntiAliasingKey];
+  if (aa || [key isEqualToString:kIosBicubicScaleKey]) {
+    [_d setInteger:aa ? AaValue(seg.selectedSegmentIndex) : seg.selectedSegmentIndex forKey:key];
     [self.table reloadSections:[NSIndexSet indexSetWithIndex:kGraphics] withRowAnimation:UITableViewRowAnimationNone];
   } else if ([key isEqualToString:kHudKey])
     [_d setBool:seg.selectedSegmentIndex == 1 forKey:key];
@@ -688,6 +692,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     window.rootViewController = nil;
 
     ApplyOptions(d);
+    ApplyIosBicubic(d);
     ApplyLauncherLanguage(d);
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a

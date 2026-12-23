@@ -56,6 +56,12 @@ pad by cable and by Bluetooth on the Mac, and through the system's controller
 support on the iPad and iPhone. On Apple TV, it can be enabled in Extras
 for supported controllers. Not yet: gyro aiming.
 
+**Shadows: Balanced** and **Performance** draw the sun's shadows into
+smaller maps, 1536 and 1024 pixels a tile in place of 2048. Shadow edges
+get softer and the GPU has less to do. They apply with Shadow Quality at
+Very High in the game's settings; lower settings already use smaller maps
+and stay as they are. The shadows of lamps at night do not change.
+
 **Reuse distant sun shadows for one frame at high FPS** is off by default.
 When enabled it keeps the closest shadows up to date every frame.
 It alternates updates to the

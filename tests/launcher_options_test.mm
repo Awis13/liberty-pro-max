@@ -113,6 +113,29 @@ void TestDefaults() {
   }
 }
 
+// The motion blur's strength reaches the runtime: off by default, 0 to 10.
+void TestMotionBlur() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.motion_blur"];
+  [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
+  RegisterDefaults(d);
+  auto env = [] { return std::string(std::getenv("RECOMP_MOTION_BLUR") ?: ""); };
+  ApplyOptions(d);
+  EXPECT(env() == "0");
+  for (NSInteger i = 0; i <= 10; i++) {
+    [d setInteger:i forKey:kMotionBlurKey];
+    ApplyOptions(d);
+    EXPECT(env() == std::to_string(i));
+  }
+  [d setInteger:11 forKey:kMotionBlurKey];
+  ApplyOptions(d);
+  EXPECT(env() == "10");
+  [d setInteger:-1 forKey:kMotionBlurKey];
+  ApplyOptions(d);
+  EXPECT(env() == "0");
+  EXPECT(MotionBlurTitles().count == 11);
+  [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
+}
+
 void TestFrameLimit() {
   NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.frame_limit"];
   [d removePersistentDomainForName:@"launcher_options_test.frame_limit"];
@@ -479,6 +502,7 @@ int main() {
     TestExtras();
     TestListsApart();
     TestDefaults();
+    TestMotionBlur();
     TestFrameLimit();
     TestClearedOnce();
     TestSharpening();

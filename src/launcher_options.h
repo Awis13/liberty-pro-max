@@ -143,6 +143,16 @@ NSString* const kReflectionsKey = @"ReflectionResolution";
 NSString* const kRayTracingKey = @"RayTracing";
 NSString* const kFastLoadingKey = @"FastLoading";
 NSString* const kFovKey = @"ExtraFieldOfView";  // 0-4: +0, +5, +10, +15, +20 degrees
+// Motion blur on the scene and on moving traffic (the runtime's
+// motion_blur.h, RECOMP_MOTION_BLUR): 0 off, to 10; unset is off. The scale
+// is GTA VI's, which starts at 3.
+NSString* const kMotionBlurKey = @"MotionBlurStrength";
+inline NSInteger MotionBlurStrength(NSUserDefaults* d) {
+  return std::clamp<NSInteger>([d integerForKey:kMotionBlurKey], 0, 10);
+}
+inline NSArray<NSString*>* MotionBlurTitles() {
+  return @[ @"Off", @"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9", @"10" ];
+}
 NSString* const kStunPunchKey = @"StunPunchAnywhere";
 NSString* const kExecutionsKey = @"ExecutionsAnywhere";
 // GTAIV_ACHIEVEMENT_STYLE. The titles are the launcher's; the keys are the env.
@@ -577,6 +587,7 @@ void ApplyOptions(NSUserDefaults* d) {
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
+  setenv("RECOMP_MOTION_BLUR", std::to_string(MotionBlurStrength(d)).c_str(), 1);
   setenv("GTAIV_ACHIEVEMENT_STYLE",
          AchievementStyleKeys()[AchievementStyleIndex([d stringForKey:kAchievementStyleKey])].UTF8String, 1);
   setenv("GTAIV_ACHIEVEMENT_POSITION",

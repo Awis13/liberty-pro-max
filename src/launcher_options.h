@@ -319,7 +319,7 @@ const Fix kFixes[] = {
     {@"RouteIndicators", "GTAIV_TURN_INDICATORS_ROUTE", @"Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand)", false, true},
     {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
     {@"NowPlaying", "GTAIV_NOW_PLAYING", @"Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes", false, true},
-    {@"WeaponWheel", "GTAIV_WEAPON_WHEEL", @"Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before", false, true},
+    {@"WeaponWheel", "GTAIV_WEAPON_WHEEL", @"Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before; weapon changes are faster", false, true},
     {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
     {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},

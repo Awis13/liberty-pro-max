@@ -24,7 +24,12 @@
 // The game silences the radio in slow motion: not in this one
 // (GtaivRadioWheelShown, now_playing.cpp).
 //
+// With the wheel on, the player also changes weapons faster, however the
+// weapon was chosen: the game's own animations take 1.4 to 2.1 seconds to put
+// one away and draw the next (SwapFaster).
+//
 //   GTAIV_WEAPON_WHEEL_SLOW=<percent>  the game's speed under them (20)
+//   GTAIV_WEAPON_SWAP_SPEED=<percent>  how fast a weapon is drawn (250; 100: as the game has it)
 
 #include <algorithm>
 #include <atomic>
@@ -185,6 +190,15 @@ float SlowTo() {
     return std::clamp(v, 0.05f, 1.0f);
   }();
   return slow;
+}
+
+float SwapSpeed() {
+  static const float speed = [] {
+    const char* e = std::getenv("GTAIV_WEAPON_SWAP_SPEED");
+    const float v = e && *e ? float(std::atof(e)) / 100 : 2.5f;
+    return std::clamp(v, 1.0f, 4.0f);
+  }();
+  return speed;
 }
 
 // ---- the input, from the game's thread (pads) and the main thread (mouse)
@@ -393,6 +407,7 @@ struct Wheel {
   bool picked = false;       // something was chosen since
   uint8_t radar = 1;         // the radar's switch when the HUD was put off
   uint32_t ground_ms = 0;    // when the player last stood on something
+  uint32_t swaps_fast = 0;   // the player's CPed, 0 online: its weapon changes are quicker
   bool settled = false;      // the player has the game in hand: no scene, no minigame
   bool own_speed = false;    // the game's speed is the wheel's
   float speed = 1;           // as last set
@@ -870,6 +885,7 @@ void GtaivWeaponWheelFrame(Ctx& c) {
     if (down != g.q_sent) SendKeyToGame(0x51, down);
     g.q_sent = down;
   };
+  g.swaps_fast = 0;
   if (!player_ped) {  // menus, loading
     g_q_ours = g_radio_may_open = g_radio_may_start = g_radio_open = false;
     send_q(false);
@@ -899,6 +915,7 @@ void GtaivWeaponWheelFrame(Ctx& c) {
   const uint32_t base = c.esp;
   const uint32_t player = Native(c, base, CONVERT_INT_TO_PLAYERINDEX, {Native(c, base, GET_PLAYER_ID, {})});
   const uint32_t ped = Out(c, base, GET_PLAYER_CHAR, player);
+  if (!Flag(c, base, IS_NETWORK_SESSION, {})) g.swaps_fast = player_ped;
   // Minigames (pool, darts, the telescopes, the food stands...) have LB and
   // the sticks for themselves.
   g.settled = ped && Flag(c, base, IS_PLAYER_PLAYING, {player}) && Flag(c, base, IS_PLAYER_CONTROL_ON, {player}) &&
@@ -982,6 +999,34 @@ void GtaivWeaponWheelFrame(Ctx& c) {
   if (g_radio_shown && Rd32(kRadioHudShown)) CallGuest(c, kRadioHudOff, {1});
   Hud(now);
   c.esp = esp;
+}
+
+// CTaskSimpleSwapWeapon has just started an animation (its player is at +10
+// of the task in esi, the ped is in edi): the speed of the player's own. The
+// weapon changes hands at marks in the animations, so it all stays in step;
+// everyone else swaps as before. (Set, not multiplied: a change broken off and
+// begun again gets the same player back, its speed still on it.)
+void SwapFaster(Ctx& c, bool putting_away) {
+  constexpr uint32_t kTaskAnim = 0x10, kAnimSpeed = 0x54, kTimeStep = 0x010FCB74;
+  const uint32_t anim = Rd32(c.esi + kTaskAnim);
+  if (!On() || !anim || !c.edi || c.edi != g.swaps_fast) return;
+  // (A frame at full speed: the wheel's slow motion is about to end.)
+  const float step = RdF32(kTimeStep) / std::max(RdF32(kTimeScale), 0.05f);
+  WrF32(anim + kAnimSpeed, SwapRate(SwapSpeed(), putting_away, step));
+  static bool said = false;
+  if (!said) WarnF("gtaiv: weapon wheel: weapon changes at %.0f%%\n", double(SwapSpeed() * 100));
+  said = true;
+}
+
+void hook_00CB9F95(Ctx& c) {  // pop ebx: the weapon in hand is being put away
+  SwapFaster(c, true);
+  c.ebx = Rd32(c.esp);
+  c.esp += 4;
+}
+
+void hook_00CB9E7E(Ctx& c) {  // cmp dword ptr [esi+0x1C], 5: the next one is being drawn
+  SwapFaster(c, false);
+  CmpFlags<4>(c, Rd32(c.esi + 0x1C), 5);
 }
 
 // The world's sound under a wheel: quieter, dull and deep. The game's own

@@ -127,7 +127,11 @@ picture, and the world, engines included, sounds quieter, duller and deeper;
 your radio stays as it is. A short press stays the game's own, but for Tab in IV and TBoGT,
 where it puts the weapon away and takes it out again. Icons, logos, typeface
 and sounds are read from your game, a mod's where one is installed; the bars
-for damage, accuracy and range come from `WeaponInfo.xml`. Not in LAN play.
+for damage, accuracy and range come from `WeaponInfo.xml`. The controller gives
+a short rumble at each change of the selection. The player also changes weapons
+faster, with the wheel or without: the animations that put one away and draw the
+next run at 350% and 250% (`GTAIV_WEAPON_SWAP_SPEED`, in percent for the drawing;
+100 is the game's own speed). Not in LAN play.
 
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes
@@ -313,7 +317,7 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |
 | Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder) | off |
 | Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes | off |
-| Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before | off |
+| Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before; weapon changes are faster | off |
 | DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted | off |
 | Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods | on |
 | Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100) | off |

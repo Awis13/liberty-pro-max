@@ -365,4 +365,16 @@ inline uint16_t WorldLowPass(float open) {
   return uint16_t(std::lround(23900.0f * std::pow(1500.0f / 23900.0f, std::clamp(open, 0.0f, 1.0f))));
 }
 
+// How fast the animations of a weapon change run (1: as the game has them).
+// `draw`: as asked for the drawing; putting away is quicker still, it is the
+// next weapon that is waited for. `step`: a frame's seconds. The weapon
+// leaves or comes to the hand at a mark, 6 of the animation's frames (30 a
+// second) or more before its end. The game misses a mark in the very frame
+// the animation ends and plays it all again: so at low frame rates no more
+// than half of the 6 go by in a frame.
+inline float SwapRate(float draw, bool putting_away, float step) {
+  const float rate = putting_away ? 1 + (draw - 1) * 5 / 3 : draw;
+  return step > 0 ? std::clamp(rate, 1.0f, std::max(1.0f, 3 / (30 * step))) : rate;
+}
+
 }  // namespace weapon_wheel

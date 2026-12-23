@@ -10,7 +10,7 @@ Every switch of the launcher's Advanced and Extras tabs (kFixes), grouped by
 what it is about, with its default. The extras (Fix::extra) are a group of
 their own; another switch the groups below do not name lands in "Other": add
 it to a group. Options no launcher shows are left out: the hidden switches
-(Fix::hidden) and the choices (kShaderChoices, motion blur among them),
+(Fix::hidden) and the choices (kShaderChoices, FusionFix's motion blur among them),
 which take effect with the extended shaders (GTAIV_FF_SHADERS), not
 finished. The launcher sets those to their defaults too; another value takes
 effect only in a game started without the launcher.
@@ -111,8 +111,8 @@ def table(fixes, choices):
     total = len(rows) + len(extras)
     return [f'{total} switches in the launcher (Advanced and Extras tabs; the iPad and iPhone '
             'have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and '
-            'the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur '
-            'among them, are not listed: no launcher shows them, as the extended shaders they belong to '
+            'the name in capitals in `src/launcher_options.h`. The shader choices there, FusionFix\'s motion '
+            'blur among them, are not listed: no launcher shows them, as the extended shaders they belong to '
             'are not finished. The launcher sets them to their defaults too; another value takes effect '
             'only in a game started without it (see If something goes wrong).', ''] + out
 

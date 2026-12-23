@@ -34,7 +34,7 @@ const Fix* Find(NSString* key) {
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"CameraMotionBlur", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
@@ -111,6 +111,20 @@ void TestDefaults() {
     EXPECT(Find(k) != nullptr);
     EXPECT(Find(k) && !Find(k)->on);
   }
+}
+
+// The motion blur's checkbox reaches the runtime, and is off by default.
+void TestMotionBlur() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.motion_blur"];
+  [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
+  RegisterDefaults(d);
+  auto env = [] { return std::string(std::getenv("RECOMP_MOTION_BLUR") ?: ""); };
+  ApplyOptions(d);
+  EXPECT(env() == "0");
+  [d setBool:YES forKey:@"CameraMotionBlur"];
+  ApplyOptions(d);
+  EXPECT(env() == "1");
+  [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
 }
 
 void TestFrameLimit() {
@@ -479,6 +493,7 @@ int main() {
     TestExtras();
     TestListsApart();
     TestDefaults();
+    TestMotionBlur();
     TestFrameLimit();
     TestClearedOnce();
     TestSharpening();

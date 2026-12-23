@@ -242,6 +242,7 @@ static NSArray* GraphicsRows() {
     @[ @"Reflections", kReflectionsKey, @[ @"Game's", @"High" ] ],
     @[ @"Field of view", kFovKey, @[ @"+0", @"+5", @"+10", @"+15", @"+20" ] ],
     @[ @"Performance overlay", kHudKey, @[ @"Off", @"On" ] ],
+    @[ @"Performance log", @"IosPerfLog", @[ @"Basic", @"Detailed" ] ],
   ];
 }
 
@@ -689,6 +690,11 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
 
     ApplyOptions(d);
     ApplyLauncherLanguage(d);
+    if ([d integerForKey:@"IosPerfLog"] == 1) {
+      setenv("GTAIV_PERF", "1", 1);
+      setenv("GTAIV_FPS_REPORT", "2", 1);
+      setenv("GTAIV_GPU_MEMORY", "1", 1);
+    }
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a
     // frame wait for the display's next refresh (there is no tearing to
@@ -699,8 +705,12 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     setenv("GTAIV_RUN_IN_BACKGROUND", "0", 1);
     const int limit = FrameLimit([d integerForKey:kIosFrameLimitKey]);
     if (limit) setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
+    else unsetenv("GTAIV_FPS_LIMIT");
     const auto& resolutions = Resolutions();
     const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, NSInteger(resolutions.size()) - 1)];
+    std::fprintf(stderr, "iphone: %dx%d filter=%s scale=%s limit=%d thermal=%ld\n",
+                 r.w, r.h, getenv("RECOMP_UPSCALER") ?: "off", getenv("RECOMP_RENDER_SCALE") ?: "1",
+                 limit, long(NSProcessInfo.processInfo.thermalState));
     *launcher_args = {"-width", std::to_string(r.w), "-height", std::to_string(r.h)};
 #endif
   }

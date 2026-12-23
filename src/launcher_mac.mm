@@ -453,6 +453,7 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSPopUpButton* display;
 @property(strong) NSPopUpButton* vsync;
 @property(strong) NSPopUpButton* frameLimit;
+@property(strong) NSTextField* customLimit;  // shown for the frame limit's Custom
 @property(strong) NSPopUpButton* language;
 @property(strong) NSPopUpButton* antialiasing;
 @property(strong) NSPopUpButton* metalfxScale;
@@ -547,8 +548,20 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   self.display = [self popup:@[ @"Full screen", @"Window" ] selected:[d boolForKey:kWindowKey] ? 1 : 0];
   self.vsync = [self popup:@[ @"As set in the game", @"On", @"Off" ]
                   selected:std::clamp<NSInteger>([d integerForKey:kVsyncKey], 0, 2)];
-  self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"40 fps", @"45 fps", @"50 fps", @"60 fps", @"72 fps", @"90 fps", @"120 fps" ]
-                       selected:MacFrameLimitIndex([d integerForKey:kFrameLimitKey])];
+  const NSInteger storedLimit = [d integerForKey:kFrameLimitKey];
+  self.frameLimit = [self popup:@[
+    @"Off", @"30 fps", @"40 fps", @"45 fps", @"50 fps", @"60 fps", @"72 fps", @"90 fps", @"120 fps", @"Custom"
+  ]
+                       selected:MacFrameLimitIndex(storedLimit)];
+  self.frameLimit.target = self;
+  self.frameLimit.action = @selector(frameLimitChanged:);
+  self.customLimit = [NSTextField textFieldWithString:@(MacFrameLimitValue(storedLimit) ?: 60).stringValue];
+  self.customLimit.accessibilityLabel = @"Custom frame limit in fps";
+  self.customLimit.toolTip =
+      [NSString stringWithFormat:@"%d to %d frames a second", kCustomLimitMin, kCustomLimitMax];
+  [self.customLimit.widthAnchor constraintEqualToConstant:56].active = YES;
+  NSStackView* limitRow = [NSStackView stackViewWithViews:@[ self.frameLimit, self.customLimit ]];
+  [self frameLimitChanged:nil];
   self.language = [self popup:LauncherLanguageTitles() selected:LauncherLanguageIndex(d)];
   self.antialiasing = [self popup:@[
     @"Off", @"SMAA (light)", @"MetalFX (temporal)", @"TAA (temporal, light)", @"SMAA + MetalFX spatial (fast)"
@@ -615,7 +628,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Display:"], self.display ],
     @[ NSGridCell.emptyContentView, self.overNotch ],
     @[ [self label:@"Vertical sync:"], self.vsync ],
-    @[ [self label:@"Frame limit:"], self.frameLimit ],
+    @[ [self label:@"Frame limit:"], limitRow ],
     @[ [self label:@"Anti-aliasing:"], self.antialiasing ],
     @[ NSGridCell.emptyContentView, self.denoiseNote ],
     @[ [self label:@"MetalFX resolution:"], self.metalfxScale ],
@@ -998,12 +1011,23 @@ static NSString* DefaultPlayerName() {
 }
 
 - (void)play:(id)sender {
+  const NSInteger limitIndex = self.frameLimit.indexOfSelectedItem;
+  const int limit = MacFrameLimitForMenuIndex(limitIndex, self.customLimit.stringValue);
+  if (limitIndex == kMacCustomLimitIndex && !limit) {
+    NSAlert* a = [NSAlert new];
+    a.messageText = [NSString stringWithFormat:@"The custom frame limit is a whole number from %d to %d.",
+                                               kCustomLimitMin, kCustomLimitMax];
+    [a runModal];
+    [self.tabs selectTabViewItemWithIdentifier:@"General"];  // the field's; Play is under every tab
+    [self.window makeFirstResponder:self.customLimit];
+    return;
+  }
   NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
   [d setObject:self.folder forKey:kFolderKey];
   Store(d, kWindowKey, @(self.display.indexOfSelectedItem == 1));
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
-  Store(d, kFrameLimitKey, @(MacFrameLimitForMenuIndex(self.frameLimit.indexOfSelectedItem)));
+  Store(d, kFrameLimitKey, @(limit));
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
   Store(d, kMetalFXScaleKey, @(self.metalfxScale.indexOfSelectedItem));
@@ -1043,6 +1067,12 @@ static NSString* DefaultPlayerName() {
   Store(d, kSkipKey, @(self.skip.state == NSControlStateValueOn));
   [d synchronize];
   [self finishWithResponse:NSModalResponseOK];
+}
+
+// Custom's number, only while Custom is chosen.
+- (void)frameLimitChanged:(id)sender {
+  self.customLimit.hidden = self.frameLimit.indexOfSelectedItem != kMacCustomLimitIndex;
+  if (sender && !self.customLimit.hidden) [self.window makeFirstResponder:self.customLimit];
 }
 
 // Sharpening follows TAA and MetalFX only: greyed with the others.
@@ -1218,6 +1248,9 @@ void RunLauncherIfWanted(int argc, char** argv) {
     if (const char* a = std::getenv("GTAIV_LAUNCHER_AUTOPLAY"); a && *a == '1')
       LaunchFailed(Launch(l.folder, d, args));
     [l.window makeKeyAndOrderFront:nil];
+    // The custom limit's field, if shown, would open with its number selected:
+    // the next key pressed would replace it.
+    if (l.customLimit.currentEditor) [l.window makeFirstResponder:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [l startPrewarm];
     // A modal session suppresses Command-Q and defers system quit Apple events.

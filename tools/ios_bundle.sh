@@ -94,6 +94,10 @@ prof_ent=$OUT/profile-entitlements.plist
 security cms -D -i $PROFILE | plutil -extract Entitlements xml1 -o $prof_ent -
 # The bundle identifier: the profile's App ID without its team prefix.
 appid=$(/usr/libexec/PlistBuddy -c "Print :application-identifier" $prof_ent)
+if [[ -n ${EXPECTED_APP_ID:-} && ${appid#*.} != "$EXPECTED_APP_ID" ]]; then
+  echo "Profile belongs to ${appid#*.}, expected $EXPECTED_APP_ID. Regenerate the PC profile before installing." >&2
+  exit 1
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${appid#*.}" $app/Info.plist
 for k in application-identifier com.apple.developer.team-identifier; do
   v=$(/usr/libexec/PlistBuddy -c "Print :$k" $prof_ent)

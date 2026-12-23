@@ -44,7 +44,7 @@ state=out/apple/push-$p.state
 # The first available physical device whose line in devicectl's list matches
 # $1 (a regular expression): its identifier.
 find_device() {
-  xcrun devicectl list devices 2>/dev/null | awk -v k="$1" '$0 ~ k && /available/ && !/unavailable/ && /physical/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) print $i}' | head -1
+  xcrun devicectl list devices 2>/dev/null | awk -v k="$1" '$0 ~ k && /[[:space:]](available|connected)[[:space:]]/ && /physical/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) print $i}' | head -1
 }
 if (( tv )); then
   device=$(find_device 'Apple TV')
@@ -68,15 +68,19 @@ fi
 echo "$kind $device, app $bundle"
 
 say "Build tools and the $kind's libraries"
-brew install xcodegen
-python3 -m venv out/venv && out/venv/bin/pip -q install pillow
+command -v xcodegen >/dev/null || brew install xcodegen
+if ! out/venv/bin/python -I -c 'import PIL' 2>/dev/null; then
+  python3 -m venv out/venv
+  out/venv/bin/pip -q install pillow
+fi
 [[ -d out/apple/prefix-$p ]] || PLATFORMS=$p tools/apple_deps.sh
 
 say "Signing profile"
 # (A profile made before this device was registered does not list it, and
 # the app would not install: made again then.)
 made=out/apple/profiles/$profile.mobileprovision
-if [[ ! -f $made ]] || { (( ! tv )) && ! security cms -D -i $made 2>/dev/null | grep -q "<string>$device</string>"; }; then
+if [[ ! -f $made ]] || ! security cms -D -i $made 2>/dev/null | grep -F "<string>$team.$bundle</string>" >/dev/null ||
+   { (( ! tv )) && ! security cms -D -i $made 2>/dev/null | grep -F "<string>$device</string>" >/dev/null; }; then
   PLATFORM=$p tools/ios_profile.sh $team $bundle $device
 fi
 
@@ -87,11 +91,15 @@ if (( tv )); then
 fi
 
 say "The game for $kind"
-cmake --preset $preset > /dev/null
+cmake_args=()
+if [[ $p == ios && -n ${LPM_IOS_LLVM_ROOT:-} ]]; then
+  cmake_args+=("-DRECOMP_LLVM_ROOT=$LPM_IOS_LLVM_ROOT")
+fi
+cmake --preset $preset "${cmake_args[@]}" > /dev/null
 cmake --build --preset $preset
 
 say "Installing"
-PLATFORM=$p BUILD=out/apple/build-$p PREFIX=out/apple/prefix-$p ICONS=out/icons tools/ios_bundle.sh $device
+EXPECTED_APP_ID=$bundle PLATFORM=$p BUILD=out/apple/build-$p PREFIX=out/apple/prefix-$p ICONS=out/icons tools/ios_bundle.sh $device
 
 say "The game's files (15 GB; on the Apple TV over the network, use Ethernet)"
 DEST=$data/game STATE=$state python3 tools/ios_push_game.py "$GTAIV_GAME_DIR" $device $bundle

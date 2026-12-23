@@ -13,7 +13,8 @@ skipping the logo screens, continuing the last save, the game's language,
 mods (**Open Mods Folder**) and the saves' folder (**Open Saves Folder**).
 **Extras**: this port's own additions, the episodes, turn indicators, pad
 icons, the DualSense's triggers and light bar, the radio's song on screen,
-phone cheats and full damage, each off until you turn it on, and the
+phone cheats and full damage, each off until you turn it on, motion blur
+(0 to 10, 0 is off; it needs TAA or MetalFX anti-aliasing), and the
 episodes' radio songs kept to their own episode and Spatial Audio, on. Local achievements are off until you
 turn them on. The list and the toast style are on the **Achievements** tab.
 **Advanced**: shadow and reflection resolution, field of view, fast loading,
@@ -25,7 +26,7 @@ On the iPad and iPhone the settings screen has the same in sections: **Game**
 (touch controls, continuing the last save, skipping the start screens, the
 game's language, mods, fast loading, stun punch and executions on anyone), **Extras**, **Graphics**
 (resolution, anti-aliasing, sharpening, console gamma, frame limit, shadows, reflections, field of view,
-the performance overlay) and **Fixes**.
+motion blur, the performance overlay) and **Fixes**.
 
 **Pad icons** need the other pads' button pictures, which the game does not
 have: the update folder's `update/pc/textures/buttons_360.wtd` must hold,
@@ -141,7 +142,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-117 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, FusionFix's motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+116 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, FusionFix's motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -301,7 +302,6 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |
 | Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder) | off |
 | Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes | off |
-| Motion blur on the scene and on moving traffic; you and your car stay sharp (needs TAA or MetalFX anti-aliasing) | off |
 | DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted | off |
 | Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods | on |
 | Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100) | off |

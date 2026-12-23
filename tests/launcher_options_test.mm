@@ -34,7 +34,7 @@ const Fix* Find(NSString* key) {
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"NowPlaying", @"CameraMotionBlur", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
@@ -113,7 +113,7 @@ void TestDefaults() {
   }
 }
 
-// The motion blur's checkbox reaches the runtime, and is off by default.
+// The motion blur's strength reaches the runtime: off by default, 0 to 10.
 void TestMotionBlur() {
   NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.motion_blur"];
   [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
@@ -121,9 +121,18 @@ void TestMotionBlur() {
   auto env = [] { return std::string(std::getenv("RECOMP_MOTION_BLUR") ?: ""); };
   ApplyOptions(d);
   EXPECT(env() == "0");
-  [d setBool:YES forKey:@"CameraMotionBlur"];
+  for (NSInteger i = 0; i <= 10; i++) {
+    [d setInteger:i forKey:kMotionBlurKey];
+    ApplyOptions(d);
+    EXPECT(env() == std::to_string(i));
+  }
+  [d setInteger:11 forKey:kMotionBlurKey];
   ApplyOptions(d);
-  EXPECT(env() == "3");
+  EXPECT(env() == "10");
+  [d setInteger:-1 forKey:kMotionBlurKey];
+  ApplyOptions(d);
+  EXPECT(env() == "0");
+  EXPECT(MotionBlurTitles().count == 11);
   [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
 }
 

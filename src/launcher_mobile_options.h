@@ -58,6 +58,7 @@ inline NSArray* MobileGraphicsRows(bool tv, NSArray* resolutions) {
     @[@"Shadows",kShadowsKey,@[@"Game's",@"High"]],
     @[@"Reflections",kReflectionsKey,@[@"Game's",@"High"]],
     @[@"Field of view",kFovKey,@[@"+0",@"+5",@"+10",@"+15",@"+20"]],
+    @[@"Motion blur (needs TAA)",kMotionBlurKey,MotionBlurTitles()],
     @[@"Performance overlay",kHudKey,@[@"Off",@"On"]]];
 }
 inline bool MobileFixShown(const Fix& f, bool tv) {

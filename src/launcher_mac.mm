@@ -479,6 +479,8 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property BOOL denoiser;
 @property(strong) NSPopUpButton* fov;
 @property(strong) NSPopUpButton* bloom;
+@property(strong) NSSlider* motionBlur;
+@property(strong) NSTextField* motionBlurValue;
 @property(strong) NSButton* fastLoading;
 @property(strong) NSButton* stunPunch;
 @property(strong) NSButton* executions;
@@ -521,6 +523,32 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [p addItemsWithTitles:items];
   [p selectItemAtIndex:i];
   return p;
+}
+
+// The motion blur's slider, 0 to 10 in whole steps, its value beside it and
+// a note below.
+- (void)addMotionBlur:(NSMutableArray<NSArray<NSView*>*>*)rows defaults:(NSUserDefaults*)d {
+  self.motionBlur = [NSSlider sliderWithValue:MotionBlurStrength(d) minValue:0 maxValue:10
+                                       target:self action:@selector(motionBlurChanged:)];
+  self.motionBlur.numberOfTickMarks = 11;
+  self.motionBlur.allowsTickMarkValuesOnly = YES;
+  self.motionBlur.accessibilityLabel = @"Motion blur";
+  [self.motionBlur.widthAnchor constraintEqualToConstant:240].active = YES;
+  self.motionBlurValue = [NSTextField labelWithString:@""];
+  [self motionBlurChanged:nil];
+  [rows addObject:@[ [NSStackView stackViewWithViews:@[
+          [NSTextField labelWithString:@"Motion blur:"], self.motionBlur, self.motionBlurValue ]] ]];
+  NSTextField* note = [NSTextField wrappingLabelWithString:
+      @"0 is off, 3 is modelled on GTA VI's default, 10 is the strongest. The scene and moving traffic "
+      @"blur; you, your car and the HUD stay sharp. Needs TAA or MetalFX anti-aliasing."];
+  note.textColor = NSColor.secondaryLabelColor;
+  note.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+  note.preferredMaxLayoutWidth = kNoteWidth;
+  [rows addObject:@[ note ]];
+}
+
+- (void)motionBlurChanged:(id)sender {
+  self.motionBlurValue.stringValue = MotionBlurTitles()[self.motionBlur.integerValue];
 }
 
 - (void)build:(NSUserDefaults*)d {
@@ -710,6 +738,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
       [rows addObject:@[[self label:@"Bloom:"], self.bloom]];
       continue;
     }
+    if ([f.key isEqualToString:@"PadFeedback"]) [self addMotionBlur:extraRows defaults:d];
     if (f.extra) {
       // The tab's width: longer titles wrap rather than end in "...".
       b.lineBreakMode = NSLineBreakByWordWrapping;
@@ -1025,6 +1054,7 @@ static NSString* DefaultPlayerName() {
   Store(d, kReflectionsKey, @(self.reflections.indexOfSelectedItem));
   Store(d, kRayTracingKey, @(self.rayTracing.indexOfSelectedItem));
   Store(d, kFovKey, @(self.fov.indexOfSelectedItem));
+  Store(d, kMotionBlurKey, @(self.motionBlur.integerValue));
   Store(d, kFastLoadingKey, @(self.fastLoading.state == NSControlStateValueOn));
   Store(d, kStunPunchKey, @(self.stunPunch.state == NSControlStateValueOn));
   Store(d, kExecutionsKey, @(self.executions.state == NSControlStateValueOn));

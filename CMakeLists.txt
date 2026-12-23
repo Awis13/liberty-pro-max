@@ -138,6 +138,28 @@ if(TARGET gtaiv_lifted)
   endif()
 endif()
 
+# Apply the iOS scene filter in the build directory, leaving the pinned
+# runtime untouched. Compose with the external display backend when present.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  if(TARGET ios_metal_source)
+    set(bicubic_input "${metal_ios}")
+  else()
+    set(bicubic_input "${X86RECOMP_DIR}/src/runtime/gfx/metal_device.mm")
+  endif()
+  set(bicubic_patch "${CMAKE_CURRENT_SOURCE_DIR}/port/ios/bicubic.patch")
+  set(bicubic_source "${CMAKE_CURRENT_BINARY_DIR}/metal_bicubic.mm")
+  add_custom_command(OUTPUT "${bicubic_source}"
+    COMMAND /usr/bin/patch -s -f -F 0 -o "${bicubic_source}.tmp" "${bicubic_input}" "${bicubic_patch}"
+    COMMAND "${CMAKE_COMMAND}" -E rename "${bicubic_source}.tmp" "${bicubic_source}"
+    DEPENDS "${bicubic_input}" "${bicubic_patch}" VERBATIM)
+  add_custom_target(ios_bicubic_source DEPENDS "${bicubic_source}")
+  add_dependencies(recomp_gfx ios_bicubic_source)
+  set_source_files_properties("${bicubic_input}" TARGET_DIRECTORY recomp_gfx PROPERTIES HEADER_FILE_ONLY ON)
+  set_source_files_properties("${bicubic_source}" TARGET_DIRECTORY recomp_gfx PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-std=c++20")
+  target_sources(recomp_gfx PRIVATE "${bicubic_source}")
+  target_include_directories(recomp_gfx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/ios")
+endif()
+
 # Opt-in unit tests of the port's plain C++ (no game files needed):
 # cmake -DGTAIV_TESTS=ON, then ctest.
 option(GTAIV_TESTS "Build the port's unit tests" OFF)
@@ -316,6 +338,12 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     add_test(NAME python_tools COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tests)
   endif()
   if(APPLE)
+    add_executable(gtaiv_ios_bicubic_test tests/ios_bicubic_test.mm)
+    target_include_directories(gtaiv_ios_bicubic_test PRIVATE port/ios)
+    target_compile_options(gtaiv_ios_bicubic_test PRIVATE -fobjc-arc -std=c++20)
+    target_link_libraries(gtaiv_ios_bicubic_test PRIVATE "-framework Foundation" "-framework Metal")
+    add_test(NAME ios_bicubic COMMAND gtaiv_ios_bicubic_test)
+    set_tests_properties(ios_bicubic PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
     add_executable(gtaiv_launcher_options_test tests/launcher_options_test.mm)
     target_include_directories(gtaiv_launcher_options_test PRIVATE src)
     target_compile_options(gtaiv_launcher_options_test PRIVATE -fobjc-arc)

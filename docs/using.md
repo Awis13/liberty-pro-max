@@ -141,6 +141,19 @@ the game's audio settings. Tracks from 20 seconds to two hours long are
 taken. The app the Builder makes and the iPad's and iPhone's read MP3 only;
 one built with `install.sh` (Homebrew's full FFmpeg) also reads WMA.
 
+## Bicubic scaling on iPhone and iPad
+
+Under **Graphics**, choose the output **Resolution** first. **Bicubic scale**
+draws the 3D scene at a fraction of that width and height, then enlarges it
+before the game draws the HUD. For example, 50% at 1920×1080 renders the
+scene at 960×540 and keeps the HUD at 1920×1080.
+
+Start with 67%. Try 58% or 50% to reduce GPU work further. Fine details
+may look softer or shimmer in motion. Lowering the scale may have little
+effect when the CPU limits performance. Bicubic temporarily disables
+anti-aliasing and sharpening. Set it to **Off** (the default) to use your
+saved settings again.
+
 ## Bloom on Mac
 
 In the launcher's **Advanced** tab, choose **On** or **Off** to control

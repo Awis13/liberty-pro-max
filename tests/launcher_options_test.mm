@@ -123,7 +123,7 @@ void TestMotionBlur() {
   EXPECT(env() == "0");
   [d setBool:YES forKey:@"CameraMotionBlur"];
   ApplyOptions(d);
-  EXPECT(env() == "1");
+  EXPECT(env() == "3");
   [d removePersistentDomainForName:@"launcher_options_test.motion_blur"];
 }
 

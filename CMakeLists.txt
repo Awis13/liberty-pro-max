@@ -43,6 +43,7 @@ if(TARGET gtaiv_lifted)
     src/spatial_audio.cpp
     src/rt_cascades.cpp
     src/rt_lights.cpp
+    src/scene_movers.cpp
     src/siren_lights.cpp
     src/community_fixes.cpp
     src/bloom_menu.cpp
@@ -145,6 +146,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_game_args_test tests/game_args_test.cpp src/game_args.cpp)
   target_include_directories(gtaiv_game_args_test PRIVATE src)
   add_test(NAME game_args COMMAND gtaiv_game_args_test)
+  # The motion blur's moving boxes: velocities over frames, vehicle and player.
+  add_executable(gtaiv_scene_movers_test tests/scene_movers_test.cpp)
+  target_include_directories(gtaiv_scene_movers_test PRIVATE src vendor/x86recomp/src)
+  add_test(NAME scene_movers COMMAND gtaiv_scene_movers_test)
   # Now playing: the artist and song out of ZiT's line in each language.
   add_executable(gtaiv_now_playing_title_test tests/now_playing_title_test.cpp)
   target_include_directories(gtaiv_now_playing_title_test PRIVATE src)

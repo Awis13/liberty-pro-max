@@ -25,6 +25,7 @@
 #include "runtime/gfx/rt_light_list.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
+#include "scene_movers.h"
 
 namespace recomp::gen {
 
@@ -136,6 +137,7 @@ void TrainPlaces() {
 // the list it made current to the renderer.
 void f_00A2E9D0(Ctx& c) {
   f_00A2E9D0_lifted(c);
+  gtaiv_movers::Give();  // (the motion blur's, on the same thread)
   if (!recomp::gfx::RayTracedShadows()) return;
   // (Only this command, on the render thread, fills it.)
   static recomp::gfx::RtLight lights[rl::kMaxRecords + Muzzle::kHeld];

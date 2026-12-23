@@ -103,20 +103,31 @@ bool HintNamesButton(Read&& character, int most) {
 
 // ---- the parts
 
-// The game's weapon slots (GET_WEAPONTYPE_SLOT).
-enum Slot { kUnarmed, kMelee, kHandgun, kShotgun, kSmg, kRifle, kSniper, kHeavy, kThrown, kSpecial, kGift, kParachute };
+// The game's weapon slots (GET_WEAPONTYPE_SLOT; their names are at 00F3ED98).
+enum Slot { kUnarmed, kMelee, kHandgun, kShotgun, kSmg, kRifle, kSniper, kHeavy, kThrown, kSpecial, kParachute };
 
 // The wheel's eight parts, clockwise from the top.
 constexpr int kParts = 8;
 constexpr int kPartSlot[kParts] = {kHandgun, kSmg, kRifle, kSniper, kMelee, kShotgun, kHeavy, kThrown};
-constexpr int kHandPart = 4;  // fists and the melee weapon share one
+constexpr int kHandPart = 4;  // shared by all without rounds:
+constexpr int kHands = 3, kHandSlot[kHands] = {kUnarmed, kMelee, kParachute};
 
 // The part of a slot, -1 for one that has none.
 constexpr int PartOfSlot(int slot) {
-  if (slot == kUnarmed) return kHandPart;
+  for (int hand : kHandSlot)
+    if (hand == slot) return kHandPart;
   for (int i = 0; i < kParts; i++)
     if (kPartSlot[i] == slot) return i;
   return -1;
+}
+
+// The next of the hand part's (weapon numbers, below 0: not carried) after
+// `hand`, to the right or, with `way` below 0, to the left. The fists are
+// always there.
+constexpr int NextHand(const int (&carried)[kHands], int hand, int way) {
+  do hand = (hand + (way < 0 ? kHands - 1 : 1)) % kHands;
+  while (carried[hand] < 0);
+  return hand;
 }
 
 // The part a direction points at (x right, y up), -1 when it is too short.
@@ -217,7 +228,7 @@ inline std::string Attribute(std::string_view tag, std::string_view name) {
 // and adds to the game's own).
 inline void ReadWeaponInfo(std::string_view xml, std::map<int, Weapon>* weapons) {
   static constexpr const char* kSlots[] = {"UNARMED", "MELEE", "HANDGUN", "SHOTGUN", "SMG", "RIFLE", "SNIPER",
-                                           "HEAVY", "THROWN", "SPECIAL", "GIFT", "PARACHUTE"};
+                                           "HEAVY", "THROWN", "SPECIAL", "PARACHUTE"};
   int number = -1;
   bool explosive = false;  // most of its damage is the explosion's
   Weapon w;

@@ -34,7 +34,8 @@ struct Font {
 struct Files {
   std::map<int, Weapon> weapons;       // by the game's weapon number
   std::map<std::string, Image> icons;  // by model
-  Image fists, thrown, parachute, scratches;
+  Image fists, thrown, parachute;
+  Image rough;  // TLAD's: the scratched lines around its radar
   // The radio stations' logos by texture name (radiohud.dat has them), grey
   // and coloured, without their black background.
   std::map<std::string, Image> logos;

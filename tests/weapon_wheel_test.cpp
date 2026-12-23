@@ -153,7 +153,14 @@ void TestParts() {
   EXPECT(PartAt(0.3f, 1, 0.5f) == 0);
   EXPECT(PartAt(0.2f, 0.2f, 0.5f) == -1);
   EXPECT(PartOfSlot(kUnarmed) == kHandPart && PartOfSlot(kMelee) == kHandPart);
-  EXPECT(PartOfSlot(kThrown) == 7 && PartOfSlot(kParachute) == -1);
+  EXPECT(PartOfSlot(kThrown) == 7 && PartOfSlot(kParachute) == kHandPart);
+  EXPECT(PartOfSlot(kSpecial) == -1);
+  // Fists, melee weapon, parachute: round and round, over what is not carried.
+  constexpr int all[] = {0, 3, 41}, chute[] = {0, -1, 41}, fists[] = {0, -1, -1};
+  EXPECT(NextHand(all, 0, 1) == 1 && NextHand(all, 1, 1) == 2 && NextHand(all, 2, 1) == 0);
+  EXPECT(NextHand(all, 0, -1) == 2 && NextHand(all, 2, -1) == 1);
+  EXPECT(NextHand(chute, 0, 1) == 2 && NextHand(chute, 2, 1) == 0 && NextHand(chute, 0, -1) == 2);
+  EXPECT(NextHand(fists, 0, 1) == 0);
 }
 
 void TestMouse() {

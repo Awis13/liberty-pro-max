@@ -97,6 +97,7 @@ enum Command : uint32_t {
   IS_PED_CLIMBING = 0x66F5118F,
   IS_PLAYER_CLIMBING = 0x3BF5404E,
   IS_CHAR_IN_AIR = 0x23C15141,
+  GET_CHAR_DRAWABLE_VARIATION = 0x1A1A6D83,
   GET_STRING_FROM_HASH_KEY = 0x16E14EA4,
 };
 
@@ -116,6 +117,8 @@ constexpr gaddr kPhoneOut = 0x01792CB6;       // the phone is in the player's ha
 constexpr gaddr kEpisode = 0x0112D754;        // 0 IV, 1 TLAD, 2 TBoGT
 constexpr gaddr kLanguage = 0x010FC138;       // language.h's GameLanguage
 constexpr gaddr kArchiveKey = 0x01095FD8;     // in the game's data, 0xC95FD8 in its file
+constexpr gaddr kDrawPlayerPart = 0x012CEBB0; // SET_DRAW_PLAYER_COMPONENT's: a byte for each part of the player's model
+constexpr uint32_t kBackPart = 8;             // the one TBoGT has the parachute in
 constexpr uint32_t kPedNoSwitch = 0x264;      // CPed: bit 31 BLOCK_PED_WEAPON_SWITCHING
 
 constexpr gaddr kMenuAudio = 0x011791F8, kPlayMenuSound = 0x0081CAD0;  // ecx: the first; (name)
@@ -405,7 +408,7 @@ struct Wheel {
   bool open = false;
   float shown = 0;         // 0..1, eased
   View view;
-  int carried[2] = {0, -1};  // the hand part's: fists, the melee weapon
+  int carried[kHands] = {0, -1, -1};  // the hand part's: fists, melee weapon, parachute
   int hand = 0;              // which of them
   int in_hand = 0;           // the weapon when it opened
   int last = 0;              // the last weapon in hand, fists aside
@@ -481,6 +484,18 @@ const Weapon* WeaponOf(int number) {
   return it == g.files->weapons.end() ? nullptr : &it->second;
 }
 
+// The hand part's choice, into the view.
+void ShowHand() {
+  View& v = g.view;
+  v.hand_at = v.hand_of = 0;
+  for (int i = 0; i < kHands; i++) {
+    if (g.carried[i] < 0) continue;
+    v.hand_of++;
+    if (i <= g.hand) v.hand_at++;
+  }
+  v.weapon[kHandPart] = g.carried[g.hand];
+}
+
 // What the player carries now, into the view.
 void ReadWeapons(Ctx& c, uint32_t base, uint32_t ped) {
   View& v = g.view;
@@ -507,12 +522,13 @@ void ReadWeapons(Ctx& c, uint32_t base, uint32_t ped) {
     if (Flag(c, base, GET_AMMO_IN_CLIP, {ped, uint32_t(number), base + kOut})) in_clip = int(Rd32(base + kOut));
     v.ammo[i] = AmmoOf(total, WeaponOf(number)->clip, in_clip, kPartSlot[i]);
   }
-  g.carried[1] = in_slot(kMelee);
-  v.hand_of = g.carried[1] >= 0 ? 2 : 1;
-  if (g.hand >= v.hand_of) g.hand = 0;
-  v.hand_at = g.hand + 1;
-  v.weapon[kHandPart] = g.carried[g.hand];
-  v.parachute = v.episode == 2 && in_slot(kParachute) >= 0;
+  for (int i = 1; i < kHands; i++) g.carried[i] = in_slot(kHandSlot[i]);
+  if (g.carried[g.hand] < 0) g.hand = 0;
+  ShowHand();
+  // Put on (the attack button, with it in hand), the parachute is no weapon
+  // any more: TBoGT's script has it drawn on the player's back.
+  v.parachute = v.episode == 2 && Rd8(kDrawPlayerPart + kBackPart) &&
+                Native(c, base, GET_CHAR_DRAWABLE_VARIATION, {ped, kBackPart});
   if (v.weapon[v.part] < 0) v.part = kHandPart;  // (its weapon went meanwhile)
 }
 
@@ -524,7 +540,8 @@ void Open(Ctx& c, uint32_t base, uint32_t ped) {
   const int part = w ? PartOfSlot(w->slot) : -1;
   g.view.part = part >= 0 ? part : kHandPart;
   // (With another weapon in hand, the part keeps what was chosen in it.)
-  if (w && (w->slot == kUnarmed || w->slot == kMelee)) g.hand = w->slot == kMelee;
+  for (int i = 0; i < kHands; i++)
+    if (w && w->slot == kHandSlot[i]) g.hand = i;
   ReadWeapons(c, base, ped);
   if (!g.hud_off) {
     g.hud = Rd8(kShowHud);
@@ -542,8 +559,9 @@ void Open(Ctx& c, uint32_t base, uint32_t ped) {
   g_shown = true;
   Sound(c, base, "FRONTEND_MENU_HIGHLIGHT");
   const View& v = g.view;
-  WarnF("gtaiv: weapon wheel: open, in hand %d; carried %d %d %d %d %d %d %d %d, melee %d\n", g.in_hand, v.weapon[0],
-        v.weapon[1], v.weapon[2], v.weapon[3], v.weapon[4], v.weapon[5], v.weapon[6], v.weapon[7], g.carried[1]);
+  WarnF("gtaiv: weapon wheel: open, in hand %d; carried %d %d %d %d %d %d %d %d, melee %d, parachute %d%s\n", g.in_hand, v.weapon[0],
+        v.weapon[1], v.weapon[2], v.weapon[3], v.weapon[4], v.weapon[5], v.weapon[6], v.weapon[7], g.carried[1],
+        g.carried[2], v.parachute ? " on the back" : "");
 }
 
 void Point(Ctx& c, uint32_t base) {
@@ -566,9 +584,8 @@ void Point(Ctx& c, uint32_t base) {
     g.view.part = part;
     moved = true;
   } else if (steps && g.view.part == kHandPart && g.view.hand_of > 1) {
-    g.hand ^= 1;
-    g.view.hand_at = g.hand + 1;
-    g.view.weapon[kHandPart] = g.carried[g.hand];
+    g.hand = NextHand(g.carried, g.hand, steps);
+    ShowHand();
     moved = true;
   }
   if (!moved) return;
@@ -995,7 +1012,7 @@ void GtaivWeaponWheelFrame(Ctx& c) {
   const bool tab = (own_tab ? g_tab_down.load() : g_key_down[0x09] != 0) && !g_key_down[0x12] && !g_key_down[0x11] && !g_key_down[0x5B] && !g_key_down[0x5C];
   const bool tab_to_game = g.tab.Update(tab, g.tab.open() ? may : may_start, now);
   send_tab(own_tab && tab_to_game);
-  if (held_weapon && in_hand > 0) g.last = in_hand;
+  if (held_weapon && in_hand > 0 && held_weapon->slot != kParachute) g.last = in_hand;
   if (!own_tab && g.tab.tapped(now) && may_start && !g.open) Tap(c, base, ped, in_hand);
   // Q goes the game's way whenever the radio wheel may not open.
   g_radio_may_open = g_radio_may_start = radio_may;

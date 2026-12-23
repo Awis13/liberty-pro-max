@@ -18,8 +18,8 @@ struct View {
   int part = kHandPart;  // the chosen one
   int weapon[kParts] = {-1, -1, -1, -1, 0, -1, -1, -1};  // weapon numbers, -1: an empty part
   Ammo ammo[kParts];
-  int hand_at = 1, hand_of = 1;  // fists and melee weapon: which of how many
-  bool parachute = false;
+  int hand_at = 1, hand_of = 1;  // fists, melee weapon, parachute: which of how many
+  bool parachute = false;        // on the player's back
   bool operator==(const View& o) const;
 };
 

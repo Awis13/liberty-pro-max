@@ -14,7 +14,7 @@ struct Colour {
 };
 constexpr Colour kWhite = {235, 235, 235}, kGrey = {150, 150, 150}, kLight = {205, 205, 205}, kBlack = {0, 0, 0};
 // The menus' own colours of each game.
-constexpr Colour kAccent[3] = {{240, 160, 0}, {170, 26, 28}, {215, 17, 110}};
+constexpr Colour kAccent[3] = {{240, 160, 0}, {118, 14, 16}, {131, 66, 148}};
 
 constexpr float kPi = 3.14159265f;
 constexpr float kCentreY = 0.412f, kOuter = 0.278f, kInner = 0.63f;
@@ -200,16 +200,19 @@ void Icon(Canvas& to, const Image& im, float x, float y, float w, float h, float
            });
 }
 
-// How dark TLAD's scratches are (0..1) at a point of the screen, smoothly
-// between the sheet's texels.
-float Scratch(const Image& g, float x, float y, float s) {
-  const float u = x / (310 * s) * g.w - 0.5f, v = y / (310 * s) * g.h - 0.5f;
+// The scratches of TLAD's radar (radarringfront) are its wheel's too: those
+// that run from its line over the map, from `kScratch` inwards, and those
+// around `kBetween`, between its two lines. The lines themselves are left out:
+// the wheel's edges are as wide as in the other games. How dark that picture
+// is (0..1) at a distance from its middle, in its own pixels, and in a
+// direction, smoothly between them.
+constexpr float kScratch = 104, kBetween = 118, kRough = 0.85f;
+float Rough(const Image& g, float r, float angle) {
+  const float u = r * std::sin(angle) + g.w * 0.5f - 0.5f, v = -r * std::cos(angle) + g.h * 0.5f - 0.5f;
   const int u0 = int(std::floor(u)), v0 = int(std::floor(v));
   const float fu = u - u0, fv = v - v0;
   auto at = [&](int a, int b) {
-    a = (a % g.w + g.w) % g.w;
-    b = (b % g.h + g.h) % g.h;
-    return float(g.rgba[(size_t(b) * size_t(g.w) + size_t(a)) * 4 + 3]);
+    return a < 0 || b < 0 || a >= g.w || b >= g.h ? 0.0f : float(g.rgba[(size_t(b) * size_t(g.w) + size_t(a)) * 4 + 3]);
   };
   return ((at(u0, v0) * (1 - fu) + at(u0 + 1, v0) * fu) * (1 - fv) +
           (at(u0, v0 + 1) * (1 - fu) + at(u0 + 1, v0 + 1) * fu) * fv) / 255;
@@ -219,6 +222,7 @@ const Image* IconOf(const Files& files, int number) {
   const auto w = files.weapons.find(number);
   if (w == files.weapons.end()) return nullptr;
   if (w->second.slot == kUnarmed) return &files.fists;
+  if (w->second.slot == kParachute) return &files.parachute;
   if (const auto it = files.icons.find(w->second.model); it != files.icons.end()) return &it->second;
   return w->second.slot == kThrown ? &files.thrown : nullptr;
 }
@@ -250,9 +254,6 @@ void Ring(Canvas& to, const Files& files, const View& view, int part, bool only,
       const float inside = part < 0 ? -1e6f : (0.5f - std::fabs(off)) * (2 * kPi / kParts) * d, chosen = edge(inside);
       // (Some dark under its colour too, or a bright street washes it out.)
       to.Put(x, y, kBlack, ring * (92 - 42 * chosen) / 255.0f);
-      if (view.episode == 1 && files.scratches) {  // faint, as on that game's own HUD
-        to.Put(x, y, kBlack, ring * Scratch(files.scratches, x + to.p.x + 0.5f, y + to.p.y + 0.5f, s) * (120 / 255.0f));
-      }
       // How far (in pixels along the circle) from the middle line between
       // two parts.
       const float frac = turn - std::floor(turn);
@@ -262,6 +263,17 @@ void Ring(Canvas& to, const Files& files, const View& view, int part, bool only,
       to.Put(x, y, kBlack, band(d, outer + 2 * s, outer - s) * (150 / 255.0f));
       // Its edge ends with the lines beside it, not halfway across them.
       to.Put(x, y, accent, band(d, outer + 2 * s, outer - 7 * s) * edge(inside + 1.5f * s));
+      // Over all of it the radar's scratches, from both edges into the ring,
+      // and, half as dark, in the chosen part's edge. (Twice around, and four
+      // times in that edge: they stay about as fine as on the radar.)
+      if (view.episode == 1 && files.rough) {
+        const float angle = std::atan2(dx, -dy), in_edge = edge(d - (outer - 7 * s)) * edge(inside + 1.5f * s);
+        const float from_out = Rough(files.rough, kScratch - (outer - d) * 2 * kScratch / outer, 2 * angle);
+        const float from_in = Rough(files.rough, kScratch - (d - inner) * 2 * kScratch / inner, 2 * angle + 1);
+        const float on_edge = in_edge > 0 ? Rough(files.rough, kBetween + (outer - 2.5f * s - d) / (3 * s), 4 * angle) / 2 : 0;
+        const float dark = std::max(from_out, from_in) * (1 - in_edge) + on_edge * in_edge;
+        to.Put(x, y, kBlack, ring * dark * kRough);
+      }
     }
 }
 
@@ -327,7 +339,8 @@ Picture DrawWheel(const Files& files, const View& view, int w, int h, Memo* memo
   const auto chosen = files.weapons.find(view.weapon[view.part]);
   if (chosen != files.weapons.end()) {
     const Weapon& weapon = chosen->second;
-    const char* name = weapon.slot == kUnarmed || !weapon.model.empty() ? NameOf(weapon.model, view.german) : nullptr;
+    const char* name = weapon.slot == kParachute ? (view.german ? "Fallschirm" : "Parachute")
+                       : weapon.slot == kUnarmed || !weapon.model.empty() ? NameOf(weapon.model, view.german) : nullptr;
     // As large as the ring's middle has room for.
     if (name) {
       const float wide = Text(nullptr, files.font, name, 0, 0, 34 * s, kWhite), room = outer * kInner * 1.6f;
@@ -406,15 +419,18 @@ Picture DrawRadio(const Files& files, const RadioView& view, int w, int h, Memo*
               o = uint8_t(o * (1 - in));
             }
         to.Put(u, v, kBlack, in * (chosen ? 0.88f : 0.36f));
-        if (view.episode == 1 && files.scratches) {
-          to.Put(u, v, kBlack, in * Scratch(files.scratches, u + to.p.x + 0.5f, v + to.p.y + 0.5f, s) * 0.4f);
-        }
         if (!i) {  // "Radio Off": a circle, struck through
           const float ro = r * 0.72f, thick = r * 0.085f;
           const float circle = edge(thick - std::fabs(d - ro)), bar = edge(thick - std::fabs(dx - dy) * 0.7071f) * edge(ro - d);
           to.Put(u, v, kWhite, std::max(circle, bar) * (chosen ? 1.0f : 0.6f));
         }
         if (chosen) to.Put(u, v, accent, in * edge(d - (r - 5 * k)));
+        if (view.episode == 1 && files.rough) {  // the same scratches, on each turned their own way
+          const float angle = std::atan2(dx, -dy) + float(i), to_line = kScratch / r;
+          float dark = 0;  // (the picture is finer than the place: four looks a pixel)
+          for (float o : {-0.375f, -0.125f, 0.125f, 0.375f}) dark += Rough(files.rough, (d + o) * to_line, angle + o / std::max(d, 1.0f)) / 4;
+          to.Put(u, v, kBlack, in * dark * kRough * (chosen ? 0.5f : 1.0f));
+        }
       }
     if (!i) return;
     const RadioView::Place& place = view.places[size_t(i)];

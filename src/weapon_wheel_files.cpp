@@ -366,12 +366,12 @@ std::shared_ptr<const Files> ReadFiles(int episode, const std::function<std::str
   }
   each(dir + "pc\\textures\\hud.wtd", [&](const std::string& path) {
     auto hud = ReadTextures(ReadBytes(path), [](const std::string& t) {
-      return t == "fist_icon" || t == "throw_icon" || t == "parachute" || t == "grimefe_2";
+      return t == "fist_icon" || t == "throw_icon" || t == "parachute" || t == "radarringfront";
     });
     if (Image im = Trim(hud["fist_icon"])) files->fists = Smaller(std::move(im));
     if (Image im = Trim(hud["throw_icon"])) files->thrown = Smaller(std::move(im));
     if (Image im = Trim(hud["parachute"])) files->parachute = Smaller(std::move(im));
-    if (hud["grimefe_2"]) files->scratches = std::move(hud["grimefe_2"]);
+    if (episode == 1 && hud["radarringfront"]) files->rough = std::move(hud["radarringfront"]);
   });
   // (Later ones over earlier ones, as the game has them.)
   for (const char* kind : {"colored", "noncolored", "colored_eflc", "noncolored_eflc"})

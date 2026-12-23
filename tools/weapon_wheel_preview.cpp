@@ -62,7 +62,15 @@ int main(int argc, char** argv) {
   }
   v.hand_of = episode < 2 ? 2 : 1;
   v.hand_at = v.hand_of;
-  v.parachute = episode == 2;
+  // WHEEL_HAND: what the hand part has and how many there are ("41 2 2": the
+  // parachute, the second of two); WHEEL_WORN: the parachute is on the back;
+  // WHEEL_EMPTY: nothing else is carried.
+  if (const char* hand = std::getenv("WHEEL_HAND"))
+    std::sscanf(hand, "%d %d %d", &v.weapon[kHandPart], &v.hand_at, &v.hand_of);
+  v.parachute = std::getenv("WHEEL_WORN") != nullptr;
+  if (std::getenv("WHEEL_EMPTY"))
+    for (int i = 0; i < kParts; i++)
+      if (i != kHandPart) v.weapon[i] = -1;
   std::vector<uint8_t> out(size_t(w) * size_t(h) * 3, 110);
   if (argc > 7) std::ifstream(argv[7], std::ios::binary).read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
   auto lay = [&](const Picture& p) {

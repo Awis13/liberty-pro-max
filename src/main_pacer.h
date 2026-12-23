@@ -17,8 +17,16 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 
 namespace gtaiv {
+
+// RECOMP_LOW_LATENCY=1 (off by default) turns this on together with the
+// runtime's low latency frame pacing.
+inline bool LowLatencyOn() {
+  const char* e = std::getenv("RECOMP_LOW_LATENCY");
+  return e && *e == '1';
+}
 
 struct MainThreadPacer {
   static constexpr int kWindow = 16;

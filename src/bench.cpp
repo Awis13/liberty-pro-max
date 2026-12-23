@@ -138,13 +138,9 @@ void GtaivNowPlayingFrame(Ctx& c);  // now_playing.cpp
 
 // The main loop's wait for the render thread (thiscall, no arguments).
 void f_008A1860(Ctx& c) {
-  static const bool low_latency = [] {
-    if (const char* e = std::getenv("RECOMP_LOW_LATENCY"); e && *e == '0') return false;
-    if (const char* e = std::getenv("GTAIV_LOW_LATENCY"); e && *e == '0') return false;
-    return true;
-  }();
+  static const bool low_latency = gtaiv::LowLatencyOn();
   static gtaiv::MainThreadPacer pacer;
-  const bool single_threaded = c.ecx ? (Rd8(c.ecx + 0xFC8) != 0) : false;
+  const bool single_threaded = low_latency && c.ecx && Rd8(c.ecx + 0xFC8) != 0;
   const uint64_t t_enter = low_latency ? SDL_GetTicksNS() : 0;
   MainLoopWaitRender(c);
   GtaivBloomSettingsFrame(c);

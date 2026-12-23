@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 #include "main_pacer.h"
 
@@ -57,7 +58,6 @@ void Test120HzSteady() {
 // CPU-bound (barely waiting in 008A1860) -> must return 0 sleep (no FPS loss).
 void TestCpuBound() {
   gtaiv::MainThreadPacer p;
-  const uint64_t period = 16'000'000ull;
   const uint64_t work = 15'800'000ull;
   uint64_t t = 100 * kMs;
   for (int f = 0; f < 12; f++) {
@@ -150,9 +150,20 @@ void TestPostHitchResetAndRecovery(uint64_t stall_ms) {
         "Pacer should recover ~10.17 ms steady sleep after stable cadence resumes");
 }
 
+// Off unless asked for.
+void TestOptIn() {
+  unsetenv("RECOMP_LOW_LATENCY");
+  CHECK(!gtaiv::LowLatencyOn(), "Low latency must be off by default");
+  setenv("RECOMP_LOW_LATENCY", "0", 1);
+  CHECK(!gtaiv::LowLatencyOn(), "RECOMP_LOW_LATENCY=0 must leave it off");
+  setenv("RECOMP_LOW_LATENCY", "1", 1);
+  CHECK(gtaiv::LowLatencyOn(), "RECOMP_LOW_LATENCY=1 must turn it on");
+}
+
 }  // namespace
 
 int main() {
+  TestOptIn();
   Test60HzSteady();
   Test120HzSteady();
   TestCpuBound();

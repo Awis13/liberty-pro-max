@@ -7,6 +7,7 @@
 #include <string_view>
 
 namespace {
+NSString* const kTVModeKey = @"IosTVMode";
 NSString* const kIosDeviceResolutionKey = @"IosResolution";
 NSString* const kIosFrameLimitKey = @"IosFrameLimit";
 NSString* const kTvResolutionKey = @"TvResolution";
@@ -17,10 +18,26 @@ struct IosDisplayPlan {
   bool tvMode;
   bool requestExternal;
 };
-inline IosDisplayPlan PlanIosDisplay(NSInteger choice, bool available, bool mirrored) {
-  if (choice == 1) return {false, false};  // Device
-  return {choice == 2 || available || mirrored, true};
+inline IosDisplayPlan PlanIosDisplay(NSInteger choice, bool attached) {
+  // Both Auto (0) and the previous forced TV preference (2) require
+  // a receiver, even when the last session used the TV.
+  const bool allowExternal = choice != 1;
+  return {attached && allowExternal, allowExternal};
 }
+// The two visible choices when connected map to the existing saved values.
+// Going back to TV restores automatic routing when a receiver is present.
+inline NSInteger IosDisplaySegment(NSInteger choice) { return choice == 1 ? 0 : 1; }
+inline NSInteger IosDisplayChoice(NSInteger segment) { return segment == 0 ? 1 : 0; }
+
+inline NSArray* IosDisplayRows(bool connected, NSString* device, NSArray* local, NSArray* tv) {
+  if (!connected) return @[@[ @"Resolution", kIosDeviceResolutionKey, local ]];
+  return @[
+    @[ @"Display", kTVModeKey, @[ device, @"TV" ] ],
+    @[ [device stringByAppendingString:@" resolution"], kIosDeviceResolutionKey, local ],
+    @[ @"TV resolution", kTvResolutionKey, tv ],
+  ];
+}
+
 struct TvResolution { int w, h; };
 constexpr std::array<TvResolution,4> kTvResolutions = {{
     {1280,720}, {1600,900}, {1920,1080}, {3840,2160}

@@ -5,9 +5,11 @@
 @end
 
 #if __has_include(<UIKit/UISceneAccessory.h>)
+@class LPMDisplayContext;
 @interface LPMGameDisplay ()
 @property(atomic, strong, readwrite) LPMTVOutput* output;
 @property(nonatomic, weak) UIViewController* owner;
+@property(nonatomic, strong) LPMDisplayContext* context;
 @property(nonatomic, strong) UISceneAccessoryRegistration* registration API_AVAILABLE(ios(27.0));
 @property(nonatomic, strong) UIView* cover;
 @property(nonatomic, weak) CAMetalLayer* phone;
@@ -28,7 +30,7 @@ API_AVAILABLE(ios(27.0))
 @implementation LPMGameDisplay
 
 + (UISceneAccessoryRegistration*)probeOn:(UIViewController*)owner {
-  // Observe availability in the launcher without taking over the receiver.
+  // Observe availability without taking over the TV from the launcher.
   UISceneConfiguration* config = [UISceneConfiguration new];
   config.delegateClass = LPMTVScene.class;
   UISceneAccessory* accessory = [UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:config];
@@ -42,25 +44,43 @@ API_AVAILABLE(ios(27.0))
     dispatch_async(dispatch_get_main_queue(), ^{ [self startWithLayer:layer]; });
     return;
   }
+  if (@available(iOS 27.0, *)) {
+    self.phone = layer;
+    LPMWatchScreens(self, @selector(screenChanged:));
+    [self updateConnection];
+  }
+}
+
+- (void)screenChanged:(NSNotification*)note {
+  // Allow UIKit to finish transferring the view to its new window.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (@available(iOS 27.0, *)) [self updateConnection];
+  });
+}
+
+- (void)updateConnection API_AVAILABLE(ios(27.0)) {
+  CAMetalLayer* layer = self.phone;
+  if (!layer) return;
   UIView* view = (UIView*)layer.delegate;
   if (![view isKindOfClass:UIView.class]) return;
   UIViewController* owner = view.window.rootViewController;
-  if (!owner) return;
+  // UIKit connects and withdraws the external scene as the receiver changes.
+  // Waiting for a second UIScreen can prevent that scene from ever appearing.
+  if (!owner || (self.registration && self.owner == owner)) return;
+  if (self.registration) [self disconnect];
   [owner setNeedsStatusBarAppearanceUpdate];
   [owner setNeedsUpdateOfHomeIndicatorAutoHidden];
   self.owner = owner;
-  self.phone = layer;
-  if (@available(iOS 27.0, *)) {
-    UISceneConfiguration* config = [UISceneConfiguration new];
-    config.delegateClass = LPMTVScene.class;
-    LPMDisplayContext* context = [LPMDisplayContext new];
-    context.display = self;
-    UISceneAccessory* accessory = [UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:config
-                                                                                            userInfo:context];
-    self.registration = [owner registerSceneAccessory:accessory];
-    self.registration.enabled = YES;
-    std::fprintf(stderr, "display: external output requested, available=%d\n", self.registration.available);
-  }
+  UISceneConfiguration* config = [UISceneConfiguration new];
+  config.delegateClass = LPMTVScene.class;
+  LPMDisplayContext* context = [LPMDisplayContext new];
+  context.display = self;
+  self.context = context;
+  UISceneAccessory* accessory = [UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:config
+                                                                                          userInfo:context];
+  self.registration = [owner registerSceneAccessory:accessory];
+  self.registration.enabled = YES;
+  std::fprintf(stderr, "display: external output requested, available=%d\n", self.registration.available);
 }
 
 - (void)showOutput:(LPMTVOutput*)output {
@@ -96,12 +116,20 @@ API_AVAILABLE(ios(27.0))
     dispatch_async(dispatch_get_main_queue(), ^{ [self stop]; });
     return;
   }
-  [self showOutput:nil];
-  self.phone = nil;
   if (@available(iOS 27.0, *)) {
-    if (self.registration) [self.owner unregisterSceneAccessory:self.registration];
-    self.registration = nil;
+    LPMWatchScreens(self, nullptr);
+    self.phone = nil;
+    [self disconnect];
   }
+}
+
+- (void)disconnect API_AVAILABLE(ios(27.0)) {
+  // Ignore late callbacks from this accessory, even after a quick reconnect.
+  self.context.display = nil;
+  self.context = nil;
+  [self showOutput:nil];
+  if (self.registration) [self.owner unregisterSceneAccessory:self.registration];
+  self.registration = nil;
   self.owner = nil;
 }
 @end
@@ -113,7 +141,7 @@ API_AVAILABLE(ios(27.0))
 @end
 
 @interface LPMTVController : UIViewController
-@property(nonatomic, weak) LPMGameDisplay* display;
+@property(nonatomic, strong) LPMDisplayContext* context;
 @property(nonatomic, strong) LPMTVOutput* target;
 @property(nonatomic) BOOL connected;
 - (void)withdraw;
@@ -126,7 +154,7 @@ API_AVAILABLE(ios(27.0))
   [super viewDidLayoutSubviews];
   UIScreen* screen = self.view.window.windowScene.screen;
   CGSize size = self.view.bounds.size;
-  CAMetalLayer* phone = self.display.phone;
+  CAMetalLayer* phone = self.context.display.phone;
   if (!self.connected || !phone || !screen || size.width < 1 || size.height < 1) return;
   CAMetalLayer* layer = (CAMetalLayer*)self.view.layer;
   if (!layer.device) {
@@ -146,11 +174,11 @@ API_AVAILABLE(ios(27.0))
     output.refresh = hz;
     self.target = output;
   }
-  [self.display showOutput:self.target];
+  [self.context.display showOutput:self.target];
 }
 - (void)withdraw {
   self.connected = NO;
-  if (self.display.output == self.target) [self.display showOutput:nil];
+  if (self.context.display.output == self.target) [self.context.display showOutput:nil];
   self.target = nil;
 }
 @end
@@ -161,7 +189,7 @@ API_AVAILABLE(ios(27.0))
   LPMDisplayContext* context = options.sceneAccessoryUserInfo;
   if (!context.display.phone || ![scene isKindOfClass:UIWindowScene.class]) return;
   LPMTVController* controller = [LPMTVController new];
-  controller.display = context.display;
+  controller.context = context;
   controller.connected = YES;
   self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
   self.window.rootViewController = controller;

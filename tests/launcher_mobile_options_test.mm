@@ -8,15 +8,35 @@ int main() {
     auto check = [&](bool ok, const char* what) { if (!ok) { std::fprintf(stderr,"FAIL: %s\n",what); failures++; } };
     NSString* suite = [@"launcher-mobile-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
-    const auto local = PlanIosDisplay(0, false, false);
-    check(!local.tvMode && local.requestExternal, "Auto listens for an external display after launch");
-    check(PlanIosDisplay(0, true, false).tvMode, "Auto sees an external scene without mirroring");
-    check(PlanIosDisplay(0, false, true).tvMode, "Auto detects a mirrored receiver");
-    const auto device = PlanIosDisplay(1, true, true);
-    check(!device.tvMode && !device.requestExternal, "Device overrides a connected receiver");
-    const auto forced = PlanIosDisplay(2, false, false);
-    check(forced.tvMode && forced.requestExternal, "TV keeps 16:9 if the receiver connects later");
-    check(![MobileResolutionKey(true) isEqual:MobileResolutionKey(false)], "TV and device resolutions are independent");
+    NSArray* phone = @[@"Native"];
+    NSArray* tv = @[@"1080p"];
+    for (NSString* device in @[@"iPhone", @"iPad"]) {
+      NSArray* local = IosDisplayRows(false, device, phone, tv);
+      check([local isEqual:@[@[@"Resolution", kIosDeviceResolutionKey, phone]]],
+            "only the local resolution appears without a receiver");
+      NSArray* rows = IosDisplayRows(true, device, phone, tv);
+      check(rows.count == 3 && [rows[0] isEqual:@[@"Display", kTVModeKey, @[device, @"TV"]]],
+            "connected displays offer a device and TV selector");
+      check([rows[1][1] isEqual:kIosDeviceResolutionKey] && [rows[1][2] isEqual:phone] &&
+            [rows[2][1] isEqual:kTvResolutionKey] && [rows[2][2] isEqual:tv],
+            "both resolution menus remain independently editable");
+    }
+    [d setInteger:3 forKey:kIosDeviceResolutionKey];
+    [d setInteger:1 forKey:kTvResolutionKey];
+    for (NSInteger choice : {0, 1, 2}) {
+      const bool allowTV = choice != 1;
+      check(IosDisplaySegment(choice) == (allowTV ? 1 : 0), "map legacy choices to the connected menu");
+      check(IosDisplayChoice(IosDisplaySegment(choice)) == (allowTV ? 0 : 1), "save TV as automatic");
+      for (bool attached : {false, true, false}) {
+        const auto plan = PlanIosDisplay(choice, attached);
+        check(plan.tvMode == (attached && allowTV) && plan.requestExternal == allowTV,
+              "only a connected receiver can select TV mode");
+        check([d integerForKey:MobileResolutionKey(plan.tvMode)] == (attached && allowTV ? 1 : 3),
+              "disconnect always restores the phone preset without overwriting TV");
+      }
+    }
+    [d removeObjectForKey:kIosDeviceResolutionKey];
+    [d removeObjectForKey:kTvResolutionKey];
     RegisterMobileDefaults(d, true);
     check([d integerForKey:kTvResolutionKey] == 2,"TV keeps 1080p default");
     check([d integerForKey:kTvFrameLimitKey] == 3,"TV keeps uncapped default");

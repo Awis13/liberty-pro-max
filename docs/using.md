@@ -7,17 +7,17 @@ On iPhone and iPad, Compile Shaders is the last Game option. It prepares missing
 ## Playing on a TV from an iPhone or iPad
 
 For AirPlay, open **Control Center → Screen Mirroring** and select your TV
-before pressing **Play**. In the launcher's **Graphics → Display** menu,
-choose how the game uses the screen.
+before pressing **Play**. Without a connected display, **Graphics** shows
+just the device's **Resolution** menu. On iPhone Duo, the available sizes
+follow the active screen as you fold or unfold the phone in the launcher.
 
-- **Auto** switches to the TV settings when it detects an external display
-  or a mirrored screen.
-- **Device** keeps the game on the iPhone or iPad. If Screen Mirroring is
-  on, the TV can still mirror the device.
-- **TV** starts the game in 16:9 even if you plan to connect later.
+Once a TV connects, **Graphics → Display** lets you choose the device or
+the TV. The game uses the TV by default. Choosing the iPhone or iPad keeps
+rendering local, though Screen Mirroring can still show it on the TV.
 
-The launcher remembers **TV resolution** separately from the device
-resolution. It defaults to 1920×1080. TV mode queues fewer frames, though
+Both resolution menus stay editable while connected. The launcher saves
+them separately and restores the device resolution when you disconnect.
+TV resolution defaults to 1920×1080. TV mode queues fewer frames, though
 AirPlay and the TV can still add delay.
 
 On iOS and iPadOS 27 or later, when the system provides a separate display,
@@ -26,7 +26,7 @@ the TV shows the game and the device keeps the touch controls. Look for
 in `log.txt`. Earlier versions and receivers that only support mirroring
 show the same picture on both screens.
 
-You can connect or disconnect while playing. The game keeps the aspect
+With automatic routing, you can connect or disconnect while playing. The game keeps the aspect
 ratio it started with until you relaunch it.
 
 ## Saves on every device

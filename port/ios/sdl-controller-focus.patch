@@ -1,0 +1,22 @@
+--- a/src/video/uikit/SDL_uikitwindow.m
++++ b/src/video/uikit/SDL_uikitwindow.m
+@@ -242,8 +242,18 @@ void UIKit_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
+         SDL_VideoDisplay *display = SDL_GetVideoDisplayForWindow(window);
+         SDL_UIKitDisplayData *displaydata = (__bridge SDL_UIKitDisplayData *)display->internal;
+ #ifndef SDL_PLATFORM_VISIONOS
+-        if (displaydata.uiscreen == [UIScreen mainScreen])
++        bool focus = displaydata.uiscreen == [UIScreen mainScreen];
++#ifndef SDL_PLATFORM_TVOS
++        // The key game window can belong to the active application scene
++        // even when SDL's UIScreen differs from UIScreen.mainScreen.
++        UIWindowScene *scene = data.uiwindow.windowScene;
++        if (scene) {
++            focus = data.uiwindow.isKeyWindow && scene.activationState == UISceneActivationStateForegroundActive &&
++                    [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication];
++        }
++#endif
++        if (focus)
+ #endif
+         {
+             SDL_SetMouseFocus(window);
+             SDL_SetKeyboardFocus(window);

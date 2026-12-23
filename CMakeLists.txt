@@ -35,7 +35,7 @@ add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 # recomp_lift from the user's own install; see README.md).
 recomp_add_lifted(gtaiv_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET gtaiv_lifted)
-  add_executable(gtaiv src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp
+  add_executable(gtaiv src/main.cpp src/game_args.cpp src/language.cpp src/paul.cpp src/integrity.cpp src/diagnostics.cpp src/widescreen.cpp src/crt_math.cpp src/inflate.cpp
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
     src/pad_feedback.cpp
@@ -149,6 +149,13 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_now_playing_title_test tests/now_playing_title_test.cpp)
   target_include_directories(gtaiv_now_playing_title_test PRIVATE src)
   add_test(NAME now_playing_title COMMAND gtaiv_now_playing_title_test)
+  find_package(ZLIB)
+  if(ZLIB_FOUND)
+    add_executable(gtaiv_inflate_fast_test tests/inflate_fast_test.cpp)
+    target_include_directories(gtaiv_inflate_fast_test PRIVATE src)
+    target_link_libraries(gtaiv_inflate_fast_test PRIVATE ZLIB::ZLIB)
+    add_test(NAME inflate_fast COMMAND gtaiv_inflate_fast_test)
+  endif()
   add_executable(gtaiv_first_menu_test tests/first_menu_test.cpp)
   target_include_directories(gtaiv_first_menu_test PRIVATE src)
   add_test(NAME first_menu COMMAND gtaiv_first_menu_test)

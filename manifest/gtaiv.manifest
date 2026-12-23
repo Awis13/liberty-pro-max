@@ -63,6 +63,9 @@ replace 00454860 SimpleAllocator_Allocate
 
 replace 007BDD80 Frontend_SetState
 
+# The fast loop of the game's zlib, by hand (src/inflate.cpp, GTAIV_FAST_INFLATE).
+replace 004746D0 zlib_inflate_fast
+
 # The CRT's memmove and SSE2 math, run as the host's (src/crt_math.cpp).
 replace 00CF52B0 crt_memmove
 replace 00CF59F9 crt_cos

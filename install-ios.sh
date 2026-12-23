@@ -71,6 +71,10 @@ say "Build tools and the $kind's libraries"
 brew install xcodegen
 python3 -m venv out/venv && out/venv/bin/pip -q install pillow
 [[ -d out/apple/prefix-$p ]] || PLATFORMS=$p tools/apple_deps.sh
+# Refresh old iOS prefixes without rebuilding FFmpeg and the shader tools.
+if [[ $p == ios ]] && ! cmp -s port/ios/sdl-controller-focus.patch out/apple/prefix-ios/.sdl-controller-focus.patch; then
+  PLATFORMS=ios tools/apple_deps.sh --sdl-only
+fi
 
 say "Signing profile"
 # (A profile made before this device was registered does not list it, and

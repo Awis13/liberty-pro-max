@@ -11,6 +11,7 @@
 #   SPIRV-Cross           static, vulkan-sdk-1.4.363.0 (SPIR-V to Metal)
 # and fetches LLVM's Demangle sources (llvmorg-22.1.8) into
 # $GTAIV_APPLE_BUILD/src/llvm-demangle, which the build compiles itself.
+# Use --sdl-only to refresh SDL in an existing prefix.
 # Needs Xcode (DEVELOPER_DIR, or the selected one), CMake, Ninja, git, curl.
 # The presets `iphoneos` and `appletvos` (CMakePresets.json) then build the
 # game against them; they expect the default GTAIV_APPLE_BUILD, out/apple.
@@ -24,16 +25,18 @@ mkdir -p $src
 cd $src
 
 [[ -d SDL3-3.4.18 ]] || curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz | tar xz
-[[ -d ffmpeg-9.0.2 ]] || curl -fsSL https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz | tar xJ
-[[ -d glslang ]] || git clone -q --depth 1 --branch 16.6.0 https://github.com/KhronosGroup/glslang
-[[ -d spirv-cross ]] || git clone -q --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/SPIRV-Cross spirv-cross
-if [[ ! -d llvm-demangle ]]; then
-  mkdir llvm-demangle
-  for f in Demangle.cpp DLangDemangle.cpp ItaniumDemangle.cpp MicrosoftDemangle.cpp \
-           MicrosoftDemangleNodes.cpp RustDemangle.cpp; do
-    curl -fsSL -o llvm-demangle/$f \
-      https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-22.1.8/llvm/lib/Demangle/$f
-  done
+if [[ ${1:-} != --sdl-only ]]; then
+  [[ -d ffmpeg-9.0.2 ]] || curl -fsSL https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz | tar xJ
+  [[ -d glslang ]] || git clone -q --depth 1 --branch 16.6.0 https://github.com/KhronosGroup/glslang
+  [[ -d spirv-cross ]] || git clone -q --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/SPIRV-Cross spirv-cross
+  if [[ ! -d llvm-demangle ]]; then
+    mkdir llvm-demangle
+    for f in Demangle.cpp DLangDemangle.cpp ItaniumDemangle.cpp MicrosoftDemangle.cpp \
+             MicrosoftDemangleNodes.cpp RustDemangle.cpp; do
+      curl -fsSL -o llvm-demangle/$f \
+        https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-22.1.8/llvm/lib/Demangle/$f
+    done
+  fi
 fi
 
 for p in $platforms; do
@@ -50,9 +53,22 @@ for p in $platforms; do
                 -DCMAKE_OSX_DEPLOYMENT_TARGET=$target -DCMAKE_BUILD_TYPE=Release
                 -DCMAKE_INSTALL_PREFIX=$prefix)
   echo "== $p: SDL3"
+  if [[ $p == ios ]]; then
+    # SDL shares its source directory across platforms. The patch guards
+    # the iOS change and a reverse dry run detects a previous application.
+    focus=$here/port/ios/sdl-controller-focus.patch
+    if ! patch -d SDL3-3.4.18 -p1 -f -F0 -Rs --dry-run < "$focus" >/dev/null; then
+      patch -d SDL3-3.4.18 -p1 -f -F0 < "$focus"
+    fi
+  fi
   cmake -S SDL3-3.4.18 -B $w/deps-$p/sdl3 $cmake_common -DSDL_SHARED=ON -DSDL_STATIC=OFF \
         -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF > $w/deps-$p-sdl3.log
   cmake --build $w/deps-$p/sdl3 >> $w/deps-$p-sdl3.log && cmake --install $w/deps-$p/sdl3 > /dev/null
+
+  if [[ $p == ios ]]; then
+    cp "$focus" "$prefix/.sdl-controller-focus.patch"
+  fi
+  if [[ ${1:-} == --sdl-only ]]; then continue; fi
 
   echo "== $p: glslang, SPIRV-Cross"
   cmake -S glslang -B $w/deps-$p/glslang $cmake_common -DBUILD_SHARED_LIBS=OFF \

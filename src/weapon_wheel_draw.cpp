@@ -197,9 +197,11 @@ void Ring(Canvas& to, const Files& files, const View& view, float cx, float cy, 
       if (d < inner - 1 || d > outer + 2 * s + 1) continue;
       const float ring = band(d, outer, inner);
       const float turn = std::atan2(dx, -dy) / (2 * kPi) * kParts + kParts + 0.5f;
-      const int part = int(turn) % kParts;
-      const bool chosen = part == view.part;
-      if (!chosen) to.Put(x, y, kBlack, ring * (92 / 255.0f));
+      // The chosen part: how far inside its sides (in pixels along the circle).
+      const float off = std::remainder(turn - 0.5f - float(view.part), float(kParts));
+      const float inside = (0.5f - std::fabs(off)) * (2 * kPi / kParts) * d, chosen = edge(inside);
+      // (Some dark under its colour too, or a bright street washes it out.)
+      to.Put(x, y, kBlack, ring * (92 - 42 * chosen) / 255.0f);
       if (view.episode == 1 && files.scratches) {  // faint, as on that game's own HUD
         to.Put(x, y, kBlack, ring * Scratch(files.scratches, x + to.p.x + 0.5f, y + to.p.y + 0.5f, s) * (120 / 255.0f));
       }
@@ -207,10 +209,25 @@ void Ring(Canvas& to, const Files& files, const View& view, float cx, float cy, 
       // two parts.
       const float frac = turn - std::floor(turn);
       const float line = std::min(frac, 1 - frac) * (2 * kPi / kParts) * d;
-      if (chosen) to.Put(x, y, accent, ring * (105 / 255.0f));
+      to.Put(x, y, accent, ring * chosen * (120 / 255.0f));
       to.Put(x, y, {255, 255, 255}, ring * edge(1.5f * s - line) * (190 / 255.0f));
       to.Put(x, y, kBlack, band(d, outer + 2 * s, outer - s) * (150 / 255.0f));
-      if (chosen) to.Put(x, y, accent, band(d, outer + 2 * s, outer - 7 * s));
+      // Its edge ends with the lines beside it, not halfway across them.
+      to.Put(x, y, accent, band(d, outer + 2 * s, outer - 7 * s) * edge(inside + 1.5f * s));
+    }
+}
+
+// An arrow head, to the left (way -1) or right (way 1), its middle at x, y.
+void Arrow(Canvas& to, float x, float y, int way, float s) {
+  const float w = 5 * s, h = 11 * s, thick = 2.6f * s;
+  for (int v = int(y - h - 6 * s); v <= int(y + h + 6 * s); v++)
+    for (int u = int(x - w - 6 * s); u <= int(x + w + 6 * s); u++) {
+      // Its two strokes mirror each other: the distance from one is enough.
+      const float px = (u + 0.5f - x) * float(way) + w, py = std::fabs(v + 0.5f - y);
+      const float at = std::clamp((px * 2 * w + (h - py) * h) / (4 * w * w + h * h), 0.0f, 1.0f);
+      const float d = std::hypot(px - at * 2 * w, py - (1 - at) * h);
+      to.Put(u, v, kBlack, std::clamp(thick + 2 * s - d + 0.5f, 0.0f, 1.0f) * 0.8f);
+      to.Put(u, v, kWhite, std::clamp(thick - d + 0.5f, 0.0f, 1.0f));
     }
 }
 
@@ -230,7 +247,6 @@ Picture DrawWheel(const Files& files, const View& view, int w, int h) {
   Canvas to(left, top, 2 * half, 2 * half);
   const float cx = float(half), cy = float(half);
   Ring(to, files, view, cx, cy, outer, s);
-  const Colour accent = kAccent[std::clamp(view.episode, 0, 2)];
   for (int i = 0; i < kParts; i++) {
     if (view.weapon[i] < 0) continue;
     const Image* icon = IconOf(files, view.weapon[i]);
@@ -258,8 +274,8 @@ Picture DrawWheel(const Files& files, const View& view, int w, int h) {
   if (view.part == kHandPart && view.hand_of > 1) {
     Centred(to, files.font, std::to_string(view.hand_at) + " / " + std::to_string(view.hand_of), cx, cy - 62 * s, 30 * s,
             kWhite);
-    Centred(to, files.font, "<", cx - 52 * s, cy - 62 * s, 30 * s, accent);
-    Centred(to, files.font, ">", cx + 52 * s, cy - 62 * s, 30 * s, accent);
+    Arrow(to, cx - 54 * s, cy - 62 * s, -1, s);
+    Arrow(to, cx + 54 * s, cy - 62 * s, 1, s);
   }
   if (view.parachute) Icon(to, files.parachute, cx + 258 * s, cy + 250 * s, 60 * s, 58 * s);
   return std::move(to.p);
@@ -324,7 +340,7 @@ Picture DrawRadio(const Files& files, const RadioView& view, int w, int h) {
               uint8_t& o = to.p.rgba[(size_t(v) * size_t(to.p.w) + size_t(u)) * 4 + size_t(c)];
               o = uint8_t(o * (1 - in));
             }
-        to.Put(u, v, kBlack, in * (chosen ? 0.72f : 0.36f));
+        to.Put(u, v, kBlack, in * (chosen ? 0.88f : 0.36f));
         if (view.episode == 1 && files.scratches) {
           to.Put(u, v, kBlack, in * Scratch(files.scratches, u + to.p.x + 0.5f, v + to.p.y + 0.5f, s) * 0.4f);
         }

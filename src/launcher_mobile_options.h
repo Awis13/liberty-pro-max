@@ -7,10 +7,37 @@
 #include <string_view>
 
 namespace {
-NSString* const kIosResolutionKey = @"IosResolution";
+NSString* const kTVModeKey = @"IosTVMode";
+NSString* const kIosDeviceResolutionKey = @"IosResolution";
 NSString* const kIosFrameLimitKey = @"IosFrameLimit";
 NSString* const kTvResolutionKey = @"TvResolution";
 NSString* const kTvFrameLimitKey = @"TvFrameLimit";
+// The aspect/queue is picked at launch, while the external scene can
+// connect and disconnect independently throughout the game.
+struct IosDisplayPlan {
+  bool tvMode;
+  bool requestExternal;
+};
+inline IosDisplayPlan PlanIosDisplay(NSInteger choice, bool attached) {
+  // Both Auto (0) and the previous forced TV preference (2) require
+  // a receiver, even when the last session used the TV.
+  const bool allowExternal = choice != 1;
+  return {attached && allowExternal, allowExternal};
+}
+// The two visible choices when connected map to the existing saved values.
+// Going back to TV restores automatic routing when a receiver is present.
+inline NSInteger IosDisplaySegment(NSInteger choice) { return choice == 1 ? 0 : 1; }
+inline NSInteger IosDisplayChoice(NSInteger segment) { return segment == 0 ? 1 : 0; }
+
+inline NSArray* IosDisplayRows(bool connected, NSString* device, NSArray* local, NSArray* tv) {
+  if (!connected) return @[@[ @"Resolution", kIosDeviceResolutionKey, local ]];
+  return @[
+    @[ @"Display", kTVModeKey, @[ device, @"TV" ] ],
+    @[ [device stringByAppendingString:@" resolution"], kIosDeviceResolutionKey, local ],
+    @[ @"TV resolution", kTvResolutionKey, tv ],
+  ];
+}
+
 struct TvResolution { int w, h; };
 constexpr std::array<TvResolution,4> kTvResolutions = {{
     {1280,720}, {1600,900}, {1920,1080}, {3840,2160}
@@ -20,7 +47,7 @@ inline std::span<const TvResolution> TvResolutionChoices(std::string_view model)
   return std::span<const TvResolution>(kTvResolutions).first(
       model == "AppleTV18,1" ? kTvResolutions.size() : kTvResolutions.size() - 1);
 }
-inline NSString* MobileResolutionKey(bool tv) { return tv ? kTvResolutionKey : kIosResolutionKey; }
+inline NSString* MobileResolutionKey(bool tv) { return tv ? kTvResolutionKey : kIosDeviceResolutionKey; }
 inline NSString* MobileFrameLimitKey(bool tv) { return tv ? kTvFrameLimitKey : kIosFrameLimitKey; }
 // ios_push_game marks an interrupted or ongoing copy; installations made
 // by other tools remain compatible when the marker is absent.
@@ -77,7 +104,7 @@ inline void RegisterMobileDefaults(NSUserDefaults* d, bool tv) {
   if (tv) {
     [d registerDefaults:TvDefaults()];
     [d registerDefaults:@{kTvResolutionKey:@2,kTvFrameLimitKey:@3}];
-  } else [d registerDefaults:@{kIosResolutionKey:@1,kIosFrameLimitKey:@0}];
+  } else [d registerDefaults:@{kIosDeviceResolutionKey:@1,kIosFrameLimitKey:@0}];
 }
 inline int MobileFrameLimit(NSInteger choice, int refresh) {
   switch (std::clamp<NSInteger>(choice,0,3)) {

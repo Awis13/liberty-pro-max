@@ -37,6 +37,9 @@ thirds (the default), five sixths and full size: 1912×880 of 2868×1320,
 say. Play it with a controller or a keyboard: the touch controls are laid out
 for the iPad's screen and come out small on a phone.
 
+To play on a TV from either device, see
+[Playing on a TV from an iPhone or iPad](using.md#playing-on-a-tv-from-an-iphone-or-ipad).
+
 ## Apple TV (experimental)
 
 After the Mac install, with the Apple TV paired:

@@ -4,6 +4,31 @@
 
 On iPhone and iPad, Compile Shaders is the last Game option. It prepares missing recorded pipelines with a full-screen progress dialog and Cancel, and locks the launcher until compilation and archive writes finish. Progress separates shader-function work from a fixed pipeline total, completed work survives cancellation, and a ready cache disables the row. An empty cache asks you to play first. Metal HUD support is enabled only when Performance overlay is on. Enabling it after cache inspection may require relaunching the app.
 
+## Playing on a TV from an iPhone or iPad
+
+For AirPlay, open **Control Center → Screen Mirroring** and select your TV
+before pressing **Play**. Without a connected display, **Graphics** shows
+just the device's **Resolution** menu. On iPhone Duo, the available sizes
+follow the active screen as you fold or unfold the phone in the launcher.
+
+Once a TV connects, **Graphics → Display** lets you choose the device or
+the TV. The game uses the TV by default. Choosing the iPhone or iPad keeps
+rendering local, though Screen Mirroring can still show it on the TV.
+
+Both resolution menus stay editable while connected. The launcher saves
+them separately and restores the device resolution when you disconnect.
+TV resolution defaults to 1920×1080. TV mode queues fewer frames, though
+AirPlay and the TV can still add delay.
+
+On iOS and iPadOS 27 or later, when the system provides a separate display,
+the TV shows the game and the device keeps the touch controls. Look for
+**Playing on external display** on the device or `external Metal output`
+in `log.txt`. Earlier versions and receivers that only support mirroring
+show the same picture on both screens.
+
+With automatic routing, you can connect or disconnect while playing. The game keeps the aspect
+ratio it started with until you relaunch it.
+
 ## Saves on every device
 
 With iCloud Drive on, the iPad and the iPhone keep a copy of every save in

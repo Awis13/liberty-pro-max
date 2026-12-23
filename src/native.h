@@ -69,6 +69,17 @@ inline void XmmOut(Ctx& c, const V& x0, const V& x1, const V& x2, const V& x3, c
   const V* x[8] = {&x0, &x1, &x2, &x3, &x4, &x5, &x6, &x7};
   for (int i = 0; i < 8; i++) std::memcpy(c.xmm[i].data(), x[i], 16);
 }
+// Those of one register's lanes that may have changed since the context last held them.
+template <unsigned Lanes>
+inline void XmmPut(Ctx& c, int i, const V& x) {
+  uint8_t* to = reinterpret_cast<uint8_t*>(c.xmm[i].data());
+  if constexpr (Lanes == 15) {
+    std::memcpy(to, &x, 16);
+  } else {
+    for (unsigned k = 0; k < 4; k++)
+      if (Lanes >> k & 1) std::memcpy(to + 4 * k, &x.l[k], 4);
+  }
+}
 
 // CVTTSS2SI / CVTTPS2DQ: truncated, 0x80000000 for NaN and out of range.
 inline uint32_t CvttF2I(float f) {

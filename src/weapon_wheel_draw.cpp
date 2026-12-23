@@ -12,13 +12,25 @@ namespace {
 struct Colour {
   float r, g, b;
 };
-constexpr Colour kWhite = {235, 235, 235}, kGrey = {150, 150, 150}, kBlack = {0, 0, 0};
+constexpr Colour kWhite = {235, 235, 235}, kGrey = {150, 150, 150}, kLight = {205, 205, 205}, kBlack = {0, 0, 0};
 // The menus' own colours of each game.
 constexpr Colour kAccent[3] = {{240, 160, 0}, {170, 26, 28}, {215, 17, 110}};
 
 constexpr float kPi = 3.14159265f;
-constexpr float kCentreY = 0.412f, kOuter = 0.278f, kInner = 0.63f, kIconsAt = 0.815f;
+constexpr float kCentreY = 0.412f, kOuter = 0.278f, kInner = 0.63f;
 constexpr float kHalf = 0.365f;  // of the wheel's own picture
+
+// Where each part has its weapon (its middle, and the room it gets) and its
+// rounds (their middle and top), from the wheel's centre. A long weapon may
+// reach over the ring's edges, but not into the next part; the rounds stay on
+// the ring.
+struct Spot {
+  float x, y, w, h, rounds_x, rounds_y;
+};
+constexpr Spot kSpots[kParts] = {{0, -252, 130, 56, 0, -218},      {182, -186, 130, 54, 182, -152},
+                                 {245, -12, 210, 60, 245, 26},     {186, 152, 200, 52, 160, 180},
+                                 {0, 247, 160, 54, 0, 0},          {-186, 152, 200, 52, -160, 180},
+                                 {-245, -12, 210, 60, -245, 26},   {-182, -186, 110, 54, -182, -152}};
 
 struct Canvas {
   Picture p;
@@ -151,6 +163,21 @@ void Icon(Canvas& to, const Image& im, float x, float y, float w, float h, float
           {255, 255, 255}, alpha);
 }
 
+// How dark TLAD's scratches are (0..1) at a point of the screen, smoothly
+// between the sheet's texels.
+float Scratch(const Image& g, float x, float y, float s) {
+  const float u = x / (310 * s) * g.w - 0.5f, v = y / (310 * s) * g.h - 0.5f;
+  const int u0 = int(std::floor(u)), v0 = int(std::floor(v));
+  const float fu = u - u0, fv = v - v0;
+  auto at = [&](int a, int b) {
+    a = (a % g.w + g.w) % g.w;
+    b = (b % g.h + g.h) % g.h;
+    return float(g.rgba[(size_t(b) * size_t(g.w) + size_t(a)) * 4 + 3]);
+  };
+  return ((at(u0, v0) * (1 - fu) + at(u0 + 1, v0) * fu) * (1 - fv) +
+          (at(u0, v0 + 1) * (1 - fu) + at(u0 + 1, v0 + 1) * fu) * fv) / 255;
+}
+
 const Image* IconOf(const Files& files, int number) {
   const auto w = files.weapons.find(number);
   if (w == files.weapons.end()) return nullptr;
@@ -174,16 +201,14 @@ void Ring(Canvas& to, const Files& files, const View& view, float cx, float cy, 
       const bool chosen = part == view.part;
       if (!chosen) to.Put(x, y, kBlack, ring * (92 / 255.0f));
       if (view.episode == 1 && files.scratches) {  // faint, as on that game's own HUD
-        const Image& g = files.scratches;
-        const int u = int((x + to.p.x) / (310 * s) * g.w) % g.w, v = int((y + to.p.y) / (310 * s) * g.h) % g.h;
-        to.Put(x, y, kBlack, ring * g.rgba[(size_t(v) * size_t(g.w) + size_t(u)) * 4 + 3] / 255.0f * (120 / 255.0f));
+        to.Put(x, y, kBlack, ring * Scratch(files.scratches, x + to.p.x + 0.5f, y + to.p.y + 0.5f, s) * (120 / 255.0f));
       }
       // How far (in pixels along the circle) from the middle line between
       // two parts.
       const float frac = turn - std::floor(turn);
       const float line = std::min(frac, 1 - frac) * (2 * kPi / kParts) * d;
       if (chosen) to.Put(x, y, accent, ring * (105 / 255.0f));
-      else to.Put(x, y, {255, 255, 255}, ring * edge(1.5f * s - line) * (190 / 255.0f));
+      to.Put(x, y, {255, 255, 255}, ring * edge(1.5f * s - line) * (190 / 255.0f));
       to.Put(x, y, kBlack, band(d, outer + 2 * s, outer - s) * (150 / 255.0f));
       if (chosen) to.Put(x, y, accent, band(d, outer + 2 * s, outer - 7 * s));
     }
@@ -209,16 +234,16 @@ Picture DrawWheel(const Files& files, const View& view, int w, int h) {
   for (int i = 0; i < kParts; i++) {
     if (view.weapon[i] < 0) continue;
     const Image* icon = IconOf(files, view.weapon[i]);
-    const float a = i * 2 * kPi / kParts, at = outer * kIconsAt;
-    const float x = cx + at * std::sin(a), y = cy - at * std::cos(a);
-    const bool rounds = i != kHandPart;
-    if (icon) Icon(to, *icon, x, y, (icon == &files.fists ? 60 : i == kHandPart ? 190 : i == 7 ? 110 : 250) * s, 62 * s);
-    if (!rounds) continue;
+    const Spot& spot = kSpots[i];
+    if (icon) Icon(to, *icon, cx + spot.x * s, cy + spot.y * s, (icon == &files.fists ? 60 : spot.w) * s, spot.h * s);
+    if (i == kHandPart) continue;
     const std::string rest = std::to_string(view.ammo[i].rest);
     const std::string clip = view.ammo[i].clip >= 0 ? " /" + std::to_string(view.ammo[i].clip) : "";
     const float size = 27 * s, wide = Text(nullptr, files.font, rest + clip, 0, 0, size, kWhite);
-    const float after = Text(&to, files.font, rest, x - wide / 2, y + 38 * s, size, kWhite);
-    Text(&to, files.font, clip, x - wide / 2 + after, y + 38 * s, size, kGrey);
+    const float x = cx + spot.rounds_x * s - wide / 2, y = cy + spot.rounds_y * s;
+    const float after = Text(&to, files.font, rest, x, y, size, kWhite);
+    // (On the chosen part's colour the grey would hardly be read.)
+    Text(&to, files.font, clip, x + after, y, size, i == view.part ? kLight : kGrey);
   }
   const auto chosen = files.weapons.find(view.weapon[view.part]);
   if (chosen != files.weapons.end()) {
@@ -236,7 +261,7 @@ Picture DrawWheel(const Files& files, const View& view, int w, int h) {
     Centred(to, files.font, "<", cx - 52 * s, cy - 62 * s, 30 * s, accent);
     Centred(to, files.font, ">", cx + 52 * s, cy - 62 * s, 30 * s, accent);
   }
-  if (view.parachute) Icon(to, files.parachute, cx + outer * kIconsAt, cy + outer * kIconsAt, 60 * s, 58 * s);
+  if (view.parachute) Icon(to, files.parachute, cx + 258 * s, cy + 250 * s, 60 * s, 58 * s);
   return std::move(to.p);
 }
 
@@ -293,11 +318,15 @@ Picture DrawRadio(const Files& files, const RadioView& view, int w, int h) {
       for (int u = int(x - r - 2); u <= int(x + r + 2); u++) {
         const float dx = u + 0.5f - x, dy = v + 0.5f - y, d = std::hypot(dx, dy), in = edge(r - d);
         if (in <= 0) continue;
+        if (chosen)  // nothing of its neighbours shows through it
+          for (int c = 0; c < 4; c++)
+            if (u >= 0 && v >= 0 && u < to.p.w && v < to.p.h) {
+              uint8_t& o = to.p.rgba[(size_t(v) * size_t(to.p.w) + size_t(u)) * 4 + size_t(c)];
+              o = uint8_t(o * (1 - in));
+            }
         to.Put(u, v, kBlack, in * (chosen ? 0.72f : 0.36f));
         if (view.episode == 1 && files.scratches) {
-          const Image& g = files.scratches;
-          const int gu = int((u + to.p.x) / (310 * s) * g.w) % g.w, gv = int((v + to.p.y) / (310 * s) * g.h) % g.h;
-          to.Put(u, v, kBlack, in * g.rgba[(size_t(gv) * size_t(g.w) + size_t(gu)) * 4 + 3] / 255.0f * 0.4f);
+          to.Put(u, v, kBlack, in * Scratch(files.scratches, u + to.p.x + 0.5f, v + to.p.y + 0.5f, s) * 0.4f);
         }
         if (!i) {  // "Radio Off": a circle, struck through
           const float ro = r * 0.72f, thick = r * 0.085f;

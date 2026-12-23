@@ -7,7 +7,7 @@
 #include <string_view>
 
 namespace {
-NSString* const kIosResolutionKey = @"IosResolution";
+NSString* const kIosDeviceResolutionKey = @"IosResolution";
 NSString* const kIosFrameLimitKey = @"IosFrameLimit";
 NSString* const kTvResolutionKey = @"TvResolution";
 NSString* const kTvFrameLimitKey = @"TvFrameLimit";
@@ -30,7 +30,7 @@ inline std::span<const TvResolution> TvResolutionChoices(std::string_view model)
   return std::span<const TvResolution>(kTvResolutions).first(
       model == "AppleTV18,1" ? kTvResolutions.size() : kTvResolutions.size() - 1);
 }
-inline NSString* MobileResolutionKey(bool tv) { return tv ? kTvResolutionKey : kIosResolutionKey; }
+inline NSString* MobileResolutionKey(bool tv) { return tv ? kTvResolutionKey : kIosDeviceResolutionKey; }
 inline NSString* MobileFrameLimitKey(bool tv) { return tv ? kTvFrameLimitKey : kIosFrameLimitKey; }
 // ios_push_game marks an interrupted or ongoing copy; installations made
 // by other tools remain compatible when the marker is absent.
@@ -87,7 +87,7 @@ inline void RegisterMobileDefaults(NSUserDefaults* d, bool tv) {
   if (tv) {
     [d registerDefaults:TvDefaults()];
     [d registerDefaults:@{kTvResolutionKey:@2,kTvFrameLimitKey:@3}];
-  } else [d registerDefaults:@{kIosResolutionKey:@1,kIosFrameLimitKey:@0}];
+  } else [d registerDefaults:@{kIosDeviceResolutionKey:@1,kIosFrameLimitKey:@0}];
 }
 inline int MobileFrameLimit(NSInteger choice, int refresh) {
   switch (std::clamp<NSInteger>(choice,0,3)) {

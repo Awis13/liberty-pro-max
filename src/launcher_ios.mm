@@ -694,7 +694,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     // The defaults here: the second resolution (two thirds of the
     // device's screen) at 60, SMAA (TAA costs the GPU
     // time a 60 fps frame lacks here), the rest as on the Mac.
-    [d registerDefaults:@{kIosResolutionKey : @1, kTvResolutionKey : @2, kIosFrameLimitKey : @0}];
+    [d registerDefaults:@{kIosDeviceResolutionKey : @1, kTvResolutionKey : @2, kIosFrameLimitKey : @0}];
     if (![d objectForKey:@"IosDefaultsV1"]) {
       [d setInteger:1 forKey:kAntiAliasingKey];
       [d setBool:NO forKey:kHudKey];
@@ -745,17 +745,18 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
 #endif
     const auto display = PlanIosDisplay([d integerForKey:kTVModeKey], available, HasMirror());
     g_tvMode = display.tvMode;
-    window.hidden = YES;
-    window.rootViewController = nil;
-
-    ApplyOptions(d);
-    ApplyLauncherLanguage(d);
+    NSString* const kIosResolutionKey = MobileResolutionKey(g_tvMode);
     // Auto registers even without a receiver so hot-plug works during play.
     setenv("RECOMP_EXTERNAL_DISPLAY", display.requestExternal ? "1" : "0", 1);
     if (g_tvMode) {
       setenv("RECOMP_DRAWABLES", "2", 1);
       setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
     }
+    window.hidden = YES;
+    window.rootViewController = nil;
+
+    ApplyOptions(d);
+    ApplyLauncherLanguage(d);
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a
     // frame wait for the display's next refresh (there is no tearing to
@@ -767,7 +768,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     const int limit = FrameLimit([d integerForKey:kIosFrameLimitKey]);
     if (limit) setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
     const auto& resolutions = Resolutions();
-    const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:MobileResolutionKey(g_tvMode)], 0, NSInteger(resolutions.size()) - 1)];
+    const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, NSInteger(resolutions.size()) - 1)];
     *launcher_args = {"-width", std::to_string(r.w), "-height", std::to_string(r.h)};
 #endif
   }

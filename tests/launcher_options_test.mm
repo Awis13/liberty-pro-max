@@ -34,7 +34,7 @@ const Fix* Find(NSString* key) {
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"WeaponWheel", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);

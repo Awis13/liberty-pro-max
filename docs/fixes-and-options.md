@@ -117,6 +117,22 @@ comes in the game's language and font; the DJs, the adverts and the talk
 stations show nothing. `GTAIV_NOW_PLAYING_LOG=1` logs each track id read and
 its text.
 
+**Weapon and radio wheel** (experimental, off by default, on the Extras
+tab; GTA IV and both episodes): on foot, hold LB / L1 or Tab and point at a
+weapon with the right stick or the mouse; letting go takes it in hand. In a
+vehicle, hold d-pad left or Q for the radio stations; one rested on for a
+second is tuned in, "Radio Off" is at the bottom. Meanwhile the game runs at a
+fifth of its speed (`GTAIV_WEAPON_WHEEL_SLOW`, in percent) behind a blurred
+picture, and the world, engines included, sounds quieter, duller and deeper;
+your radio stays as it is. A short press stays the game's own, but for Tab in IV and TBoGT,
+where it puts the weapon away and takes it out again. Icons, logos, typeface
+and sounds are read from your game, a mod's where one is installed; the bars
+for damage, accuracy and range come from `WeaponInfo.xml`. The controller gives
+a short rumble at each change of the selection. The player also changes weapons
+faster, with the wheel or without: the animations that put one away and draw the
+next run at 225% (`GTAIV_WEAPON_SWAP_SPEED`, in percent; 100 is the game's own
+speed), and the next is drawn as soon as the hand is free. Not in LAN play.
+
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes
 its sound into six channels, as it does on a PC with a surround system: a
@@ -141,7 +157,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-116 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+117 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -301,6 +317,7 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |
 | Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder) | off |
 | Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes | off |
+| Weapon and radio wheel (experimental), in GTA IV, The Lost and Damned and The Ballad of Gay Tony: hold LB / L1 or Tab on foot, d-pad left or Q in a vehicle, and pick with the right stick or the mouse; a short press works as before; weapon changes are faster | off |
 | DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted | off |
 | Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods | on |
 | Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100) | off |

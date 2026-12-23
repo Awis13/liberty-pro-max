@@ -429,7 +429,7 @@ class Walk:
             self.ret_fd.add(self.fd)
             self.spill_x87()  # a float result, or values the caller left
             nret = int(seq[i + 2][2], 0) if seq[i + 2][2] else 0
-            E(f'  c.eax = eax; c.ecx = ecx; c.edx = edx; c.esp += {4 + nret}u; XmmOut(c, X0, X1, X2, X3, X4, X5, X6, X7); return;')
+            E(f'  @out eax ecx edx@ c.esp += {4 + nret}u; return;')
             self.skip = 2
         elif mn == 'ret':
             self.ret_fd.add(self.fd)
@@ -439,10 +439,9 @@ class Walk:
             if local:
                 if self.sd != 0:
                     fail(a, 'ret with a frame')
-                E(f'  c.eax = eax; c.ecx = ecx; c.edx = edx; c.esp += {4 + nret}u; XmmOut(c, X0, X1, X2, X3, X4, X5, X6, X7); return;')
+                E(f'  @out eax ecx edx@ c.esp += {4 + nret}u; return;')
             else:
-                E('  c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.ebp = ebp; c.esi = esi; c.edi = edi;')
-                E(f'  c.esp = esp + {4 + nret}u; XmmOut(c, X0, X1, X2, X3, X4, X5, X6, X7); return;')
+                E(f'  @out eax ecx edx ebx ebp esi edi@ c.esp = esp + {4 + nret}u; return;')
         elif mn == 'call':
             self.spill_x87()
             ret = seq[i + 1][0] if i + 1 < len(seq) else a + 5
@@ -451,8 +450,7 @@ class Walk:
                 E(f'  {{ const uint32_t t = {target}; esp -= 4; Wr<uint32_t>(esp, {ret:#x}u); calltarget = t; }}')
             else:
                 E(f'  esp -= 4; Wr<uint32_t>(esp, {ret:#x}u);')
-            E('  c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;')
-            E('  XmmOut(c, X0, X1, X2, X3, X4, X5, X6, X7);')
+            E('  @out eax ecx edx ebx esp ebp esi edi@')
             if IMM.match(o[0]):
                 t = int(o[0], 16)
                 self.decl.add(t)
@@ -463,8 +461,7 @@ class Walk:
             else:
                 E(f'  CALL_INDIRECT(calltarget, {a:#x}u);')
                 self.last_call = None
-            E('  eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;')
-            E('  XmmIn(c, X0, X1, X2, X3, X4, X5, X6, X7);')
+            E('  @in@')
             self.flags = None
             self.after_call = True
         elif local and mn == 'mov' and o == ['ebp', 'esp']:
@@ -986,8 +983,7 @@ class Walk:
             self.decl.add(t)
             if local:
                 fail(a, 'tail call in local mode')
-            self.E('  c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;')
-            self.E(f'  XmmOut(c, X0, X1, X2, X3, X4, X5, X6, X7); CALL_TAIL(f_{t:08X}, {t:#x}u); return;')
+            self.E(f'  @out eax ecx edx ebx esp ebp esi edi@ CALL_TAIL(f_{t:08X}, {t:#x}u); return;')
             return
         if not IMM.match(o[0]):  # a jump table
             if mn != 'jmp':
@@ -1008,6 +1004,66 @@ class Walk:
             return
         cond = self.cond(a, mn)
         self.E(f'  if ({cond}) goto L_{t:08X};')
+
+
+# Where other code goes on (a call, a return) the context takes over the registers. Only those that may have changed since
+# it last held them: all 16 at every call cost short functions more than their translation won. Loading them
+# again afterwards costs nothing where nothing reads them: the compiler leaves that out.
+GPR = '|'.join(R32)
+SETS = re.compile(rf'(?<![\w.])({GPR})(?: (?:[-+*/&|^]|<<|>>)?=(?!=)|\+\+|--)')
+SETS_X = re.compile(r'(?<![\w.])X(\d)(?: =(?!=)|\.l\[(\w+)\] (?:[-+*/&|^]|<<|>>)?=(?!=))|SetD\(X(\d), (\w+),')
+# Every way one is named; a new way is looked at first.
+KNOWN_X = re.compile(r'X\d(?:\.l\[| =(?!=))|(?<== )X\d(?=[,;])|(?<=[GS]etD\()X\d(?=,)|(?<=, )X\d(?=\);)')
+
+
+def changes(line):
+    """What a line changes: 32 bits for the lanes of X0..X7, eight for the integer registers."""
+    m = 0
+    for r in SETS.findall(line):
+        m |= 1 << 32 + R32.index(r)
+    for x, lane, d, half in SETS_X.findall(line):
+        if d:
+            m |= {'0': 3, '1': 12}.get(half, 15) << 4 * int(d)
+        else:
+            m |= (1 << int(lane) if lane.isdigit() else 15) << 4 * int(x)
+    if re.search(r'(?<!\w)X\d(?!\d)', KNOWN_X.sub('', line)) or re.search(r'(?<!Wr<V>)\((?:[^()]|\([^()]*\))*, X\d\);', line):
+        fail(start, f'what does this change: {line.strip()}')
+    return m
+
+
+def lean(lines):
+    at = {}  # label -> what may have changed on some way there
+    while True:
+        before, now, live, out = dict(at), 0, True, []
+        for l in lines:
+            if l.startswith('L_'):
+                k = l[2:10]
+                now = (now if live else 0) | at.get(k, 0)
+                at[k], live = now, True
+                out.append(l)
+                continue
+            if l.lstrip().startswith('//'):
+                out.append(l)
+                continue
+            for k in re.findall(r'goto L_(\w{8});', l):
+                at[k] = at.get(k, 0) | now
+            m = re.match(r'^  @(out|in)([^@]*)@(.*)$', l)
+            if not m:
+                now |= changes(l)
+                out.append(l)
+            elif m[1] == 'in':
+                now = 0
+                out.append('  eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;')
+                out.append('  XmmIn(c, X0, X1, X2, X3, X4, X5, X6, X7);')
+            else:
+                s = [f'c.{r} = {r};' for r in m[2].split() if now >> 32 + R32.index(r) & 1]
+                s += [f'XmmPut<{now >> 4 * i & 15}>(c, {i}, X{i});' for i in range(8) if now >> 4 * i & 15]
+                if s or m[3]:
+                    out.append('  ' + ' '.join(s) + (m[3] if s else m[3].lstrip()))
+            if re.match(r'^  goto ', l) or l.endswith('return;') or '__builtin_trap()' in l:
+                live = False
+        if at == before:
+            return out
 
 
 # Labels' esp and flags from every path: tolerant passes until the flags'
@@ -1062,6 +1118,6 @@ print('  [[maybe_unused]] uint32_t T0, T1, T2, T3, T4, T5, T6, T7;  // x87 value
 print('  XmmIn(c, X0, X1, X2, X3, X4, X5, X6, X7);')
 print('  [[maybe_unused]] uint32_t res = 0, cl = 0, cr = 0, cu = 0, cv = 0, calltarget = 0;')
 print('  [[maybe_unused]] double fa = 0, fb = 0;  // a compare\'s operands')
-for l in w.lines:
+for l in lean(w.lines):
     print(l)
 print('}')

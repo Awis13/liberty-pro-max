@@ -13,8 +13,8 @@ struct Colour {
   float r, g, b;
 };
 constexpr Colour kWhite = {235, 235, 235}, kGrey = {150, 150, 150}, kLight = {205, 205, 205}, kBlack = {0, 0, 0};
-// The menus' own colours of each game.
-constexpr Colour kAccent[3] = {{240, 160, 0}, {118, 14, 16}, {131, 66, 148}};
+// The menus' own colours of each game (hudColor.dat).
+constexpr Colour kAccent[3] = {{240, 160, 0}, {118, 14, 16}, {215, 17, 110}};
 
 constexpr float kPi = 3.14159265f;
 constexpr float kCentreY = 0.412f, kOuter = 0.278f, kInner = 0.63f;
@@ -204,10 +204,11 @@ void Icon(Canvas& to, const Image& im, float x, float y, float w, float h, float
 // that run from its line over the map, from `kScratch` inwards, and those
 // around `kBetween`, between its two lines. The lines themselves are left out:
 // the wheel's edges are as wide as in the other games. How dark that picture
-// is (0..1) at a distance from its middle, in its own pixels, and in a
-// direction, smoothly between them.
+// is (0..1) at a distance from its middle, in the 256 pixels a side it has in
+// the game's own file, and in a direction, smoothly between them.
 constexpr float kScratch = 104, kBetween = 118, kRough = 0.85f;
 float Rough(const Image& g, float r, float angle) {
+  r *= float(g.w) / 256;
   const float u = r * std::sin(angle) + g.w * 0.5f - 0.5f, v = -r * std::cos(angle) + g.h * 0.5f - 0.5f;
   const int u0 = int(std::floor(u)), v0 = int(std::floor(v));
   const float fu = u - u0, fv = v - v0;
@@ -264,12 +265,12 @@ void Ring(Canvas& to, const Files& files, const View& view, int part, bool only,
       // Its edge ends with the lines beside it, not halfway across them.
       to.Put(x, y, accent, band(d, outer + 2 * s, outer - 7 * s) * edge(inside + 1.5f * s));
       // Over all of it the radar's scratches, from both edges into the ring,
-      // and, half as dark, in the chosen part's edge. (Twice around, and four
-      // times in that edge: they stay about as fine as on the radar.)
+      // and, half as dark, in the chosen part's edge. (Three times around,
+      // and four in that edge: they are about as fine as on the radar.)
       if (view.episode == 1 && files.rough) {
         const float angle = std::atan2(dx, -dy), in_edge = edge(d - (outer - 7 * s)) * edge(inside + 1.5f * s);
-        const float from_out = Rough(files.rough, kScratch - (outer - d) * 2 * kScratch / outer, 2 * angle);
-        const float from_in = Rough(files.rough, kScratch - (d - inner) * 2 * kScratch / inner, 2 * angle + 1);
+        const float from_out = Rough(files.rough, kScratch - (outer - d) * 3 * kScratch / outer, 3 * angle);
+        const float from_in = Rough(files.rough, kScratch - (d - inner) * 3 * kScratch / inner, 3 * angle + 1);
         const float on_edge = in_edge > 0 ? Rough(files.rough, kBetween + (outer - 2.5f * s - d) / (3 * s), 4 * angle) / 2 : 0;
         const float dark = std::max(from_out, from_in) * (1 - in_edge) + on_edge * in_edge;
         to.Put(x, y, kBlack, ring * dark * kRough);

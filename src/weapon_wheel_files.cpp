@@ -312,6 +312,49 @@ bool ReadFont(const std::string& dat_path, const std::string& wtd_path, Font* fo
   return true;
 }
 
+// How opaque a picture is, with 1024 pixels a side and crisp: the radar's 256
+// are blurred once drawn as large as the wheel. Smoothly between its pixels
+// (Catmull-Rom), then what stands out from around it made to stand out more.
+Image Finer(const Image& in) {
+  const int k = std::max(1, 1024 / in.w), w = in.w * k, h = in.h * k;
+  std::vector<float> side(size_t(w) * size_t(in.h)), fine(size_t(w) * size_t(h)), around(fine.size());
+  auto between = [&](int to, int count, auto&& at) {
+    const float x = (float(to) + 0.5f) / float(k) - 0.5f, f = x - std::floor(x);
+    const int i = int(std::floor(x));
+    auto p = [&](int n) { return float(at(std::clamp(i + n, 0, count - 1))); };
+    const float a = p(-1), b = p(0), c = p(1), d = p(2);
+    return b + 0.5f * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  };
+  for (int y = 0; y < in.h; y++)
+    for (int x = 0; x < w; x++)
+      side[size_t(y) * size_t(w) + size_t(x)] =
+          between(x, in.w, [&](int i) { return in.rgba[(size_t(y) * size_t(in.w) + size_t(i)) * 4 + 3]; });
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      fine[size_t(y) * size_t(w) + size_t(x)] =
+          between(y, in.h, [&](int i) { return side[size_t(i) * size_t(w) + size_t(x)]; });
+  // The mean around each, a pixel and a half of the picture's own to every side.
+  const int reach = k * 3 / 2;
+  auto mean = [&](const std::vector<float>& from, std::vector<float>* to, int lines, int count, size_t line, size_t step) {
+    for (int l = 0; l < lines; l++) {
+      auto at = [&](int i) { return from[size_t(l) * line + size_t(std::clamp(i, 0, count - 1)) * step]; };
+      float sum = 0;
+      for (int i = -reach; i <= reach; i++) sum += at(i);
+      for (int i = 0; i < count; i++) {
+        (*to)[size_t(l) * line + size_t(i) * step] = sum / float(2 * reach + 1);
+        sum += at(i + reach + 1) - at(i - reach);
+      }
+    }
+  };
+  std::vector<float> half(fine.size());
+  mean(fine, &half, h, w, size_t(w), 1);
+  mean(half, &around, w, h, 1, size_t(w));
+  Image out{w, h, std::vector<uint8_t>(fine.size() * 4)};
+  for (size_t i = 0; i < fine.size(); i++)
+    out.rgba[i * 4 + 3] = uint8_t(std::clamp(fine[i] + 0.7f * (fine[i] - around[i]), 0.0f, 255.0f));
+  return out;
+}
+
 }  // namespace
 
 bool IsGameKey(const uint8_t key[32]) {
@@ -371,7 +414,7 @@ std::shared_ptr<const Files> ReadFiles(int episode, const std::function<std::str
     if (Image im = Trim(hud["fist_icon"])) files->fists = Smaller(std::move(im));
     if (Image im = Trim(hud["throw_icon"])) files->thrown = Smaller(std::move(im));
     if (Image im = Trim(hud["parachute"])) files->parachute = Smaller(std::move(im));
-    if (episode == 1 && hud["radarringfront"]) files->rough = std::move(hud["radarringfront"]);
+    if (episode == 1 && hud["radarringfront"]) files->rough = Finer(hud["radarringfront"]);
   });
   // (Later ones over earlier ones, as the game has them.)
   for (const char* kind : {"colored", "noncolored", "colored_eflc", "noncolored_eflc"})

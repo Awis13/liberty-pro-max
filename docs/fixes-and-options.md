@@ -5,7 +5,8 @@ Apple TV now opens a remote-friendly launcher with Game, Graphics, Fixes and Ext
 The Mac's launcher has four tabs. **General**: the game folder, full screen
 (on a display with a notch, the screen below it, or the whole screen) or a
 window, vertical sync,
-a frame limit (off, 30, 40, 45, 50, 60, 72, 90 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
+a frame limit (off, 30, 40, 45, 50, 60, 72, 90 or 120 fps, or a number of
+your own from 15 to 999), anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
 Xbox 360's or the PS3's contrast), Auto HDR (off, subtle, balanced or
 vivid), the performance overlay,

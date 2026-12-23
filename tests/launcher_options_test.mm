@@ -120,6 +120,7 @@ void TestFrameLimit() {
   EXPECT([d integerForKey:kFrameLimitKey] == 0);
   const int want[] = {0, 30, 40, 45, 50, 60, 72, 90, 120};
   EXPECT(sizeof(kMacFrameLimits) / sizeof(kMacFrameLimits[0]) == sizeof(want) / sizeof(want[0]));
+  EXPECT(kMacCustomLimitIndex == 9);
   for (NSInteger i = 0; i < 9; ++i) {
     EXPECT(kMacFrameLimits[i] == want[i]);
     EXPECT(MacFrameLimitForMenuIndex(i) == want[i]);
@@ -137,7 +138,9 @@ void TestFrameLimit() {
     int limit;
     NSInteger index;
   } cases[] = {{0, 0, 0}, {1, 30, 1}, {2, 60, 5}, {3, 120, 8},
-               {-1, 0, 0}, {4, 120, 8}, {9, 120, 8}};
+               {-1, 0, 0}, {4, 120, 8}, {9, 120, 8}, {14, 120, 8}, {1000, 120, 8},
+               // Custom's numbers, stored as they were typed.
+               {15, 15, 9}, {59, 59, 9}, {100, 100, 9}, {144, 144, 9}, {999, 999, 9}};
   for (const auto& c : cases) {
     [d setInteger:c.stored forKey:kFrameLimitKey];
     unsetenv("GTAIV_FPS_LIMIT");
@@ -146,6 +149,22 @@ void TestFrameLimit() {
     EXPECT(c.limit ? got && std::string(got) == std::to_string(c.limit) : got == nullptr);
     EXPECT(MacFrameLimitIndex(c.stored) == c.index);
   }
+  // Every number Custom takes is stored, read back and used unchanged.
+  for (int fps = kCustomLimitMin; fps <= kCustomLimitMax; ++fps) {
+    EXPECT(MacFrameLimitForMenuIndex(kMacCustomLimitIndex, @(fps).stringValue) == fps);
+    EXPECT(MacFrameLimitValue(fps) == fps);
+  }
+  // So are other keyboards' digits (Arabic, Persian, Hindi, full width) and
+  // spaces around the number, as pasted text has.
+  for (NSString* text in @[ @"\u0666\u0660", @"\u06F6\u06F0", @"\u096C\u0966", @"\uFF16\uFF10", @" 60 ", @"60\n" ])
+    EXPECT(MacFrameLimitForMenuIndex(kMacCustomLimitIndex, text) == 60);
+  // No other text is taken; the menu's own entries don't look at it.
+  for (NSString* text in @[ @"", @" ", @"0", @"9", @"14", @"1000", @"-60", @"+60", @"60.5", @"6 0", @"60fps", @"4294967356",
+                            @"18446744073709551676" ]) {
+    EXPECT(MacFrameLimitForMenuIndex(kMacCustomLimitIndex, text) == 0);
+    EXPECT(MacFrameLimitForMenuIndex(5, text) == 60);
+  }
+  EXPECT(MacFrameLimitForMenuIndex(kMacCustomLimitIndex) == 0);
   [d removePersistentDomainForName:@"launcher_options_test.frame_limit"];
 }
 

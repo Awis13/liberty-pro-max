@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 
 #include "episode_files.h"
@@ -20,16 +21,20 @@ NSString* const kWindowKey = @"Windowed";
 NSString* const kTouchKey = @"TouchControls";
 NSString* const kOverNotchKey = @"FullScreenOverNotch";
 NSString* const kVsyncKey = @"VerticalSync";  // 0 the game's setting, 1 on, 2 off
-// The Mac's frame limit (the iPad has its own, launcher_ios.mm). New choices
-// are stored as fps; earlier versions stored the menu index instead.
+// The Mac's frame limit (the iPad has its own, launcher_ios.mm), stored as
+// fps: one of the menu's, or the number typed for its last entry, Custom.
+// Earlier versions stored the menu index instead.
 NSString* const kFrameLimitKey = @"FrameLimit";
 const int kMacFrameLimits[] = {0, 30, 40, 45, 50, 60, 72, 90, 120};
+constexpr NSInteger kMacCustomLimitIndex = std::size(kMacFrameLimits);
+// What Custom takes. Below 15 fps the game runs in slow motion: a frame moves
+// it on by 1/15 s at most. (0 to 3 are earlier versions' menu indices.)
+constexpr int kCustomLimitMin = 15, kCustomLimitMax = 999;
 inline int MacFrameLimitValue(NSInteger stored) {
   // Earlier versions stored 0 off, 1 for 30, 2 for 60 and 3 for 120.
   static const int kOldLimits[] = {0, 30, 60, 120};
   if (stored >= 0 && stored <= 3) return kOldLimits[stored];
-  for (int limit : kMacFrameLimits)
-    if (limit == stored) return limit;
+  if (stored >= kCustomLimitMin && stored <= kCustomLimitMax) return int(stored);
   // Earlier versions clamped stored values to their old menu range.
   return stored < 0 ? kOldLimits[0] : kOldLimits[3];
 }
@@ -40,11 +45,21 @@ inline NSInteger MacFrameLimitIndex(NSInteger stored) {
     if (choice == limit) return index;
     ++index;
   }
-  return 0;
+  return kMacCustomLimitIndex;
 }
-// Convert the popup's index to the fps value stored on Play.
-inline int MacFrameLimitForMenuIndex(NSInteger index) {
-  return kMacFrameLimits[index];
+// The typed number as fps, or 0 if it is not a whole number Custom takes. Not
+// every keyboard layout types 0-9 (macOS's Arabic one does not): any digits do.
+inline int ParseCustomLimit(NSString* text) {
+  text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSCharacterSet* others = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+  if ([text rangeOfCharacterFromSet:others].location != NSNotFound) return 0;
+  const NSInteger fps = text.integerValue;
+  return fps >= kCustomLimitMin && fps <= kCustomLimitMax ? int(fps) : 0;
+}
+// Convert the popup's index to the fps value stored on Play; Custom's is
+// the number typed (0 if it takes no such number).
+inline int MacFrameLimitForMenuIndex(NSInteger index, NSString* custom = nil) {
+  return index == kMacCustomLimitIndex ? ParseCustomLimit(custom) : kMacFrameLimits[index];
 }
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial

@@ -134,7 +134,8 @@ NSString* const kModsKey = @"Mods";
 NSString* const kNetLanKey = @"NetworkLAN";  // off: no network play at all
 NSString* const kNetNameKey = @"NetworkName";
 NSString* const kNetHostsKey = @"NetworkHosts";
-// Advanced: 0 the game's own, 1 high.
+// Advanced: 0 the game's own, 1 high. The sun's shadows also 2 balanced,
+// 3 performance (GTAIV_CASCADE_TILE_LIMIT, ff_shaders.cpp; the Mac's).
 NSString* const kShadowsKey = @"ShadowResolution";
 NSString* const kReflectionsKey = @"ReflectionResolution";
 // 0 off, 1 shadows, 2 reflections (and shadows); shown where the GPU
@@ -483,6 +484,12 @@ inline void ApplyLauncherHud(NSUserDefaults* d) {
   else unsetenv("MTL_HUD_ENABLED");
 }
 
+// The sun shadows' choice (kShadowsKey): the stored value if it is 0 to 3, else 0.
+inline NSInteger ShadowIndex(NSUserDefaults* d) {
+  const NSInteger v = [d integerForKey:kShadowsKey];
+  return v >= 0 && v <= 3 ? v : 0;
+}
+
 // The ray tracing choice (kRayTracingKey) as the game gets it and the
 // launchers show it (Off, Shadows, Reflections): the stored value if it is
 // one of 0 (off), 1 (shadows) and 2 (reflections), else 0.
@@ -546,8 +553,11 @@ void ApplyOptions(NSUserDefaults* d) {
   // cascades' atlas 8192x2048, 2048 and 1024 maps), the reflections (512
   // and 256).
   std::string boost;
-  if ([d integerForKey:kShadowsKey] == 1) boost += "8192x2048:2,2048x2048:2,1024x1024:2,";
+  const NSInteger shadows = ShadowIndex(d);
+  if (shadows == 1) boost += "8192x2048:2,2048x2048:2,1024x1024:2,";
   if ([d integerForKey:kReflectionsKey] == 1) boost += "512x512:2,256x256:2,";
+  if (shadows >= 2) setenv("GTAIV_CASCADE_TILE_LIMIT", shadows == 2 ? "1536" : "1024", 1);
+  else unsetenv("GTAIV_CASCADE_TILE_LIMIT");
   setenv("GTAIV_FAST_LOADING", [d boolForKey:kFastLoadingKey] ? "1" : "0", 1);
   const NSInteger fov = std::clamp<NSInteger>([d integerForKey:kFovKey], 0, 4);
   if (fov) setenv("GTAIV_FOV", std::to_string(fov * 5).c_str(), 1);

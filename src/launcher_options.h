@@ -520,24 +520,19 @@ void ApplyOptions(NSUserDefaults* d) {
   // The Metal renderer (its anti-aliasing, upscalers and fixes): without
   // GTAIV_GFX the runtime takes its generic SDL GPU path, much slower.
   setenv("GTAIV_GFX", "metal", 0);
-  static const char* const kScales[] = {"1.0", "0.67", "0.58", "0.5"};
-  const char* scale_str = kScales[std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)];
   switch ([d integerForKey:kAntiAliasingKey]) {
     case 1: setenv("RECOMP_UPSCALER", "smaa", 1); break;
     case 2:
     case 4: {
       // MetalFX upscales: the scene drawn at this share of the screen.
+      static const char* const kScales[] = {"1.0", "0.67", "0.58", "0.5"};
       setenv("RECOMP_UPSCALER", [d integerForKey:kAntiAliasingKey] == 4 ? "metalfx-spatial" : "metalfx", 1);
-      setenv("RECOMP_RENDER_SCALE", scale_str, 1);
+      setenv("RECOMP_RENDER_SCALE", kScales[std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)], 1);
       break;
     }
     case 3: setenv("RECOMP_UPSCALER", "taa", 1); break;
     default: unsetenv("RECOMP_UPSCALER"); break;
   }
-  // When MetalFX temporal ray denoiser is enabled with ray tracing, it also
-  // upscales from RECOMP_RENDER_SCALE to native output resolution.
-  if (RayTracingIndex(d) > 0 && [d boolForKey:kRtDenoiseKey])
-    setenv("RECOMP_RENDER_SCALE", scale_str, 1);
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);

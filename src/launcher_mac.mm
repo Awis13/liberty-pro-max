@@ -656,7 +656,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   // The folder the game reads its saves from (SGTA400 to SGTA414).
   NSButton* savesFolder = [NSButton buttonWithTitle:@"Open Saves Folder" target:self action:@selector(openSaves:)];
 
-  self.denoiseNote = [NSTextField labelWithString:@"Ray tracing uses MetalFX's denoiser & upscaler at the MetalFX resolution below."];
+  self.denoiseNote = [NSTextField labelWithString:@"The ray tracing denoiser takes its place, at full resolution."];
   self.denoiseNote.textColor = NSColor.secondaryLabelColor;
   self.denoiseNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
   NSGridView* grid = [NSGridView gridViewWithViews:@[
@@ -706,7 +706,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                       selected:std::clamp<NSInteger>([d integerForKey:kRtQualityKey], 0, 2)];
   self.rtQuality.target = self;
   self.rtQuality.action = @selector(advancedOptionChanged:);
-  self.rtDenoiser = [NSButton checkboxWithTitle:@"MetalFX temporal ray denoiser + upscaler (uses MetalFX resolution)"
+  self.rtDenoiser = [NSButton checkboxWithTitle:@"MetalFX ray tracing denoiser (replaces anti-aliasing; full resolution)"
                                          target:self
                                          action:@selector(rayTracingChanged:)];
   self.rtDenoiser.state = [d boolForKey:kRtDenoiseKey] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1016,11 +1016,11 @@ static NSString* DefaultPlayerName() {
   self.rtQuality.enabled = rtOn;
   self.rtDenoiser.enabled = rtOn && self.denoiser;
   const BOOL replaced = self.denoiser && rtOn && self.rtDenoiser.state == NSControlStateValueOn;
-  // MetalFX temporal ray denoiser now upscales too, so keep MetalFX resolution
-  // enabled while only Anti-aliasing & Sharpening yield.
+  // The denoiser draws the scene at full resolution, so the MetalFX
+  // resolution is off with it too.
   self.antialiasing.enabled = !replaced;
   const NSInteger aa = self.antialiasing.indexOfSelectedItem;
-  self.metalfxScale.enabled = replaced || aa == 2 || aa == 4;
+  self.metalfxScale.enabled = !replaced && (aa == 2 || aa == 4);
   self.sharpening.enabled = !replaced && SharpeningApplies(aa);
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
   if (!_applyingPreset && sender) [self.preset selectItemAtIndex:0];
@@ -1211,7 +1211,7 @@ static NSString* DefaultPlayerName() {
   const BOOL replaced = self.denoiser && self.rayTracing && self.rayTracing.indexOfSelectedItem > 0 &&
                         self.rtDenoiser.state == NSControlStateValueOn;
   const NSInteger aa = self.antialiasing.indexOfSelectedItem;
-  self.metalfxScale.enabled = replaced || aa == 2 || aa == 4;
+  self.metalfxScale.enabled = !replaced && (aa == 2 || aa == 4);
   self.sharpening.enabled = !replaced && SharpeningApplies(aa);
   if (!_applyingPreset && sender) [self.preset selectItemAtIndex:0];
 }

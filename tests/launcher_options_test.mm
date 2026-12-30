@@ -515,13 +515,13 @@ void TestLowLatencyFrameLimitsAndRtQuality() {
   EXPECT(std::string(std::getenv("GTAIV_RT_FORWARD_LIGHTS_HALF") ?: "") == "0");
   EXPECT(std::getenv("RECOMP_FOG") == nullptr);
 
-  // The denoiser's render scale.
-  [d setInteger:3 forKey:kAntiAliasingKey];  // TAA selected, but RT + denoiser active -> render scale still applies
+  // The denoiser draws at full resolution: it brings no render scale.
+  [d setInteger:3 forKey:kAntiAliasingKey];  // TAA
   [d setInteger:2 forKey:kRayTracingKey];
   [d setInteger:2 forKey:kMetalFXScaleKey];  // Balanced (0.58)
   unsetenv("RECOMP_RENDER_SCALE");
   ApplyOptions(d);
-  EXPECT(std::string(std::getenv("RECOMP_RENDER_SCALE") ?: "") == "0.58");
+  EXPECT(std::getenv("RECOMP_RENDER_SCALE") == nullptr);
 
   [d removePersistentDomainForName:suite];
 }

@@ -46,6 +46,11 @@ void TestExtras() {
   // The higher TLAD bike camera changes the stock camera: off.
   const Fix* bike = Find(@"TladBikeCamera");
   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
+  // The Steam sync needs the Mac's Steam client: off until turned on.
+  const Fix* steam = Find(@"SteamAchievements");
+  EXPECT(steam && steam->extra && !steam->on && !IpadExtraShown(*steam));
+  const Fix* notify = Find(@"SteamNotify");
+  EXPECT(notify && notify->extra && !notify->on && !IpadExtraShown(*notify));
   EXPECT(ExtraCount() == NSInteger(want.count));
   for (NSInteger i = 0; i < ExtraCount() && i < NSInteger(want.count); i++) {
     const Fix& f = ExtraAt(i);
@@ -106,6 +111,42 @@ void TestDefaults() {
     EXPECT(Find(k) != nullptr);
     EXPECT(Find(k) && !Find(k)->on);
   }
+}
+
+void TestFrameLimit() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.frame_limit"];
+  [d removePersistentDomainForName:@"launcher_options_test.frame_limit"];
+  RegisterDefaults(d);
+  EXPECT([d integerForKey:kFrameLimitKey] == 0);
+  const int want[] = {0, 30, 40, 45, 50, 60, 72, 90, 120};
+  EXPECT(sizeof(kMacFrameLimits) / sizeof(kMacFrameLimits[0]) == sizeof(want) / sizeof(want[0]));
+  for (NSInteger i = 0; i < 9; ++i) {
+    EXPECT(kMacFrameLimits[i] == want[i]);
+    EXPECT(MacFrameLimitForMenuIndex(i) == want[i]);
+    [d setInteger:want[i] forKey:kFrameLimitKey];
+    unsetenv("GTAIV_FPS_LIMIT");
+    ApplyOptions(d);
+    const char* got = std::getenv("GTAIV_FPS_LIMIT");
+    EXPECT(want[i] ? got && std::string(got) == std::to_string(want[i]) : got == nullptr);
+    EXPECT(MacFrameLimitIndex(want[i]) == i);
+  }
+  // The old menu indexes keep their meanings after the list grew.
+  // Unknown values keep the old clamping behavior as well.
+  const struct {
+    NSInteger stored;
+    int limit;
+    NSInteger index;
+  } cases[] = {{0, 0, 0}, {1, 30, 1}, {2, 60, 5}, {3, 120, 8},
+               {-1, 0, 0}, {4, 120, 8}, {9, 120, 8}};
+  for (const auto& c : cases) {
+    [d setInteger:c.stored forKey:kFrameLimitKey];
+    unsetenv("GTAIV_FPS_LIMIT");
+    ApplyOptions(d);
+    const char* got = std::getenv("GTAIV_FPS_LIMIT");
+    EXPECT(c.limit ? got && std::string(got) == std::to_string(c.limit) : got == nullptr);
+    EXPECT(MacFrameLimitIndex(c.stored) == c.index);
+  }
+  [d removePersistentDomainForName:@"launcher_options_test.frame_limit"];
 }
 
 // The Apple TV's own, over those: with no settings screen there, the
@@ -491,6 +532,7 @@ int main() {
     TestExtras();
     TestListsApart();
     TestDefaults();
+    TestFrameLimit();
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();

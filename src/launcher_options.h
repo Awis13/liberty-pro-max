@@ -51,10 +51,6 @@ NSString* const kLowLatencyKey = @"LowLatency";
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
 NSString* const kMetalFXScaleKey = @"MetalFXScale";  // 0 native, 1 quality, 2 balanced, 3 performance
-// MetalFX Dynamic Resolution Scaling (RECOMP_DRS_TARGET_FPS): 0 off, 1 target 60 fps, 2 target 120 fps.
-NSString* const kDrsTargetKey = @"MetalFXDynamicRes";
-// MetalFX Frame Interpolation (RECOMP_FRAME_GEN, macOS 26+): off by default.
-NSString* const kFrameGenKey = @"MetalFXFrameGen";
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
 NSString* const kTaaSharpeningKey = @"TaaSharpening";
@@ -472,7 +468,7 @@ NSString* ModsFolder() {
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kLowLatencyKey : @YES, kDrsTargetKey : @0, kFrameGenKey : @NO, kRtQualityKey : @1, kRtDenoiseKey : @NO, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kLowLatencyKey : @YES, kRtQualityKey : @1, kRtDenoiseKey : @NO, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -542,14 +538,6 @@ void ApplyOptions(NSUserDefaults* d) {
   // upscales from RECOMP_RENDER_SCALE to native output resolution.
   if (RayTracingIndex(d) > 0 && [d boolForKey:kRtDenoiseKey])
     setenv("RECOMP_RENDER_SCALE", scale_str, 1);
-  // MetalFX Dynamic Resolution Scaling target FPS.
-  switch (std::clamp<NSInteger>([d integerForKey:kDrsTargetKey], 0, 2)) {
-    case 1: setenv("RECOMP_DRS_TARGET_FPS", "60", 1); break;
-    case 2: setenv("RECOMP_DRS_TARGET_FPS", "120", 1); break;
-    default: unsetenv("RECOMP_DRS_TARGET_FPS"); break;
-  }
-  // MetalFX Frame Interpolation (macOS 26+).
-  setenv("RECOMP_FRAME_GEN", [d boolForKey:kFrameGenKey] ? "1" : "0", 1);
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);

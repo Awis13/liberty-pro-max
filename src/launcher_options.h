@@ -20,9 +20,32 @@ NSString* const kWindowKey = @"Windowed";
 NSString* const kTouchKey = @"TouchControls";
 NSString* const kOverNotchKey = @"FullScreenOverNotch";
 NSString* const kVsyncKey = @"VerticalSync";  // 0 the game's setting, 1 on, 2 off
-// The Mac's frame limit (the iPad has its own, launcher_ios.mm): 0 off, 1-3 an entry of kMacFrameLimits.
+// The Mac's frame limit (the iPad has its own, launcher_ios.mm). New choices
+// are stored as fps; earlier versions stored the menu index instead.
 NSString* const kFrameLimitKey = @"FrameLimit";
-const int kMacFrameLimits[] = {0, 30, 60, 120};
+const int kMacFrameLimits[] = {0, 30, 40, 45, 50, 60, 72, 90, 120};
+inline int MacFrameLimitValue(NSInteger stored) {
+  // Earlier versions stored 0 off, 1 for 30, 2 for 60 and 3 for 120.
+  static const int kOldLimits[] = {0, 30, 60, 120};
+  if (stored >= 0 && stored <= 3) return kOldLimits[stored];
+  for (int limit : kMacFrameLimits)
+    if (limit == stored) return limit;
+  // Earlier versions clamped stored values to their old menu range.
+  return stored < 0 ? kOldLimits[0] : kOldLimits[3];
+}
+inline NSInteger MacFrameLimitIndex(NSInteger stored) {
+  const int limit = MacFrameLimitValue(stored);
+  NSInteger index = 0;
+  for (int choice : kMacFrameLimits) {
+    if (choice == limit) return index;
+    ++index;
+  }
+  return 0;
+}
+// Convert the popup's index to the fps value stored on Play.
+inline int MacFrameLimitForMenuIndex(NSInteger index) {
+  return kMacFrameLimits[index];
+}
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
 NSString* const kMetalFXScaleKey = @"MetalFXScale";  // 0 native, 1 quality, 2 balanced, 3 performance
@@ -302,6 +325,8 @@ const Fix kFixes[] = {
     {@"PlayerFullDamage", "GTAIV_PLAYER_FULL_DAMAGE", @"Full damage: the player takes bullet damage ×3, explosion, fire and thrown object damage ×1.5", false, true},
     {@"Achievements", "GTAIV_ACHIEVEMENTS", @"Achievements (local)", false, true},
     {@"Trainer", "GTAIV_TRAINER", @"Trainer: F4 opens a menu (god mode, wanted level, cars, weather, teleport), F5 to F9 quick keys; achievements are not recorded while it is on (Mac)", false, true},
+    {@"SteamAchievements", "GTAIV_STEAM_ACHIEVEMENTS", @"Steam achievements (Mac): unlock them on your Steam account (needs the game on Steam and the Steam client open; unofficial, at your own risk)", false, true},
+    {@"SteamNotify", "GTAIV_STEAM_NOTIFY", @"Steam achievements: also show a macOS notification for each unlock (needs Steam achievements)", false, true},
 };
 
 // The options that need the extended shaders (Fix::hidden): not shown, as
@@ -336,7 +361,8 @@ inline const Fix& ShownFix(NSInteger row) {
 // and iPhone the system spatialises the game's stereo itself; main.cpp
 // keeps it off there whatever is stored).
 inline bool IpadExtraShown(const Fix& f) {
-  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"];
+  return f.extra && ![f.key isEqualToString:@"SpatialAudio"] && ![f.key isEqualToString:@"Trainer"] &&
+         ![f.key isEqualToString:@"SteamAchievements"] && ![f.key isEqualToString:@"SteamNotify"];
 }
 inline NSInteger ExtraCount() {
   NSInteger n = 0;
@@ -477,7 +503,7 @@ void ApplyOptions(NSUserDefaults* d) {
   }
   // At most this many frames a second (the runtime's limiter); off, the
   // variable is left as it is.
-  if (const int limit = kMacFrameLimits[std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)])
+  if (const int limit = MacFrameLimitValue([d integerForKey:kFrameLimitKey]))
     setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
   // The Metal renderer (its anti-aliasing, upscalers and fixes): without
   // GTAIV_GFX the runtime takes its generic SDL GPU path, much slower.

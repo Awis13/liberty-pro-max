@@ -35,7 +35,7 @@ For the iPad, the iPhone and the Apple TV, see [Install](#install).
 | | Mac | iPad and iPhone |
 |---|---|---|
 | **Renderer** | Metal, written for this port: drawing encoded on its own thread, geometry read in place from the game's memory, several frames in flight | the same |
-| **Frame rate** | about 125 fps indoors, 60–100 fps outdoors at 3440×1440, maximum settings, M3 Pro; no frame rate cap unless you set the launcher's frame limit (30, 60 or 120 fps) | 60 fps indoors, 45–60 outdoors at 1792×1344, iPad Air (M4) |
+| **Frame rate** | about 125 fps indoors, 60–100 fps outdoors at 3440×1440, maximum settings, M3 Pro; no frame rate cap unless you set the launcher's frame limit (30, 40, 45, 50, 60, 72, 90 or 120 fps) | 60 fps indoors, 45–60 outdoors at 1792×1344, iPad Air (M4) |
 | **Anti-aliasing** | TAA (default), SMAA, MetalFX temporal and SMAA + MetalFX spatial upscaling; TAA and MetalFX sharpened (AMD RCAS, off to high) | SMAA (default), TAA (sharpened as on the Mac) |
 | **Screens** | any resolution, ultrawide included, field of view, full screen as a macOS Space with Game Mode | 1536×1152 to 2732×2048 (iPhone: half to all of its own screen), field of view |
 | **Launcher** | a window with all options before the game | a settings screen with all options and **Play** |
@@ -53,8 +53,10 @@ iPad's touch controls are there too, but small on a phone).
 - **Your own GTA IV for PC, version 1.0.8.0**: the folder with `GTAIV.exe`
   (SHA-256 `3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f`)
   and the game's data next to it (`pc/`, `common/`, …). Only this file, as
-  Rockstar signed it, works: a changed or cracked exe does not. The Complete
-  Edition (1.2.0.x) is not supported.
+  Rockstar signed it, works: a changed or cracked exe does not. The Builder
+  also takes a Complete Edition (1.2.0.x) folder: it gets the 1.0.8.0
+  `GTAIV.exe` from Rockstar's Patch 8 installer
+  ([how](docs/install-mac.md#complete-edition-with-the-builder)).
 
   If you own the game on Steam, you can download this version from your own
   account with [DepotDownloader](https://github.com/SteamRE/DepotDownloader)
@@ -213,9 +215,13 @@ made with Live carries a checksum only Live can read; the port checks the
 save's own sum of its data instead ("Saves made with Games for Windows Live
 can be loaded (checked by their own sum)", on by default).
 
-Saves of the Complete Edition (1.2.0.x) do not load: some of their blocks
-are larger and this version of the game cannot read them. Where a download
-offers saves for several versions, take the one for 1.0.8.0.
+Saves of the Complete Edition (1.2.0.x) load too. Some of their blocks are
+larger than 1.0.8.0's, so the port converts the save when the game loads
+it; the file itself is not changed. Map blip names keep their first 29
+characters, and a character above code 255 is changed to another one. What
+the save holds for the three radio stations the Complete Edition added (how
+long each was listened to, and its state) is lost. A save of a different
+episode from the one being played is not converted.
 
 A save that does not load gives the game's message ("Load failed. Please
 check your hard drive and try again.") and, in `~/Library/Logs/gtaiv.log`,
@@ -350,8 +356,9 @@ before `install-ios.sh` to have them on the iPad, iPhone or Apple TV too.
 ## Fixes and options
 
 The Mac's launcher has three tabs. **General**: the game folder, full screen
-or a window (on a display with a notch, also the whole screen), vertical sync,
-a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
+(on a display with a notch, the screen below it, or the whole screen) or a
+window, vertical sync,
+a frame limit (off, 30, 40, 45, 50, 60, 72, 90 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
 Xbox 360's or the PS3's contrast), the performance overlay,
 skipping the logo screens, continuing the last save, the game's language,

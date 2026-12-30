@@ -586,8 +586,11 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                   selected:std::clamp<NSInteger>([d integerForKey:kVsyncKey], 0, 2)];
   self.vsync.target = self;
   self.vsync.action = @selector(generalOptionChanged:);
-  self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"60 fps", @"120 fps", @"144 fps", @"240 fps" ]
-                       selected:std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 5)];
+  self.frameLimit = [self popup:@[
+    @"Off", @"30 fps", @"40 fps", @"45 fps", @"50 fps", @"60 fps", @"72 fps", @"90 fps", @"120 fps", @"144 fps",
+    @"240 fps"
+  ]
+                       selected:MacFrameLimitIndex([d integerForKey:kFrameLimitKey])];
   self.frameLimit.target = self;
   self.frameLimit.action = @selector(generalOptionChanged:);
   self.lowLatency = [NSButton checkboxWithTitle:@"Low-latency frame pacing (reduces input and audio lag)"
@@ -1174,7 +1177,7 @@ static NSString* DefaultPlayerName() {
   Store(d, kWindowKey, @(self.display.indexOfSelectedItem == 1));
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
-  Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
+  Store(d, kFrameLimitKey, @(MacFrameLimitForMenuIndex(self.frameLimit.indexOfSelectedItem)));
   Store(d, kLowLatencyKey, @(self.lowLatency.state == NSControlStateValueOn));
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));

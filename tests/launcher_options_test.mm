@@ -118,9 +118,9 @@ void TestFrameLimit() {
   [d removePersistentDomainForName:@"launcher_options_test.frame_limit"];
   RegisterDefaults(d);
   EXPECT([d integerForKey:kFrameLimitKey] == 0);
-  const int want[] = {0, 30, 40, 45, 50, 60, 72, 90, 120};
+  const int want[] = {0, 30, 40, 45, 50, 60, 72, 90, 120, 144, 240};
   EXPECT(sizeof(kMacFrameLimits) / sizeof(kMacFrameLimits[0]) == sizeof(want) / sizeof(want[0]));
-  for (NSInteger i = 0; i < 9; ++i) {
+  for (NSInteger i = 0; i < 11; ++i) {
     EXPECT(kMacFrameLimits[i] == want[i]);
     EXPECT(MacFrameLimitForMenuIndex(i) == want[i]);
     [d setInteger:want[i] forKey:kFrameLimitKey];
@@ -463,6 +463,67 @@ void TestBloomOwnership() {
   [d removeVolatileDomainForName:NSArgumentDomain];
 }
 
+void TestLowLatencyFrameLimitsAndRtQuality() {
+  NSString* suite = @"launcher_options_test.perf_rt";
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
+  [d removePersistentDomainForName:suite];
+  RegisterDefaults(d);
+
+  // Defaults: low latency OFF, RT quality Balanced (1), RT denoiser OFF.
+  EXPECT(![d boolForKey:kLowLatencyKey]);
+  EXPECT([d integerForKey:kRtQualityKey] == 1);
+  EXPECT(![d boolForKey:kRtDenoiseKey]);
+
+  unsetenv("RECOMP_LOW_LATENCY");
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_LOW_LATENCY") == nullptr);
+  EXPECT(std::string(std::getenv("GTAIV_RT_BOUNCE") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_RT_OCCLUSION") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_RT_FORWARD_LIGHTS_HALF") ?: "") == "0");
+  EXPECT(std::getenv("RECOMP_FOG") == nullptr);
+  EXPECT(std::string(std::getenv("GTAIV_RT_DENOISE") ?: "") == "0");
+
+  // Extended frame limits: 144 and 240 fps; an unknown value is still 120.
+  [d setInteger:144 forKey:kFrameLimitKey];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_FPS_LIMIT") ?: "") == "144");
+  [d setInteger:240 forKey:kFrameLimitKey];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_FPS_LIMIT") ?: "") == "240");
+  [d setInteger:99 forKey:kFrameLimitKey];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_FPS_LIMIT") ?: "") == "120");
+
+  // Low latency ON + RT Performance (0) + Denoiser ON.
+  [d setBool:YES forKey:kLowLatencyKey];
+  [d setInteger:0 forKey:kRtQualityKey];
+  [d setBool:YES forKey:kRtDenoiseKey];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("RECOMP_LOW_LATENCY") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_RT_BOUNCE") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_RT_OCCLUSION") ?: "") == "0");
+  EXPECT(std::string(std::getenv("GTAIV_RT_FORWARD_LIGHTS_HALF") ?: "") == "1");
+  EXPECT(std::getenv("RECOMP_FOG") && std::string(std::getenv("RECOMP_FOG")).empty());
+  EXPECT(std::string(std::getenv("GTAIV_RT_DENOISE") ?: "") == "1");
+
+  // RT Quality (2) enables RT occlusion and unsets RECOMP_FOG override.
+  [d setInteger:2 forKey:kRtQualityKey];
+  ApplyOptions(d);
+  EXPECT(std::string(std::getenv("GTAIV_RT_BOUNCE") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_RT_OCCLUSION") ?: "") == "1");
+  EXPECT(std::string(std::getenv("GTAIV_RT_FORWARD_LIGHTS_HALF") ?: "") == "0");
+  EXPECT(std::getenv("RECOMP_FOG") == nullptr);
+
+  // The denoiser draws at full resolution: it brings no render scale.
+  [d setInteger:3 forKey:kAntiAliasingKey];  // TAA
+  [d setInteger:2 forKey:kRayTracingKey];
+  [d setInteger:2 forKey:kMetalFXScaleKey];  // Balanced (0.58)
+  unsetenv("RECOMP_RENDER_SCALE");
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_RENDER_SCALE") == nullptr);
+
+  [d removePersistentDomainForName:suite];
+}
 }  // namespace
 
 int main() {
@@ -491,6 +552,7 @@ int main() {
     TestTvDefaults();
     TestLauncherLanguage();
     TestRayTracing();
+    TestLowLatencyFrameLimitsAndRtQuality();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");

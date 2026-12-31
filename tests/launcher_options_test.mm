@@ -469,14 +469,14 @@ void TestLowLatencyFrameLimitsAndRtQuality() {
   [d removePersistentDomainForName:suite];
   RegisterDefaults(d);
 
-  // Defaults: low latency ON, RT quality Balanced (1), RT denoiser OFF.
-  EXPECT([d boolForKey:kLowLatencyKey]);
+  // Defaults: low latency OFF, RT quality Balanced (1), RT denoiser OFF.
+  EXPECT(![d boolForKey:kLowLatencyKey]);
   EXPECT([d integerForKey:kRtQualityKey] == 1);
   EXPECT(![d boolForKey:kRtDenoiseKey]);
 
+  unsetenv("RECOMP_LOW_LATENCY");
   ApplyOptions(d);
-  EXPECT(std::string(std::getenv("RECOMP_LOW_LATENCY") ?: "") == "1");
-  EXPECT(std::string(std::getenv("GTAIV_LOW_LATENCY") ?: "") == "1");
+  EXPECT(std::getenv("RECOMP_LOW_LATENCY") == nullptr);
   EXPECT(std::string(std::getenv("GTAIV_RT_BOUNCE") ?: "") == "1");
   EXPECT(std::string(std::getenv("GTAIV_RT_OCCLUSION") ?: "") == "0");
   EXPECT(std::string(std::getenv("GTAIV_RT_FORWARD_LIGHTS_HALF") ?: "") == "0");
@@ -494,13 +494,12 @@ void TestLowLatencyFrameLimitsAndRtQuality() {
   ApplyOptions(d);
   EXPECT(std::string(std::getenv("GTAIV_FPS_LIMIT") ?: "") == "120");
 
-  // Low latency OFF + RT Performance (0) + Denoiser ON.
-  [d setBool:NO forKey:kLowLatencyKey];
+  // Low latency ON + RT Performance (0) + Denoiser ON.
+  [d setBool:YES forKey:kLowLatencyKey];
   [d setInteger:0 forKey:kRtQualityKey];
   [d setBool:YES forKey:kRtDenoiseKey];
   ApplyOptions(d);
-  EXPECT(std::string(std::getenv("RECOMP_LOW_LATENCY") ?: "") == "0");
-  EXPECT(std::string(std::getenv("GTAIV_LOW_LATENCY") ?: "") == "0");
+  EXPECT(std::string(std::getenv("RECOMP_LOW_LATENCY") ?: "") == "1");
   EXPECT(std::string(std::getenv("GTAIV_RT_BOUNCE") ?: "") == "0");
   EXPECT(std::string(std::getenv("GTAIV_RT_OCCLUSION") ?: "") == "0");
   EXPECT(std::string(std::getenv("GTAIV_RT_FORWARD_LIGHTS_HALF") ?: "") == "1");

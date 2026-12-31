@@ -590,7 +590,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                        selected:MacFrameLimitIndex([d integerForKey:kFrameLimitKey])];
   self.frameLimit.target = self;
   self.frameLimit.action = @selector(generalOptionChanged:);
-  self.lowLatency = [NSButton checkboxWithTitle:@"Low-latency frame pacing (reduces input and audio lag)"
+  self.lowLatency = [NSButton checkboxWithTitle:@"Low-latency frame pacing (experimental)"
                                          target:self
                                          action:@selector(generalOptionChanged:)];
   self.lowLatency.state = [d boolForKey:kLowLatencyKey] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1051,7 +1051,7 @@ static NSString* DefaultPlayerName() {
     case 1:  // Max FPS
       [self.vsync selectItemAtIndex:2];        // Off
       [self.frameLimit selectItemAtIndex:0];   // Off
-      self.lowLatency.state = NSControlStateValueOn;
+      self.lowLatency.state = NSControlStateValueOff;
       [self.antialiasing selectItemAtIndex:4]; // SMAA + MetalFX spatial
       [self.metalfxScale selectItemAtIndex:3]; // Performance (50%)
       [self.sharpening selectItemAtIndex:2];   // Medium
@@ -1066,7 +1066,7 @@ static NSString* DefaultPlayerName() {
     case 2:  // Balanced
       [self.vsync selectItemAtIndex:1];        // On
       [self.frameLimit selectItemAtIndex:0];   // Off
-      self.lowLatency.state = NSControlStateValueOn;
+      self.lowLatency.state = NSControlStateValueOff;
       [self.antialiasing selectItemAtIndex:3]; // TAA
       [self.metalfxScale selectItemAtIndex:1]; // Quality (67%)
       [self.sharpening selectItemAtIndex:2];   // Medium
@@ -1081,7 +1081,7 @@ static NSString* DefaultPlayerName() {
     case 3:  // Visuals
       [self.vsync selectItemAtIndex:1];        // On
       [self.frameLimit selectItemAtIndex:0];   // Off
-      self.lowLatency.state = NSControlStateValueOn;
+      self.lowLatency.state = NSControlStateValueOff;
       [self.antialiasing selectItemAtIndex:2]; // MetalFX temporal
       [self.metalfxScale selectItemAtIndex:0]; // Native (100%)
       [self.sharpening selectItemAtIndex:2];   // Medium
@@ -1096,7 +1096,7 @@ static NSString* DefaultPlayerName() {
     case 4:  // Visuals + Ray Tracing
       [self.vsync selectItemAtIndex:1];        // On
       [self.frameLimit selectItemAtIndex:0];   // Off
-      self.lowLatency.state = NSControlStateValueOn;
+      self.lowLatency.state = NSControlStateValueOff;
       [self.antialiasing selectItemAtIndex:2]; // MetalFX temporal
       [self.metalfxScale selectItemAtIndex:1]; // Quality (67%)
       [self.sharpening selectItemAtIndex:2];   // Medium

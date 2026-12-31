@@ -46,7 +46,7 @@ inline NSInteger MacFrameLimitIndex(NSInteger stored) {
 inline int MacFrameLimitForMenuIndex(NSInteger index) {
   return kMacFrameLimits[index];
 }
-// Low-latency frame pacing (RECOMP_LOW_LATENCY / GTAIV_LOW_LATENCY): on by default.
+// Low-latency frame pacing (RECOMP_LOW_LATENCY): off by default.
 NSString* const kLowLatencyKey = @"LowLatency";
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
@@ -468,7 +468,7 @@ NSString* ModsFolder() {
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kLowLatencyKey : @YES, kRtQualityKey : @1, kRtDenoiseKey : @NO, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kRtQualityKey : @1, kRtDenoiseKey : @NO, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -512,11 +512,8 @@ void ApplyOptions(NSUserDefaults* d) {
   // variable is left as it is.
   if (const int limit = MacFrameLimitValue([d integerForKey:kFrameLimitKey]))
     setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
-  // Low-latency pacing (Metal Reflex-style JIT pacing + main-thread pacer +
-  // 5 ms audio mixer period).
-  const char* low_lat = [d boolForKey:kLowLatencyKey] ? "1" : "0";
-  setenv("RECOMP_LOW_LATENCY", low_lat, 1);
-  setenv("GTAIV_LOW_LATENCY", low_lat, 1);
+  // Low-latency pacing. Off: a value from the shell is left as it is.
+  if ([d boolForKey:kLowLatencyKey]) setenv("RECOMP_LOW_LATENCY", "1", 1);
   // The Metal renderer (its anti-aliasing, upscalers and fixes): without
   // GTAIV_GFX the runtime takes its generic SDL GPU path, much slower.
   setenv("GTAIV_GFX", "metal", 0);

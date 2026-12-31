@@ -42,6 +42,28 @@ inline NSString* TailLines(NSString* text, NSUInteger maxLines) {
   return [slice componentsJoinedByString:@"\n"];
 }
 
+// The log's text. A byte that is not UTF-8 (a file name of a mod) must not
+// lose the whole log: it is then read as Latin-1.
+inline NSString* ReadLog(NSString* path) {
+  NSData* data = [NSData dataWithContentsOfFile:path];
+  if (!data) return nil;
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+             ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+}
+
+// The save sync names the other device, often after the player ("Jane Doe's
+// MacBook Air"): "save cloud: <save> from iCloud (<device>)" and
+// "save sync: <save> from <device>".
+inline NSString* RedactDevices(NSString* text) {
+  for (NSString* line in @[ @"(?m)(save cloud: .* from iCloud \\().*(\\))$",
+                            @"(?m)(save sync: .+? (?:from|to) ).*?(: copy failed)?$" ])
+    text = [text stringByReplacingOccurrencesOfString:line
+                                           withString:@"$1another device$2"
+                                              options:NSRegularExpressionSearch
+                                                range:NSMakeRange(0, text.length)];
+  return text;
+}
+
 struct ReportInput {
   NSString* appVersion = @"";
   NSString* osVersion = @"";
@@ -72,7 +94,7 @@ inline NSString* FormatReport(const ReportInput& in) {
     [out appendString:in.logTail];
     if (![in.logTail hasSuffix:@"\n"]) [out appendString:@"\n"];
   }
-  return RedactHomePath(out, in.homeDirectory);
+  return RedactHomePath(RedactDevices(out), in.homeDirectory);
 }
 
 }  // namespace gtaiv::diagnostics

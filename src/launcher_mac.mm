@@ -1474,7 +1474,7 @@ static NSString* DefaultPlayerName() {
                           : [NSString stringWithFormat:@"Apple silicon (%llu GB RAM)", memGb];
 
   NSString* logPath = gtaiv::diagnostics::LogFilePath();
-  NSString* logContent = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
+  NSString* logContent = gtaiv::diagnostics::ReadLog(logPath);
 
   gtaiv::diagnostics::ReportInput in;
   in.appVersion = appVersion;

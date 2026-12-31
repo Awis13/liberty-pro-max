@@ -56,6 +56,35 @@ void TestFormatReport() {
   EXPECT(![report containsString:@"secretuser"]);
 }
 
+void TestDeviceNames() {
+  gtaiv::diagnostics::ReportInput in;
+  in.logTail = @"save cloud: E1/SGTA400 from iCloud (Jane Doe's MacBook (Air))\n"
+                "save cloud: E1/SGTA401 to iCloud\n"
+                "save sync: before the game\n"
+                "save sync: E1/SGTA402 from Jane Doe's Apple TV\n"
+                "save sync: E1/SGTA403 to Jane Doe's iPad: copy failed\n"
+                "mods: 2 active";
+  NSString* report = gtaiv::diagnostics::FormatReport(in);
+  EXPECT(![report containsString:@"Jane"]);
+  EXPECT(![report containsString:@"Air"]);
+  EXPECT([report containsString:@"E1/SGTA400 from iCloud (another device)\n"]);
+  EXPECT([report containsString:@"E1/SGTA401 to iCloud\n"]);
+  EXPECT([report containsString:@"save sync: before the game\n"]);
+  EXPECT([report containsString:@"E1/SGTA402 from another device\n"]);
+  EXPECT([report containsString:@"E1/SGTA403 to another device: copy failed\n"]);
+  EXPECT([report containsString:@"mods: 2 active"]);
+}
+
+void TestReadLog() {
+  NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+  EXPECT(gtaiv::diagnostics::ReadLog(path) == nil);
+  [@"caf\u00e9\n" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+  EXPECT([gtaiv::diagnostics::ReadLog(path) isEqualToString:@"caf\u00e9\n"]);
+  [[NSData dataWithBytes:"first\ncaf\xe9.dat\n" length:15] writeToFile:path atomically:NO];
+  EXPECT([gtaiv::diagnostics::ReadLog(path) containsString:@"first\n"]);
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+}
+
 }  // namespace
 
 int main() {
@@ -63,6 +92,8 @@ int main() {
     TestRedactHomePath();
     TestTailLines();
     TestFormatReport();
+    TestDeviceNames();
+    TestReadLog();
   }
   if (g_failures) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

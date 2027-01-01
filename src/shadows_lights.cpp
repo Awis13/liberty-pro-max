@@ -49,6 +49,7 @@
 #include "night_shadow_slots.h"
 #include "light_shadow_tokens.h"
 #include "option.h"
+#include "postfx_mb_tokens.h"
 #include "reflection_tokens.h"
 #include "rt_cascades.h"
 #include "occlusion_tokens.h"
@@ -371,6 +372,20 @@ bool ForwardLightsHalf() {
 // walked (comments skipped), in vertex shaders only.
 // GTAIV_SIGN_GLOW_FIX=0 leaves it.
 void GtaivShaderTokens(std::vector<uint32_t>& tokens) {
+  // The PostFX composite skips its motion blur's samples while the blur's
+  // strength is 0 (postfx_mb_tokens.h): pixel shader 12, by default.
+  // GTAIV_POSTFX_SKIP_IDLE_MB=0: not; =all: 14 (the near depth of field's)
+  // too; =check: 12 and 14 not skipped, the two compared in each pixel
+  // (magenta where they differ).
+  static const gtaiv_postfx::Mode mb_mode = gtaiv_postfx::ModeFrom(std::getenv("GTAIV_POSTFX_SKIP_IDLE_MB"));
+  if (mb_mode != gtaiv_postfx::Mode::kOff) {
+    const bool check = mb_mode == gtaiv_postfx::Mode::kCheck;
+    const bool near_dof = gtaiv_postfx::IsNearDof(tokens);
+    if (gtaiv_postfx::PatchIdleMotionBlur(tokens, check, check || mb_mode == gtaiv_postfx::Mode::kAll))
+      std::fprintf(stderr, check      ? "gtaiv: PostFX composite%s: idle motion blur checked against its skip\n"
+                                      : "gtaiv: PostFX composite%s: motion blur skipped while its strength is 0\n",
+                   near_dof ? " (near depth of field)" : "");
+  }
   if (!recomp::gen::FfShadersOn()) DropLogDepth(tokens);
   // Ray-traced sun shadows: the sun pass reads the traced mask (only while
   // the renderer traces it, else the mask's sampler would read the cascade

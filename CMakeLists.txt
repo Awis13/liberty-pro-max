@@ -259,6 +259,12 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   target_include_directories(gtaiv_reflection_test PRIVATE src "${X86RECOMP_DIR}/src")
   target_link_libraries(gtaiv_reflection_test PRIVATE recomp_hlsl)
   add_test(NAME reflection COMMAND gtaiv_reflection_test)
+  # postfx_mb_test: the PostFX composite's idle motion blur skipped
+  # (src/postfx_mb_tokens.h; the game's shaders with GTAIV_GAME_DIR).
+  add_executable(gtaiv_postfx_mb_test tests/postfx_mb_test.cpp)
+  target_include_directories(gtaiv_postfx_mb_test PRIVATE src "${X86RECOMP_DIR}/src")
+  target_link_libraries(gtaiv_postfx_mb_test PRIVATE recomp_hlsl)
+  add_test(NAME postfx_mb COMMAND gtaiv_postfx_mb_test)
   # occlusion_test: the sun pass's ambient times the traced occlusion
   # (src/occlusion_tokens.h; the game's shaders with GTAIV_GAME_DIR).
   add_executable(gtaiv_occlusion_test tests/occlusion_test.cpp)
